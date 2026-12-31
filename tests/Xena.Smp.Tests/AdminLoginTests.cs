@@ -35,8 +35,12 @@ public sealed class AdminLoginTests : ManagementApiTestBase
             Assert.IsTrue(response.Headers.CacheControl!.NoStore);
         }
 
+        var copy = Browser();
+        copy.Use(browser.LoginCookie!);
+        await copy.GetAsync("/api/session");
         await browser.CallAsync(HttpMethod.Delete, "/api/session", expected: HttpStatusCode.NoContent);
         await browser.RefusedAsync(HttpStatusCode.Unauthorized, "NotLoggedIn", HttpMethod.Get, "/api/session");
+        await copy.RefusedAsync(HttpStatusCode.Unauthorized, "NotLoggedIn", HttpMethod.Get, "/api/session");
         Assert.AreEqual("1 true", (await Db.QueryAsync($"SELECT logincount || ' ' || (lastlogindt IS NOT NULL) FROM smp_secuser WHERE id = '{AdminId}'")).Single());
         var audit = await Db.QueryAsync("SELECT userid || ' ' || action FROM smp_audit WHERE actiontype = 'execute' ORDER BY id");
         CollectionAssert.AreEqual(new[] { $$"""{{AdminId}} {"login-user":["{{AdminId}}","{{AdminName}}"]}""", $$"""{{AdminId}} {"logout":["{{AdminId}}"]}""" }, audit);
@@ -60,6 +64,38 @@ public sealed class AdminLoginTests : ManagementApiTestBase
         // a user without the role of the administration
         await browser.RefusedAsync(HttpStatusCode.Forbidden, "NoAccess", HttpMethod.Post, "/api/session", new { userName = UserName, password = Password });
         Assert.IsNull(browser.LoginCookie);
+    }
+
+    [TestMethod]
+    public async Task Login_Failed_TakesAsLongForUnknownUsers()
+    {
+        foreach (var name in new[] { AdminName, "nobody" })
+        {
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            await Browser().LoginAsync(name, "wrong", HttpStatusCode.Unauthorized);
+            Assert.IsGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(490), System.Diagnostics.Stopwatch.GetElapsedTime(start), name);
+        }
+    }
+
+    [TestMethod]
+    public async Task Login_EndsAfterTheLongestSession_AlsoWhenItIsUsed()
+    {
+        var clock = new TestClock();
+        var host = await StartAsync(new() { ["Smp:Administration:LongestSession"] = "02:00:00", ["Smp:Administration:LoginAttemptsPerMinute"] = "0" }, services: s => s.AddSingleton<TimeProvider>(clock));
+        var browser = Browser(host);
+        await browser.LoginAsync(AdminName);
+        for (var i = 0; i < 2; i++)
+        {
+            clock.Now += TimeSpan.FromMinutes(50);
+            await browser.GetAsync("/api/session");
+        }
+
+        // a change of the login does not make it last longer
+        await browser.CallAsync(HttpMethod.Put, "/api/account/password", new { currentPassword = Password, newPassword = "Other-Pass2" }, HttpStatusCode.NoContent);
+        clock.Now += TimeSpan.FromMinutes(15);
+        await browser.GetAsync("/api/session");
+        clock.Now += TimeSpan.FromMinutes(6);
+        await browser.RefusedAsync(HttpStatusCode.Unauthorized, "NotLoggedIn", HttpMethod.Get, "/api/session");
     }
 
     [TestMethod]
@@ -255,6 +291,20 @@ public sealed class AdminLoginTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task TwoFactor_RecoveryCode_CountsAlsoWhenTheUserChangesMeanwhile()
+    {
+        var browser = Browser();
+        await browser.LoginAsync(AdminName);
+        var (_, codes) = await browser.SetUpTwoFactorAsync();
+        await using var scope = Host.Services.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SmpUser>>();
+        var user = (await users.FindByIdAsync(AdminId))!;
+        await WithUserAsync(AdminId, (other, changed) => other.AccessFailedAsync(changed));
+        Assert.IsTrue((await users.RedeemTwoFactorRecoveryCodeAsync(user, codes[0])).Succeeded);
+        Assert.IsFalse((await users.RedeemTwoFactorRecoveryCodeAsync(user, codes[0])).Succeeded);
+    }
+
+    [TestMethod]
     public async Task TwoFactor_WrongCodes_LockTheUserOut_AlsoWithTheRightPasswordInBetween()
     {
         var browser = Browser();
@@ -329,6 +379,38 @@ public sealed class AdminLoginTests : ManagementApiTestBase
         }
 
         await browser.RefusedAsync(HttpStatusCode.BadRequest, "LockedOut", HttpMethod.Post, "/api/account/two-factor", new { currentPassword = Password });
+    }
+
+    [TestMethod]
+    public async Task Password_RightOneInAnOpenBrowser_StartsTheCountAgain()
+    {
+        var browser = Browser();
+        await browser.LoginAsync(AdminName);
+        for (var round = 0; round < 2; round++)
+        {
+            for (var i = 0; i < 4; i++)
+            {
+                await browser.RefusedAsync(HttpStatusCode.BadRequest, "PasswordMismatch", HttpMethod.Post, "/api/account/two-factor/disable", new { currentPassword = "wrong" });
+            }
+
+            await browser.CallAsync(HttpMethod.Post, "/api/account/two-factor/disable", new { currentPassword = Password }, HttpStatusCode.NoContent);
+        }
+    }
+
+    [TestMethod]
+    public async Task Password_ManyTriedAtOnce_TheRightOneIsNoUseAfterTheLockout()
+    {
+        var browser = Browser();
+        await browser.LoginAsync(AdminName);
+        var cookie = browser.LoginCookie!;
+        await Task.WhenAll(Enumerable.Range(0, 12).Select(async _ =>
+        {
+            var copy = Browser();
+            copy.Use(cookie);
+            using var response = await copy.SendAsync(HttpMethod.Post, "/api/account/two-factor/disable", new { currentPassword = "wrong" });
+            Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        }));
+        await browser.RefusedAsync(HttpStatusCode.BadRequest, "LockedOut", HttpMethod.Post, "/api/account/two-factor/disable", new { currentPassword = Password });
     }
 
     private AdminApiClient Browser(SmpTestHost? host = null) => new((host ?? Host).Client);

@@ -95,6 +95,19 @@ public sealed class SmpUserManager(
         return UpdateSecurityStampAsync(user);
     }
 
+    /// <summary>
+    /// Uses up a recovery code. The one of ASP.NET Core Identity also saves the user, and reports a failure when the
+    /// user was changed at the same time, although the code is gone by then.
+    /// </summary>
+    public override async Task<IdentityResult> RedeemTwoFactorRecoveryCodeAsync(SmpUser user, string code)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(user);
+        return await ((SmpUserStore)Store).RedeemCodeAsync(user, code, CancellationToken)
+            ? IdentityResult.Success
+            : IdentityResult.Failed(ErrorDescriber.RecoveryCodeRedemptionFailed());
+    }
+
     private async Task<IdentityResult> CountLoginAsync(SmpUser user, bool failed)
     {
         ThrowIfDisposed();

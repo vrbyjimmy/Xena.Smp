@@ -111,7 +111,8 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:ReadyTimeout` | 2 s | The time limit of the database check of `/smp-ready`. |
 | `Smp:InitialAdministrator:UserName`, `Password` | empty | In an empty database, the first user, in the user group "Administrators". Remove the password once the server has started. |
 | `Smp:Administration:SessionTimeout` | 1 h | A login of the administration ends when it was not used for this long. |
-| `Smp:Administration:LoginAttemptsPerMinute` | 20 | How many passwords and two-factor codes a client address may try on a node per minute; `0` = no limit. |
+| `Smp:Administration:LongestSession` | 12 h | A login ends after this time even when it is used all the time. |
+| `Smp:Administration:LoginAttemptsPerMinute` | 20 | How many passwords and two-factor codes a client address may try on a node per minute; `0` = no limit. Wrong passwords of the REST API have the same limit, counted apart. |
 | `Smp:Administration:LoginErrorDetails` | `false` | Tell why a login of the administration failed; else nobody learns which users exist. |
 | `Smp:Administration:TwoFactorIssuer` | `Xena.Smp` | The name of this SMP in authenticator apps. |
 | `Smp:Sml:SmpId`, `LogicalAddress` | empty | The ID of this SMP in the SML, and the URL it is registered with (empty: `Smp:PublicUrl`). See [SML and Peppol Directory](#sml-and-peppol-directory). |
@@ -201,7 +202,7 @@ The REST API of phoss-SMP: the same paths, bodies and answers. A call that chang
 
 As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity overlaps another of the same transport profile is refused (change it by the `PUT` of the whole service metadata). A bulk change of the validity sets the dates as given and does not look for overlaps, as in phoss-SMP. An endpoint whose address is `accesspoint:{name}` and that has no certificate takes both from that Access Point. The export and import files are those of phoss-SMP (XML version 1.0), so that data moves between the two. Where Xena.Smp differs from phoss-SMP:
 
-*   The user is checked before the body is read, Basic authentication is refused for users with two-factor authentication and can be switched off, and a user locked out of the administration is refused. Failed passwords of the API do not lock a user out (anyone could lock any user out by them); limit the rate of requests in front of the server.
+*   The user is checked before the body is read, Basic authentication is refused for users with two-factor authentication and can be switched off, and the password of a user locked out of the administration is refused; API tokens go on working. Failed passwords of the API do not lock a user out (anyone could lock any user out by them), but after too many a client address is answered 429 (`Smp:Administration:LoginAttemptsPerMinute`).
 *   The Access Point API, the bulk changes, the export of all and the import are for administrators only.
 *   An import checks the lengths of all values and the business cards first, and replaces each service group with everything below it in one transaction. Participant migrations, and a business card that is not in the file, stay (phoss-SMP deletes them).
 *   An endpoint without its own valid URL and certificate (or an Access Point) is refused, and so is what can not be stored: several certificates of an endpoint or several redirects of a document type in OASIS BDXR SMP 2.
@@ -228,11 +229,11 @@ The web application of the administration will use a JSON API below `/api`, in t
 | `/api/users`, `/api/user-groups`, `/api/roles`, `/api/api-tokens` | administrators |
 | `GET /api/audit`, `GET /api/jobs`, `GET`, `DELETE /api/jobs/{id}` | administrators |
 
-*   **Logins.** Users with the role "Config" may log in; the user groups "Administrators" and "Config user" give it. With two-factor authentication the password is followed by the code of the authenticator app or by a recovery code. The login is a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) that is valid on every node. Each call reads the user again, so a new password, a disabled user or a lost role counts at once on all nodes.
+*   **Logins.** Users with the role "Config" may log in; the user groups "Administrators" and "Config user" give it. With two-factor authentication the password is followed by the code of the authenticator app or by a recovery code. The login is a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) that is valid on every node. Each call reads the user again, so a new password, a disabled user or a lost role counts at once on all nodes. A logout ends the logins of the user in all browsers.
 *   **Guessing.** After 5 wrong passwords or codes a user is locked out for 5 minutes. A client address is limited too, per node; behind a reverse proxy its address comes from `X-Forwarded-For` (or `Forwarded`), which is believed only from the same machine and from `Smp:TrustedProxies`. If the proxy is not listed, all users share its limit.
 *   **Calls from other sites.** Every call that changes something needs the header `X-Xena-Smp` with any value, which a page of another site can not send.
 *   **Errors** are `{"status": 409, "errors": [{"code": "DuplicateUserName", "message": "..."}]}`.
-*   The last administrator who can log in can not be deleted, disabled or taken out of the administrators, and nobody can delete or disable the own user.
+*   The last administrator who can log in can not be deleted, disabled or taken out of the administrators, and nobody can delete or disable the own user. The own password and two-factor login are changed only with the current password.
 
 ### Several nodes
 

@@ -117,13 +117,17 @@ public sealed class SmpUserAdministration(UserManager<SmpUser> users, UserDirect
         return ChangeAsync(id, _users.DeleteAsync);
     }
 
-    /// <summary>Gives a user a new password and ends its logins and its lockout.</summary>
-    public Task SetPasswordAsync(string id, string password) => ChangeAsync(id, async user =>
+    /// <summary>Gives another user a new password and ends its logins and its lockout. The own one needs the current password.</summary>
+    public Task SetPasswordAsync(string id, string password, ClaimsPrincipal currentUser)
     {
-        user.LockoutEnd = null;
-        user.FailedLogins = 0;
-        return await _users.ResetPasswordAsync(user, await _users.GeneratePasswordResetTokenAsync(user), password);
-    });
+        CheckNotSelf(id, currentUser, "set a password without the current one for");
+        return ChangeAsync(id, async user =>
+        {
+            user.LockoutEnd = null;
+            user.FailedLogins = 0;
+            return await _users.ResetPasswordAsync(user, await _users.GeneratePasswordResetTokenAsync(user), password);
+        });
+    }
 
     /// <summary>Ends the lockout of a user after failed logins.</summary>
     public Task UnlockAsync(string id) => ChangeAsync(id, user =>
@@ -133,12 +137,17 @@ public sealed class SmpUserAdministration(UserManager<SmpUser> users, UserDirect
         return _users.UpdateAsync(user);
     });
 
-    /// <summary>Removes the two-factor login of a user who has lost the device and the recovery codes, and ends its logins.</summary>
-    public Task RemoveTwoFactorAsync(string id) => ChangeAsync(id, _users.RemoveTwoFactorAsync);
+    /// <summary>Removes the two-factor login of another user who has lost the device and the recovery codes, and ends its logins.</summary>
+    public Task RemoveTwoFactorAsync(string id, ClaimsPrincipal currentUser)
+    {
+        CheckNotSelf(id, currentUser, "remove the two-factor login without the password for");
+        return ChangeAsync(id, _users.RemoveTwoFactorAsync);
+    }
 
     private static SmpNotFoundException NotFound(string id) => new($"The user '{id}' does not exist");
 
-    // the other administrators can do it
+    // the other administrators can do it; the own login is changed below /api/account, which asks for the current password:
+    // who only has the browser of an administrator must not take the user over
     private static void CheckNotSelf(string id, ClaimsPrincipal currentUser, string action)
     {
         if (currentUser.FindFirstValue(ClaimTypes.NameIdentifier) == id)

@@ -84,9 +84,9 @@ internal static class SmpUserEndpoints
         api.MapPut("/users/{id}", (string id, UserRequest request, SmpUserAdministration users, ClaimsPrincipal currentUser, CancellationToken cancellationToken) =>
             users.UpdateAsync(id, request, currentUser, cancellationToken));
         api.MapDelete("/users/{id}", (string id, SmpUserAdministration users, ClaimsPrincipal currentUser) => NoContentAsync(users.DeleteAsync(id, currentUser)));
-        api.MapPut("/users/{id}/password", (string id, SetPasswordRequest request, SmpUserAdministration users) => NoContentAsync(users.SetPasswordAsync(id, request.Password)));
+        api.MapPut("/users/{id}/password", (string id, SetPasswordRequest request, SmpUserAdministration users, ClaimsPrincipal currentUser) => NoContentAsync(users.SetPasswordAsync(id, request.Password, currentUser)));
         api.MapPost("/users/{id}/unlock", (string id, SmpUserAdministration users) => NoContentAsync(users.UnlockAsync(id)));
-        api.MapDelete("/users/{id}/two-factor", (string id, SmpUserAdministration users) => NoContentAsync(users.RemoveTwoFactorAsync(id)));
+        api.MapDelete("/users/{id}/two-factor", (string id, SmpUserAdministration users, ClaimsPrincipal currentUser) => NoContentAsync(users.RemoveTwoFactorAsync(id, currentUser)));
 
         api.MapGet("/user-groups", (UserGroupManager groups, CancellationToken cancellationToken) => groups.GetAllAsync(cancellationToken));
         api.MapGet("/user-groups/{id}", async (string id, UserGroupManager groups, CancellationToken cancellationToken) =>

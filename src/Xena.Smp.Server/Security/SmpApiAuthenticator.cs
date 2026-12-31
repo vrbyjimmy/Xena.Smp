@@ -14,6 +14,7 @@ using Microsoft.Net.Http.Headers;
 using Xena.Smp.Data.Entities;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Data.Security;
+using Xena.Smp.Server.Administration;
 using Xena.Smp.Server.Rest;
 
 namespace Xena.Smp.Server.Security;
@@ -32,6 +33,7 @@ public sealed record SmpApiUser(string Id, string UserName, bool IsAdministrator
 public sealed partial class SmpApiAuthenticator(
     IServiceScopeFactory scopeFactory,
     ApiTokenManager apiTokens,
+    SmpLoginRateLimiter rateLimiter,
     IOptions<SmpServerOptions> options,
     ILogger<SmpApiAuthenticator> logger)
 {
@@ -49,6 +51,7 @@ public sealed partial class SmpApiAuthenticator(
 
     /// <summary>The user of the request; throws when the credentials are missing or wrong.</summary>
     /// <exception cref="SmpUnauthorizedException">No valid credentials (HTTP 403, as phoss-SMP).</exception>
+    /// <exception cref="SmpTooManyAttemptsException">The client has tried too many wrong passwords (HTTP 429).</exception>
     public async Task<SmpApiUser> AuthenticateAsync(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -67,7 +70,7 @@ public sealed partial class SmpApiAuthenticator(
         }
         else if (GetBasicCredentials(header) is { } basic)
         {
-            user = await ValidatePasswordAsync(basic.UserName, basic.Password);
+            user = await ValidatePasswordAsync(context, basic.UserName, basic.Password);
         }
 
         if (user is not null)
@@ -94,7 +97,7 @@ public sealed partial class SmpApiAuthenticator(
         {
             return await AuthenticateAsync(context);
         }
-        catch (SmpUnauthorizedException)
+        catch (Exception ex) when (ex is SmpUnauthorizedException or SmpTooManyAttemptsException)
         {
             return null;
         }
@@ -155,11 +158,18 @@ public sealed partial class SmpApiAuthenticator(
         return await CheckUsableAsync(users, user);
     }
 
-    private async Task<SmpApiUser> ValidatePasswordAsync(string userName, string password)
+    private async Task<SmpApiUser> ValidatePasswordAsync(HttpContext context, string userName, string password)
     {
         if (!_options.Rest.BasicAuthEnabled)
         {
             throw new SmpUnauthorizedException("Basic authentication is disabled; use a Bearer API token");
+        }
+
+        // else the passwords of the administration could be guessed here without its limit
+        if (rateLimiter.IsApiBlocked(context))
+        {
+            LogFailed(SmpPublicApiMiddleware.LogEscape(userName), "too many wrong passwords from this address");
+            throw new SmpTooManyAttemptsException("Too many wrong passwords. Wait a minute and try again.");
         }
 
         await using var scope = scopeFactory.CreateAsyncScope();
@@ -169,14 +179,16 @@ public sealed partial class SmpApiAuthenticator(
         {
             // as long as the check of a password, so that the time does not tell which users exist
             users.PasswordHasher.VerifyHashedPassword(DummyUser, DummyHash.Value, password);
+            rateLimiter.CountApiFailure(context);
             LogFailed(SmpPublicApiMiddleware.LogEscape(userName), "unknown user");
             throw new SmpUnauthorizedException(Details($"Unknown user '{userName}'"));
         }
 
         // failed passwords of the API are not counted (as phoss-SMP): anyone could lock any user out by them, also from
-        // the logins of the administration; a lockout of the administration holds here too
+        // the logins of the administration; the client address is limited instead
         if (!await users.CheckPasswordAsync(user, password))
         {
+            rateLimiter.CountApiFailure(context);
             LogFailed(SmpPublicApiMiddleware.LogEscape(userName), "wrong password");
             throw new SmpUnauthorizedException(AuthFailedMessage);
         }
@@ -188,18 +200,19 @@ public sealed partial class SmpApiAuthenticator(
             throw new SmpUnauthorizedException(Details("The user has two-factor authentication enabled; use a Bearer API token"));
         }
 
-        return await CheckUsableAsync(users, user);
-    }
-
-    private async Task<SmpApiUser> CheckUsableAsync(UserManager<SmpUser> users, SmpUser user)
-    {
-        // a lockout of the administration holds for passwords and tokens alike
+        // a lockout of the administration holds for the password here too, but not for tokens: nobody guesses a token by
+        // passwords, and anyone could else stop the programs of a user by wrong logins
         if (await users.IsLockedOutAsync(user))
         {
             LogFailed(SmpPublicApiMiddleware.LogEscape(user.UserName), "locked out");
             throw new SmpUnauthorizedException(Details("User is locked out!"));
         }
 
+        return await CheckUsableAsync(users, user);
+    }
+
+    private async Task<SmpApiUser> CheckUsableAsync(UserManager<SmpUser> users, SmpUser user)
+    {
         if (user.Disabled)
         {
             LogFailed(SmpPublicApiMiddleware.LogEscape(user.UserName), "disabled");

@@ -1,12 +1,14 @@
 // Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xena.Smp.Data.Entities;
 using Xena.Smp.Data.Security;
 
@@ -36,6 +38,8 @@ public static class SmpLoginCookies
 
     private const string StampClaim = "stamp";
 
+    private const string LoginTimeClaim = "login-time";
+
     /// <summary>Adds the cookies and the policies. No scheme is the default one: only the calls of the administration look at the cookies.</summary>
     public static IServiceCollection AddSmpLoginCookies(this IServiceCollection services)
     {
@@ -56,24 +60,31 @@ public static class SmpLoginCookies
                 o.ExpireTimeSpan = TwoFactorTimeout;
             });
         services.AddOptions<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme)
-            .Configure<Microsoft.Extensions.Options.IOptions<SmpServerOptions>>((o, server) => o.ExpireTimeSpan = server.Value.Administration.SessionTimeout);
+            .Configure<IOptions<SmpServerOptions>>((o, server) => o.ExpireTimeSpan = server.Value.Administration.SessionTimeout);
         services.AddAuthorizationBuilder()
             .AddPolicy(UserPolicy, p => p.AddAuthenticationSchemes(IdentityConstants.ApplicationScheme).RequireAuthenticatedUser())
             .AddPolicy(AdministratorPolicy, p => p.AddAuthenticationSchemes(IdentityConstants.ApplicationScheme).RequireAuthenticatedUser().RequireRole(SmpRoles.AdministratorId));
         return services;
     }
 
-    /// <summary>Logs the user in, or renews the login after a change that ended all logins of the user.</summary>
-    public static async Task SignInAsync(HttpContext context, SmpUser user, IReadOnlySet<string> roleIds)
+    /// <summary>Keeps the user logged in after a change that ended all logins of the user. The login does not last longer by it.</summary>
+    public static Task RenewAsync(HttpContext context, SmpUser user, IReadOnlySet<string> roleIds)
     {
         ArgumentNullException.ThrowIfNull(context);
-        context.User = CreatePrincipal(user, roleIds);
+        return SignInAsync(context, user, roleIds, GetLoginTime(context.User) ?? DateTimeOffset.MinValue);
+    }
+
+    /// <summary>Logs the user in.</summary>
+    public static async Task SignInAsync(HttpContext context, SmpUser user, IReadOnlySet<string> roleIds, DateTimeOffset loginTime)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        context.User = CreatePrincipal(user, roleIds, loginTime);
         await context.SignInAsync(IdentityConstants.ApplicationScheme, context.User);
     }
 
     /// <summary>Remembers that the password was right.</summary>
     public static Task SignInForTwoFactorAsync(HttpContext context, SmpUser user)
-        => context.SignInAsync(IdentityConstants.TwoFactorUserIdScheme, CreatePrincipal(user, new HashSet<string>()));
+        => context.SignInAsync(IdentityConstants.TwoFactorUserIdScheme, CreatePrincipal(user, new HashSet<string>(), DateTimeOffset.MinValue));
 
     /// <summary>The user whose password was right in the last minutes, if it has not changed since.</summary>
     public static async Task<SmpUser?> GetTwoFactorUserAsync(HttpContext context, UserManager<SmpUser> users)
@@ -100,12 +111,17 @@ public static class SmpLoginCookies
         options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
     }
 
-    private static ClaimsPrincipal CreatePrincipal(SmpUser user, IReadOnlySet<string> roleIds)
+    private static DateTimeOffset? GetLoginTime(ClaimsPrincipal? principal)
+        => long.TryParse(principal?.FindFirst(LoginTimeClaim)?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var ticks) && ticks <= DateTimeOffset.MaxValue.Ticks
+            ? new DateTimeOffset(ticks, TimeSpan.Zero) : null;
+
+    private static ClaimsPrincipal CreatePrincipal(SmpUser user, IReadOnlySet<string> roleIds, DateTimeOffset loginTime)
         => new(new ClaimsIdentity(
             [
                 new Claim(ClaimTypes.NameIdentifier, user.Id),
                 new Claim(ClaimTypes.Name, user.UserName),
                 new Claim(StampClaim, user.SecurityStamp),
+                new Claim(LoginTimeClaim, loginTime.UtcTicks.ToString(CultureInfo.InvariantCulture)),
                 .. roleIds.Select(id => new Claim(ClaimTypes.Role, id)),
             ],
             IdentityConstants.ApplicationScheme));
@@ -117,12 +133,14 @@ public static class SmpLoginCookies
     private static async Task ValidateAsync(CookieValidatePrincipalContext context)
     {
         var services = context.HttpContext.RequestServices;
-        if (await FindUserAsync(context.Principal, services.GetRequiredService<UserManager<SmpUser>>()) is { } user)
+        var longest = services.GetRequiredService<IOptions<SmpServerOptions>>().Value.Administration.LongestSession;
+        if (GetLoginTime(context.Principal) is { } loginTime && context.Options.TimeProvider!.GetUtcNow() - loginTime < longest
+            && await FindUserAsync(context.Principal, services.GetRequiredService<UserManager<SmpUser>>()) is { } user)
         {
             var roleIds = await services.GetRequiredService<SmpUserGroups>().GetRoleIdsAsync(user.Id, context.HttpContext.RequestAborted);
             if (IsAllowed(user, roleIds))
             {
-                context.ReplacePrincipal(CreatePrincipal(user, roleIds));
+                context.ReplacePrincipal(CreatePrincipal(user, roleIds, loginTime));
                 return;
             }
         }

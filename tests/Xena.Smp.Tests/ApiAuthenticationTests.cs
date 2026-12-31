@@ -115,7 +115,7 @@ public sealed class ApiAuthenticationTests : ManagementApiTestBase
     }
 
     [TestMethod]
-    public async Task Basic_WrongPasswordsDoNotLockOutButALockoutHolds()
+    public async Task Basic_WrongPasswordsDoNotLockOutButALockoutHoldsForThePassword()
     {
         // a public read with wrong credentials of another user must not lock that user out
         for (var i = 0; i < 6; i++)
@@ -134,8 +134,35 @@ public sealed class ApiAuthenticationTests : ManagementApiTestBase
         }
 
         await AssertStatusAsync(HttpStatusCode.Forbidden, await AsUserAsync(HttpMethod.Delete, Path(Participant)));
-        await AssertStatusAsync(HttpStatusCode.Forbidden, await SendAsync(HttpMethod.Delete, Path(Participant), Bearer(secret)));
         Assert.IsNotNull(await Host.Get<ServiceGroupManager>().GetAsync(Participant));
+
+        // wrong logins, which anyone can make, must not stop the programs of the user
+        await AssertStatusAsync(HttpStatusCode.OK, await SendAsync(HttpMethod.Delete, Path(Participant), Bearer(secret)));
+    }
+
+    [TestMethod]
+    public async Task Basic_WrongPasswordsAreLimitedPerAddress()
+    {
+        var host = await StartAsync(new() { ["Smp:Administration:LoginAttemptsPerMinute"] = "3" });
+        var (_, secret) = await host.Get<ApiTokenManager>().CreateAsync(UserId, "ci");
+        for (var i = 0; i < 5; i++)
+        {
+            // right ones do not count
+            await AssertStatusAsync(HttpStatusCode.OK, await SendAsync(HttpMethod.Get, "/servicegroupids/all", Basic(UserName), host: host));
+        }
+
+        for (var i = 0; i < 3; i++)
+        {
+            await AssertStatusAsync(HttpStatusCode.Forbidden, await SendAsync(HttpMethod.Get, "/servicegroupids/all", Basic(i == 0 ? "nobody" : UserName, "wrong"), host: host));
+        }
+
+        var response = await SendAsync(HttpMethod.Get, "/servicegroupids/all", Basic(UserName), host: host);
+        await AssertStatusAsync(HttpStatusCode.TooManyRequests, response);
+        Assert.IsNotNull(response.Headers.RetryAfter);
+        await AssertStatusAsync(HttpStatusCode.OK, await SendAsync(HttpMethod.Get, "/servicegroupids/all", Bearer(secret), host: host));
+
+        // the administration has a count of its own
+        await new AdminApiClient(host.Client).LoginAsync(AdminName);
     }
 
     [TestMethod]

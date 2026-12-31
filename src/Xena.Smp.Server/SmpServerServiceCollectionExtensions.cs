@@ -50,8 +50,8 @@ public static class SmpServerServiceCollectionExtensions
             })
             .Validate(o => AreOptionsValid(o), "Smp:IdentifierType, Smp:RestType, Smp:PublicUrlMode or Smp:TrustedProxies is invalid, or Smp:PublicUrl is no https URL")
             .Validate(o => AreOutboundOptionsValid(o), "Smp:Sml:LogicalAddress is no http or https URL, Smp:DnsCheck:Servers has something else than IP addresses, or a number or time of Smp:Sml, Smp:Directory or Smp:DnsCheck is out of range")
-            .Validate(o => o.Administration.SessionTimeout >= TimeSpan.FromMinutes(1) && o.Administration.LoginAttemptsPerMinute >= 0 && !string.IsNullOrWhiteSpace(o.Administration.TwoFactorIssuer)
-                && !o.Administration.TwoFactorIssuer.Contains(':', StringComparison.Ordinal), "Smp:Administration:SessionTimeout is less than a minute, LoginAttemptsPerMinute is negative, or TwoFactorIssuer is empty or has a colon")
+            .Validate(o => o.Administration.SessionTimeout >= TimeSpan.FromMinutes(1) && o.Administration.LongestSession >= o.Administration.SessionTimeout && o.Administration.LoginAttemptsPerMinute >= 0 && !string.IsNullOrWhiteSpace(o.Administration.TwoFactorIssuer)
+                && !o.Administration.TwoFactorIssuer.Contains(':', StringComparison.Ordinal), "Smp:Administration:SessionTimeout is less than a minute, LongestSession is shorter than SessionTimeout, LoginAttemptsPerMinute is negative, or TwoFactorIssuer is empty or has a colon")
             .Validate(o => o.OpenTelemetry.IsValid, "Smp:OpenTelemetry:Endpoint is no http or https URL, or MetricsInterval is not between 1 second and 1 day")
             .ValidateOnStart();
         services.AddSmpTelemetry(configuration);

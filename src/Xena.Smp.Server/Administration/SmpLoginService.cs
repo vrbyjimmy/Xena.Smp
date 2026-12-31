@@ -1,6 +1,7 @@
 // Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+using System.Diagnostics;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
@@ -33,9 +34,33 @@ public sealed partial class SmpLoginService(
 
     private static readonly Lazy<string> DummyHash = new(() => new SmpPasswordHasher().HashPassword(DummyUser, Guid.NewGuid().ToString()));
 
+    /// <summary>
+    /// A failed login takes at least this long: the time must not tell which users exist, and failures of existing users
+    /// are saved.
+    /// </summary>
+    private static readonly TimeSpan MinFailedLoginTime = TimeSpan.FromMilliseconds(500);
+
     /// <summary>Logs in by the password. Returns the user, or <c>null</c> when the two-factor code is asked for next.</summary>
     /// <exception cref="SmpAdminException">The login failed (401), or the user may not log in to the administration (403).</exception>
     public async Task<SmpUser?> LoginAsync(HttpContext context, string userName, string password)
+    {
+        var start = Stopwatch.GetTimestamp();
+        try
+        {
+            return await CheckLoginAsync(context, userName, password);
+        }
+        catch (SmpAdminException ex) when (ex.Status == StatusCodes.Status401Unauthorized)
+        {
+            if (MinFailedLoginTime - Stopwatch.GetElapsedTime(start) is { Ticks: > 0 } rest)
+            {
+                await Task.Delay(rest, context.RequestAborted);
+            }
+
+            throw;
+        }
+    }
+
+    private async Task<SmpUser?> CheckLoginAsync(HttpContext context, string userName, string password)
     {
         var user = await users.FindByNameAsync(userName);
         if (user is null)
@@ -115,12 +140,16 @@ public sealed partial class SmpLoginService(
         return await CompleteAsync(context, user, roleIds);
     }
 
-    /// <summary>Ends the login of the browser.</summary>
+    /// <summary>
+    /// Ends all logins of the user, in other browsers too: the server keeps no list of them, and a copy of the cookie
+    /// must not go on working.
+    /// </summary>
     public async Task LogoutAsync(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
         if (context.User.FindFirstValue(ClaimTypes.NameIdentifier) is { } id)
         {
+            await EndLoginsAsync(id);
             await auditor.AuditAsync(AuditActionType.Execute, true, "logout", id);
         }
 
@@ -139,7 +168,7 @@ public sealed partial class SmpLoginService(
         var user = await GetCurrentUserAsync(context);
         if (await users.IsLockedOutAsync(user))
         {
-            throw new SmpAdminException(StatusCodes.Status400BadRequest, "LockedOut", "Too many wrong passwords. Wait a few minutes and try again.");
+            throw LockedOut();
         }
 
         if (!await users.CheckPasswordAsync(user, password))
@@ -149,6 +178,14 @@ public sealed partial class SmpLoginService(
             throw new SmpAdminException(StatusCodes.Status400BadRequest, nameof(IdentityErrorDescriber.PasswordMismatch), "The current password is wrong");
         }
 
+        // as in a login: other attempts at the same time may have locked the user out
+        user = await GetCurrentUserAsync(context);
+        if (await users.IsLockedOutAsync(user))
+        {
+            throw LockedOut();
+        }
+
+        await users.ResetAccessFailedCountAsync(user);
         return user;
     }
 
@@ -164,7 +201,29 @@ public sealed partial class SmpLoginService(
     public async Task RenewAsync(HttpContext context)
     {
         var user = await GetCurrentUserAsync(context);
-        await SmpLoginCookies.SignInAsync(context, user, await userGroups.GetRoleIdsAsync(user.Id, context.RequestAborted));
+        await SmpLoginCookies.RenewAsync(context, user, await userGroups.GetRoleIdsAsync(user.Id, context.RequestAborted));
+    }
+
+    private static SmpAdminException LockedOut()
+        => new(StatusCodes.Status400BadRequest, "LockedOut", "Too many wrong passwords. Wait a few minutes and try again.");
+
+    private async Task EndLoginsAsync(string userId)
+    {
+        IdentityResult result;
+        var attempt = 0;
+        do
+        {
+            // read again when the user was changed at the same time
+            if (await users.FindByIdAsync(userId) is not { } user)
+            {
+                return;
+            }
+
+            result = await users.UpdateSecurityStampAsync(user);
+        }
+        while (!result.Succeeded && ++attempt < 5);
+
+        SmpAdminException.ThrowIfFailed(result);
     }
 
     private static void VerifyNothing(string password) => new SmpPasswordHasher().VerifyHashedPassword(DummyUser, DummyHash.Value, password);
@@ -208,7 +267,7 @@ public sealed partial class SmpLoginService(
             roleIds = await CheckAllowedAsync(user);
         }
 
-        await SmpLoginCookies.SignInAsync(context, user!, roleIds);
+        await SmpLoginCookies.SignInAsync(context, user!, roleIds, time.GetUtcNow());
         await auditor.AuditAsync(AuditActionType.Execute, true, "login-user", user!.Id, user.UserName);
         LogSucceeded(SmpPublicApiMiddleware.LogEscape(user.UserName));
         return user;

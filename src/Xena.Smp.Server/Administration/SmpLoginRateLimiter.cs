@@ -13,6 +13,8 @@ namespace Xena.Smp.Server.Administration;
 /// </summary>
 public sealed class SmpLoginRateLimiter : IDisposable
 {
+    private const string ApiPrefix = "api ";
+
     private readonly PartitionedRateLimiter<string>? _limiter;
     private readonly IReadOnlyList<System.Net.IPNetwork> _trustedProxies;
 
@@ -39,13 +41,33 @@ public sealed class SmpLoginRateLimiter : IDisposable
             return;
         }
 
-        using var lease = _limiter.AttemptAcquire(SmpClientAddress.GetPartition(SmpClientAddress.Get(context, _trustedProxies)));
+        using var lease = _limiter.AttemptAcquire(GetPartition(context));
         if (!lease.IsAcquired)
         {
             context.Response.Headers.RetryAfter = "60";
             throw new SmpAdminException(StatusCodes.Status429TooManyRequests, "TooManyAttempts", "Too many attempts. Wait a minute and try again.");
         }
     }
+
+    /// <summary>
+    /// Whether the client has tried too many wrong passwords in the REST API. Only failures count there, as programs log
+    /// in with every call, and they do not take away the attempts of the administration.
+    /// </summary>
+    public bool IsApiBlocked(HttpContext context)
+    {
+        if (_limiter is null)
+        {
+            return false;
+        }
+
+        using var lease = _limiter.AttemptAcquire(ApiPrefix + GetPartition(context), 0);
+        return !lease.IsAcquired;
+    }
+
+    /// <summary>Counts a wrong password in the REST API.</summary>
+    public void CountApiFailure(HttpContext context) => _limiter?.AttemptAcquire(ApiPrefix + GetPartition(context)).Dispose();
+
+    private string GetPartition(HttpContext context) => SmpClientAddress.GetPartition(SmpClientAddress.Get(context, _trustedProxies));
 
     /// <inheritdoc/>
     public void Dispose() => _limiter?.Dispose();

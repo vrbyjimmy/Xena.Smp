@@ -341,9 +341,13 @@ public sealed class SmpAdministrationOptions
     /// <summary>A login ends when it was not used for this long.</summary>
     public TimeSpan SessionTimeout { get; set; } = TimeSpan.FromHours(1);
 
+    /// <summary>A login ends after this time even when it is used all the time.</summary>
+    public TimeSpan LongestSession { get; set; } = TimeSpan.FromHours(12);
+
     /// <summary>
     /// How many passwords and two-factor codes a client address may try on a node per minute; 0 = no limit. The lockout
-    /// of a user after 5 failures does not depend on it.
+    /// of a user after 5 failures does not depend on it. The same number of wrong passwords is allowed for the Basic
+    /// authentication of the REST API, counted apart.
     /// </summary>
     public int LoginAttemptsPerMinute { get; set; } = 20;
 
