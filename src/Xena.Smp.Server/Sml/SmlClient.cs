@@ -47,7 +47,7 @@ public sealed class SmlClient(SmpOutboundHttp http, SmlInfo sml, TimeSpan timeou
     public Task PrepareMigrationAsync(string smpId, ParticipantIdentifier participantId, string migrationKey, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(migrationKey);
-        return CallParticipantsAsync("prepareMigrateIn", SmlMessages.Migration("PrepareMigrationRecord", smpId, participantId, migrationKey), cancellationToken);
+        return CallParticipantsAsync("prepareMigrateIn", SmlMessages.Migration("PrepareMigrationRecord", smpId, participantId, migrationKey), cancellationToken, migrationKey);
     }
 
     /// <summary>Takes a prepared migration back: a preparation with an empty key (DomiSML from 5.1).</summary>
@@ -58,7 +58,7 @@ public sealed class SmlClient(SmpOutboundHttp http, SmlInfo sml, TimeSpan timeou
     public Task CompleteMigrationAsync(string smpId, ParticipantIdentifier participantId, string migrationKey, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(migrationKey);
-        return CallParticipantsAsync("migrateIn", SmlMessages.Migration("CompleteMigrationRecord", smpId, participantId, migrationKey), cancellationToken);
+        return CallParticipantsAsync("migrateIn", SmlMessages.Migration("CompleteMigrationRecord", smpId, participantId, migrationKey), cancellationToken, migrationKey);
     }
 
     // ---- the SMP
@@ -92,13 +92,13 @@ public sealed class SmlClient(SmpOutboundHttp http, SmlInfo sml, TimeSpan timeou
             SmlMessages.PrepareChangeCertificate(pem, migrationDate),
             cancellationToken);
 
-    private Task<XElement?> CallParticipantsAsync(string operation, XElement body, CancellationToken cancellationToken)
-        => CallAsync(sml.ManageParticipantIdentifierEndpointAddress, "participant." + operation, SmlMessages.ParticipantAction(operation), body, cancellationToken);
+    private Task<XElement?> CallParticipantsAsync(string operation, XElement body, CancellationToken cancellationToken, string? secret = null)
+        => CallAsync(sml.ManageParticipantIdentifierEndpointAddress, "participant." + operation, SmlMessages.ParticipantAction(operation), body, cancellationToken, secret);
 
     private Task<XElement?> CallPublishersAsync(string operation, XElement body, CancellationToken cancellationToken)
         => CallAsync(sml.ManageServiceMetaDataEndpointAddress, "smp." + operation, SmlMessages.PublisherAction(operation), body, cancellationToken);
 
-    private async Task<XElement?> CallAsync(string url, string operation, string soapAction, XElement body, CancellationToken cancellationToken)
+    private async Task<XElement?> CallAsync(string url, string operation, string soapAction, XElement body, CancellationToken cancellationToken, string? secret = null)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
         {
@@ -117,6 +117,11 @@ public sealed class SmlClient(SmpOutboundHttp http, SmlInfo sml, TimeSpan timeou
                 {
                     var (status, bytes) = await http.SendAsync(request, timeout, cancellationToken);
                     return Read(status, bytes);
+                }
+                catch (SmlException ex) when (secret is not null && ex.Message.Contains(secret, StringComparison.Ordinal))
+                {
+                    // the message goes to the log and to the caller
+                    throw new SmlException(ex.Kind, ex.Message.Replace(secret, "***", StringComparison.Ordinal), null);
                 }
                 catch (Exception ex) when (ex is HttpRequestException or TimeoutException or IOException)
                 {

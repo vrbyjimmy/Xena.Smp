@@ -223,15 +223,25 @@ public sealed class TelemetryTests : ManagementApiTestBase
         var path = $"/migration/inbound/{Uri.EscapeDataString(Participant.UriEncoded)}/{Uri.EscapeDataString(key)}";
         await AssertStatusAsync(HttpStatusCode.OK, await SendAsync(HttpMethod.Put, path, Basic(UserName), host: _node));
         await AssertStatusAsync(HttpStatusCode.BadRequest, await SendAsync(HttpMethod.Put, path, Basic(UserName), host: _node));
+        await SendAsync(HttpMethod.Get, path, Basic(UserName), host: _node);
+        await SendAsync(HttpMethod.Put, path + "/more", Basic(UserName), host: _node);
+        await SendAsync(HttpMethod.Put, "/Migration//inbound/" + Uri.EscapeDataString(key), Basic(UserName), host: _node);
+
+        // the SML repeats what it got
+        network.Intercept = _ => FakePeppolNetwork.Fault("BadRequestFault", "The key " + key + " is wrong");
+        var other = await SendAsync(HttpMethod.Put, path.Replace("9915", "9916", StringComparison.Ordinal), Basic(UserName), host: _node);
+        await AssertStatusAsync(HttpStatusCode.InternalServerError, other);
+        StringAssert.Contains(await other.Content.ReadAsStringAsync(), "The key *** is wrong");
 
         Flush();
-        var span = Spans().Single(a => a.DisplayName == "smp.sml participant.migrateIn");
+        var span = Spans().First(a => a.DisplayName == "smp.sml participant.migrateIn");
         Assert.AreEqual(ActivityKind.Client, span.Kind);
         Assert.AreEqual("sml.test", span.GetTagItem(SmpTelemetry.ServerAddressTag));
         Assert.IsTrue(Spans().Any(a => a.Kind == ActivityKind.Server && a.TraceId == span.TraceId));
         var text = string.Join('\n', Spans().SelectMany(a => a.TagObjects.Select(t => $"{t.Key}={t.Value}").Append(a.DisplayName))
             .Concat(_logs.ToArray().Select(l => l.FormattedMessage + l.Exception + string.Join(' ', l.Attributes ?? []))));
-        Assert.IsFalse(text.Contains(key, StringComparison.Ordinal) || text.Contains(Uri.EscapeDataString(key), StringComparison.Ordinal), text);
+        StringAssert.Contains(text, "/migration/inbound/***");
+        Assert.IsFalse(text.Contains("SeCrEt12", StringComparison.OrdinalIgnoreCase), text);
     }
 
     [TestMethod]

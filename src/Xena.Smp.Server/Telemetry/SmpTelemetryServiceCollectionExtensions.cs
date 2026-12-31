@@ -41,6 +41,7 @@ public static class SmpTelemetryServiceCollectionExtensions
                     o.RecordException = true;
                     o.Filter = context => !IsProbe(context.Request.Path);
                 })
+                .AddProcessor(new SmpMigrationKeyRedactor())
                 .AddNpgsql()
                 .AddFusionCacheInstrumentation()
                 .AddOtlpExporter(o => ConfigureExporter(o, options)))

@@ -126,6 +126,87 @@ public sealed class SmlTests : PeppolNetworkTestBase
         CollectionAssert.AreEqual(new[] { Id }, Network.Participants.Keys.ToArray());
     }
 
+    /// <summary>The database is gone when the change is taken back, and so are the settings that tell which SML it was.</summary>
+    [TestMethod]
+    public async Task ServiceGroup_DatabaseIsGone_TheSmlIsStillCorrected()
+    {
+        async Task RenameAsync(FormattableString sql)
+        {
+            await using var db = await Db.OpenAsync();
+            await db.Database.ExecuteSqlAsync(sql);
+        }
+
+        var broken = false;
+        Network.Before = async _ =>
+        {
+            if (!broken)
+            {
+                broken = true;
+                await RenameAsync($"ALTER TABLE smp_settings RENAME TO gone; ALTER TABLE smp_service_group RENAME TO gone_group");
+            }
+        };
+        await AssertStatusAsync(HttpStatusCode.InternalServerError, await PutServiceGroupAsync());
+        CollectionAssert.AreEqual(new[] { "manageparticipantidentifier createIn", "manageparticipantidentifier deleteIn" }, Network.CallsSnapshot.ToArray());
+        Assert.IsEmpty(Network.Participants);
+        await RenameAsync($"ALTER TABLE gone RENAME TO smp_settings; ALTER TABLE gone_group RENAME TO smp_service_group");
+        await AssertStatusAsync(HttpStatusCode.OK, await PutServiceGroupAsync());
+    }
+
+    /// <summary>The SML does its work, but the answer gets lost: the work is taken back, so that the call can be repeated.</summary>
+    [TestMethod]
+    public async Task ServiceGroup_LostAnswerOfTheSml_IsTakenBack()
+    {
+        Network.LoseNextAnswer = true;
+        var response = await PutServiceGroupAsync();
+        await AssertStatusAsync(HttpStatusCode.InternalServerError, response);
+        Assert.IsFalse((await response.Content.ReadAsStringAsync()).Contains("not known", StringComparison.Ordinal));
+        Assert.IsEmpty(Network.Participants);
+        await AssertStatusAsync(HttpStatusCode.OK, await PutServiceGroupAsync());
+
+        Network.LoseNextAnswer = true;
+        await AssertStatusAsync(HttpStatusCode.InternalServerError, await AsUserAsync(HttpMethod.Delete, Path(Participant)));
+        Assert.IsTrue(await ExistsAsync());
+        Assert.IsTrue(Network.Participants.ContainsKey(Id));
+
+        // no connection at all: nobody knows, and the way out is told
+        Network.Intercept = _ => throw new HttpRequestException("no route");
+        response = await AsUserAsync(HttpMethod.Delete, Path(Participant));
+        StringAssert.Contains(await response.Content.ReadAsStringAsync(), "delete-in-sml=false");
+        Network.Intercept = null;
+        await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Delete, Path(Participant)));
+    }
+
+    [TestMethod]
+    public async Task Repair_LeavesWhatChangesWhileItRuns_AndTellsWhatItDidWhenStopped()
+    {
+        foreach (var name in new[] { "9915:o1", "9915:o2", "9915:o3", "9915:o4", "9915:o5" })
+        {
+            Network.Participants[P(name).UriEncoded] = FakePeppolNetwork.SmpId;
+        }
+
+        var reconciliation = Host.Get<SmlReconciliation>();
+        var job = await reconciliation.SyncAsync(AdminId);
+        using var stop = new CancellationTokenSource();
+        var calls = 0;
+        Network.Before = async _ =>
+        {
+            if (++calls == 1)
+            {
+                await Host.Get<ServiceGroupManager>().CreateAsync(UserId, P("9915:o3"), null, null, false);
+            }
+            else
+            {
+                await stop.CancelAsync();
+            }
+        };
+        await Assert.ThrowsAsync<OperationCanceledException>(() => reconciliation.RepairAsync(job.Id, SmlRepairAction.RemoveOrphans, null, AdminId, stop.Token));
+        CollectionAssert.AreEquivalent(new[] { P("9915:o3").UriEncoded, P("9915:o5").UriEncoded }, Network.Participants.Keys.ToArray());
+        var result = (await Host.Get<LongRunningJobManager>().GetAllAsync(SmlReconciliation.RepairJobType)).Single();
+        Assert.IsFalse(result.Success);
+        StringAssert.Contains(result.Result, "OK - " + P("9915:o4").UriEncoded);
+        StringAssert.Contains(result.Result, "It was stopped before its end\n\nSucceeded: 3\nAlready done: 1\nFailed: 0");
+    }
+
     [TestMethod]
     public async Task Sml_NotConfigured_IsTold()
     {
@@ -163,6 +244,8 @@ public sealed class SmlTests : PeppolNetworkTestBase
         Network.Intercept = _ => FakePeppolNetwork.Fault("InternalErrorFault", "broken");
         StringAssert.Contains((await Assert.ThrowsExactlyAsync<SmpSmlException>(() => registration.RegisterAsync())).Message, "broken");
         Assert.AreEqual((SmlRegistrationState.CheckFailed, "broken"), (await registration.GetRegistrationAsync()) is { } failed ? (failed.State, failed.Error) : default);
+        Network.Intercept = null;
+        Assert.AreEqual(SmlRegistrationState.NotRegistered, (await registration.GetRegistrationAsync())!.State, "a failure is not kept");
         await using var db = await Db.OpenAsync();
         Assert.AreEqual(1, await db.AuditItems.CountAsync(a => !a.Success && a.Action!.Contains("smp-sml-create")));
     }

@@ -83,16 +83,10 @@ public sealed class OutboundTests
     [TestMethod]
     public void DnsName_IsThatOfTheSpecification()
     {
-        // the example of the Peppol policy for the use of identifiers
-        Assert.AreEqual(
-            "eh5bokax55nysdgeqe4mqkgrrfdy7skgqgbznh6bxzpmxksdvdxq.iso6523-actorid-upis.sml.example.org".Length,
-            BdxlLookup.GetDnsName(Participant, "sml.example.org.").Length);
-        var hash = System.Security.Cryptography.SHA256.HashData("9915:test"u8);
-        var first = "abcdefghijklmnopqrstuvwxyz234567"[hash[0] >> 3];
-        var last = "abcdefghijklmnopqrstuvwxyz234567"[(hash[31] & 1) << 4];
-        var name = BdxlLookup.GetDnsName(new ParticipantIdentifier("ISO6523-actorid-upis", "9915:TEST"), "sml.example.org.");
-        Assert.AreEqual((first, last), (name[0], name[51]));
-        StringAssert.EndsWith(name, ".iso6523-actorid-upis.sml.example.org");
+        // base32(sha256("9915:test")), computed by another program
+        const string expected = "eh5boavaktmbgzyh2a63dz4qov33fvp5nsdvqklucfraayoodw6a.iso6523-actorid-upis.sml.example.org";
+        Assert.AreEqual(expected, BdxlLookup.GetDnsName(Participant, "sml.example.org."));
+        Assert.AreEqual(expected, BdxlLookup.GetDnsName(new ParticipantIdentifier("ISO6523-actorid-upis", "9915:TEST"), "sml.example.org."));
     }
 
     [TestMethod]

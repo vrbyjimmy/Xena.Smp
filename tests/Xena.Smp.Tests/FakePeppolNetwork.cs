@@ -69,6 +69,9 @@ internal sealed class FakePeppolNetwork : HttpMessageHandler
             new XElement("faultstring", "fault string"),
             new XElement("detail", new XElement(Lrs + name, new XElement(Lrs + "FaultMessage", message)))));
 
+    /// <summary>The next call is done, but its answer never arrives.</summary>
+    public bool LoseNextAnswer { get; set; }
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         if (!IsReachable)
@@ -88,7 +91,14 @@ internal sealed class FakePeppolNetwork : HttpMessageHandler
         lock (_lock)
         {
             Calls.Add(call);
-            return Intercept?.Invoke(call) ?? (isSml ? AnswerSml(request, body) : AnswerDirectory(request, body));
+            var answer = Intercept?.Invoke(call) ?? (isSml ? AnswerSml(request, body) : AnswerDirectory(request, body));
+            if (LoseNextAnswer)
+            {
+                LoseNextAnswer = false;
+                throw new HttpRequestException("The connection was closed");
+            }
+
+            return answer;
         }
     }
 

@@ -4,6 +4,7 @@
 // was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Xml.Linq;
 using Microsoft.EntityFrameworkCore;
@@ -192,7 +193,6 @@ public sealed partial class SmlReconciliation(
         {
             var log = new RepairLog();
             log.Line($"Action: {action.GetId()}\nReport: {syncJobId}\nSMP ID: {sml.SmpId}\nParticipants: {participants.Count.ToString(CultureInfo.InvariantCulture)}\n");
-            var local = await serviceGroups.GetAllIdsAsync(cancellationToken);
             var list = new List<ParticipantIdentifier>();
             foreach (var uri in participants)
             {
@@ -200,30 +200,35 @@ public sealed partial class SmlReconciliation(
                 {
                     log.Failed(uri, "no valid participant identifier");
                 }
-                else if (local.Contains(participant.UriEncoded) != (action == SmlRepairAction.RegisterMissing))
-                {
-                    // the report is older than a change: the SML must not lose a participant that has a service group again
-                    log.AlreadyDone(uri, action == SmlRepairAction.RegisterMissing ? "the service group was deleted since" : "the service group exists");
-                }
                 else
                 {
                     list.Add(participant);
                 }
             }
 
-            if (action == SmlRepairAction.CreateLocally)
+            try
             {
-                await CreateLocallyAsync(list, userId, log, cancellationToken);
+                await (action == SmlRepairAction.CreateLocally
+                    ? CreateLocallyAsync(list, userId, log, cancellationToken)
+                    : RepairInSmlAsync(sml, action, list, log, cancellationToken));
             }
-            else
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                await RepairInSmlAsync(sml, action, list, log, cancellationToken);
+                // what was done until now is told in the result
+                log.Line("\n" + ReasonOf(ex));
+                await FinishAsync(false);
+                throw new JobStoppedException(log.ToString(), ex);
             }
 
-            log.Line($"\nSucceeded: {log.SucceededCount}\nAlready done: {log.AlreadyDoneCount}\nFailed: {log.FailedCount}");
-            LogRepaired(action.GetId(), log.SucceededCount, log.AlreadyDoneCount, log.FailedCount);
-            await auditor.AuditAsync(AuditActionType.Execute, true, "smp-sml-repair", action.GetId(), sml.SmpId, log.SucceededCount, log.AlreadyDoneCount, log.FailedCount);
+            await FinishAsync(true);
             return (LongRunningJobManager.ResultText, log.ToString());
+
+            Task FinishAsync(bool success)
+            {
+                log.Line($"\nSucceeded: {log.SucceededCount}\nAlready done: {log.AlreadyDoneCount}\nFailed: {log.FailedCount}");
+                LogRepaired(action.GetId(), log.SucceededCount, log.AlreadyDoneCount, log.FailedCount);
+                return auditor.AuditAsync(AuditActionType.Execute, success, "smp-sml-repair", action.GetId(), sml.SmpId, log.SucceededCount, log.AlreadyDoneCount, log.FailedCount);
+            }
         });
 
     private async Task CreateLocallyAsync(List<ParticipantIdentifier> participants, string userId, RepairLog log, CancellationToken cancellationToken)
@@ -231,6 +236,11 @@ public sealed partial class SmlReconciliation(
         foreach (var participant in participants)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if ((await LeaveOutdatedAsync(SmlRepairAction.CreateLocally, [participant], log, cancellationToken)).Length == 0)
+            {
+                continue;
+            }
+
             try
             {
                 // not in the SML, which has them already
@@ -247,9 +257,15 @@ public sealed partial class SmlReconciliation(
     private async Task RepairInSmlAsync(SmlConnection sml, SmlRepairAction action, List<ParticipantIdentifier> participants, RepairLog log, CancellationToken cancellationToken)
     {
         var register = action == SmlRepairAction.RegisterMissing;
-        foreach (var chunk in participants.Chunk(Math.Max(1, options.Value.Sml.RepairChunkSize)))
+        foreach (var part in participants.Chunk(Math.Max(1, options.Value.Sml.RepairChunkSize)))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var chunk = await LeaveOutdatedAsync(action, part, log, cancellationToken);
+            if (chunk.Length == 0)
+            {
+                continue;
+            }
+
             try
             {
                 // a call that was sent is not cancelled: nobody would know whether it was done
@@ -272,6 +288,11 @@ public sealed partial class SmlReconciliation(
             foreach (var participant in chunk)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if ((await LeaveOutdatedAsync(action, [participant], log, cancellationToken)).Length == 0)
+                {
+                    continue;
+                }
+
                 try
                 {
                     await (register
@@ -289,6 +310,22 @@ public sealed partial class SmlReconciliation(
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// The participants that still differ, asked right before they are sent: the report is older than a change, and the SML
+    /// must not lose a participant that has a service group again.
+    /// </summary>
+    private async Task<ParticipantIdentifier[]> LeaveOutdatedAsync(SmlRepairAction action, ParticipantIdentifier[] participants, RepairLog log, CancellationToken cancellationToken)
+    {
+        var register = action == SmlRepairAction.RegisterMissing;
+        var existing = await serviceGroups.GetExistingAsync(participants, cancellationToken);
+        foreach (var participant in participants.Where(p => existing.Contains(p) != register))
+        {
+            log.AlreadyDone(participant.UriEncoded, register ? "the service group was deleted since" : "the service group exists");
+        }
+
+        return [.. participants.Where(p => existing.Contains(p) == register)];
     }
 
     // ---- both
@@ -335,16 +372,23 @@ public sealed partial class SmlReconciliation(
         }
         catch (Exception ex)
         {
-            var reason = ex switch
-            {
-                SmpServerException => ex.Message,
-                OperationCanceledException => "It was stopped before its end",
-                _ => "An internal error, see the log",
-            };
+            var reason = ex is JobStoppedException ? ex.Message : ReasonOf(ex);
             await jobs.AddAsync(new SmpJobResult(id, jobType, description, start, time.GetUtcNow(), false, userId, LongRunningJobManager.ResultText, reason), CancellationToken.None);
+            if (ex is JobStoppedException { InnerException: { } cause })
+            {
+                ExceptionDispatchInfo.Throw(cause);
+            }
+
             throw;
         }
     }
+
+    private static string ReasonOf(Exception ex) => ex switch
+    {
+        SmpServerException => ex.Message,
+        OperationCanceledException => "It was stopped before its end",
+        _ => "An internal error, see the log",
+    };
 
     [LoggerMessage(Level = LogLevel.Information, Message = "The SML has {SmlCount} participants of this SMP, which has {LocalCount}: {Missing} are missing in the SML, {Orphans} are only there")]
     private partial void LogCompared(int smlCount, int localCount, int missing, int orphans);
@@ -354,6 +398,9 @@ public sealed partial class SmlReconciliation(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The SML job '{JobId}' failed")]
     private partial void LogJobFailed(Exception exception, string jobId);
+
+    /// <summary>A job that did a part of its work; the message tells which.</summary>
+    private sealed class JobStoppedException(string result, Exception inner) : Exception(result, inner);
 
     private sealed class RepairLog
     {

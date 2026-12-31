@@ -154,7 +154,21 @@ public sealed partial class SmlPublisherRegistration(
             return null;
         }
 
-        return sml is null ? null : await cache.GetSmlRegistrationAsync(CacheName(sml), ct => ReadAsync(sml, ct), cancellationToken);
+        if (sml is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await cache.GetSmlRegistrationAsync(CacheName(sml), ct => ReadAsync(sml, ct), cancellationToken);
+        }
+        catch (SmlException ex)
+        {
+            // not kept: the next one asks again
+            LogFailed(ex, "read the registration of", sml.SmpId);
+            return new SmlRegistration(SmlRegistrationState.CheckFailed, sml.Client.Sml.Id, sml.SmpId, time.GetUtcNow()) { Error = ex.Message };
+        }
     }
 
     private async Task<SmlRegistration?> ReadAsync(SmlConnection sml, CancellationToken cancellationToken)
@@ -168,11 +182,6 @@ public sealed partial class SmlPublisherRegistration(
         catch (SmlException ex) when (ex.Kind == SmlErrorKind.NotFound)
         {
             return result with { State = SmlRegistrationState.NotRegistered };
-        }
-        catch (SmlException ex)
-        {
-            LogFailed(ex, "read the registration of", sml.SmpId);
-            return result with { State = SmlRegistrationState.CheckFailed, Error = ex.Message };
         }
     }
 

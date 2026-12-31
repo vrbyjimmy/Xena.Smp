@@ -63,40 +63,39 @@ public sealed class SmlConnector(IServiceProvider services, SmpOutboundHttp http
 public sealed partial class SmlRegistrationHook(SmlConnector connector, ILogger<SmlRegistrationHook> logger) : IRegistrationHook
 {
     /// <inheritdoc/>
-    public Task CreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
-        => CallAsync(participantId, true, id => $"Could not create business {id} in SML", cancellationToken);
+    public Task<Func<Task>> CreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
+        => CallAsync(participantId, true, cancellationToken);
 
     /// <inheritdoc/>
-    public Task UndoCreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
-        => CallAsync(participantId, false, id => $"Unable to rollback create business {id} in SML", cancellationToken);
+    public Task<Func<Task>> DeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
+        => CallAsync(participantId, false, cancellationToken);
 
-    /// <inheritdoc/>
-    public Task DeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
-        => CallAsync(participantId, false, id => $"Could not delete business {id} from SML", cancellationToken);
-
-    /// <inheritdoc/>
-    public Task UndoDeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
-        => CallAsync(participantId, true, id => $"Unable to rollback delete business {id} in SML", cancellationToken);
-
-    private async Task CallAsync(ParticipantIdentifier participantId, bool create, Func<string, string> message, CancellationToken cancellationToken)
+    private async Task<Func<Task>> CallAsync(ParticipantIdentifier participantId, bool create, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(participantId);
         var id = participantId.UriEncoded;
+        var message = create ? $"Could not create business {id} in SML" : $"Could not delete business {id} from SML";
+        SmlConnection? sml;
         try
         {
-            if (await connector.TryConnectAsync(cancellationToken) is not { } sml)
-            {
-                return;
-            }
-
-            await (create
-                ? sml.Client.CreateParticipantAsync(sml.SmpId, participantId, cancellationToken)
-                : sml.Client.DeleteParticipantAsync(sml.SmpId, participantId, cancellationToken));
-            LogDone(create ? "Created" : "Deleted", id);
+            sml = await connector.TryConnectAsync(cancellationToken);
         }
         catch (SmpPreconditionFailedException ex)
         {
-            throw new RegistrationHookException(message(id) + " - " + ex.Message, ex);
+            throw new RegistrationHookException(message + " - " + ex.Message, ex);
+        }
+
+        if (sml is null)
+        {
+            return NullRegistrationHook.NothingToUndo;
+        }
+
+        // the same SML, whatever the settings are by then, and without the database, which may be what fails
+        Task UndoAsync() => SendAsync(sml, participantId, !create, CancellationToken.None);
+        try
+        {
+            await SendAsync(sml, participantId, create, cancellationToken);
+            return UndoAsync;
         }
         catch (SmlException ex)
         {
@@ -105,9 +104,40 @@ public sealed partial class SmlRegistrationHook(SmlConnector connector, ILogger<
             {
                 SmlErrorKind.Unauthorized => "Seems like this SMP is not registered to the SML, or you're providing invalid credentials!",
                 SmlErrorKind.NotFound when !create => $"The business {id} was not present in the SML and hence could not be deleted.",
-                _ => message(id),
+                _ => message,
             };
-            throw new RegistrationHookException(reason + " - " + ex.Message, ex);
+            var hint = ex.Kind == SmlErrorKind.Communication && !await TryTakeBackAsync(UndoAsync, create, id)
+                ? $". It is not known whether the SML did it; if it did, repeat the call with '{(create ? "create" : "delete")}-in-sml=false'"
+                : string.Empty;
+            throw new RegistrationHookException(reason + " - " + ex.Message + hint, ex);
+        }
+    }
+
+    private async Task SendAsync(SmlConnection sml, ParticipantIdentifier participantId, bool create, CancellationToken cancellationToken)
+    {
+        await (create
+            ? sml.Client.CreateParticipantAsync(sml.SmpId, participantId, cancellationToken)
+            : sml.Client.DeleteParticipantAsync(sml.SmpId, participantId, cancellationToken));
+        LogDone(create ? "Created" : "Deleted", participantId.UriEncoded);
+    }
+
+    /// <summary>After a call without an answer, which the SML may have done or not. Returns whether it is undone for sure.</summary>
+    private async Task<bool> TryTakeBackAsync(Func<Task> undo, bool create, string id)
+    {
+        try
+        {
+            await undo();
+            return true;
+        }
+        catch (SmlException ex) when (create ? ex.Kind == SmlErrorKind.NotFound : ex.IsAlreadyRegistered)
+        {
+            // the SML did not do it
+            return true;
+        }
+        catch (SmlException ex)
+        {
+            LogFailed(ex, create ? "take back the creation of" : "take back the deletion of", id);
+            return false;
         }
     }
 

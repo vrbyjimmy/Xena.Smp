@@ -442,7 +442,7 @@ public sealed partial class SmpExchangeApi(
                     if (card is null)
                     {
                         // a business card that stays shows the replaced document types
-                        await directoryUpdater.UpdateAsync(sg.ParticipantId, false);
+                        await directoryUpdater.UpdateAsync(sg.ParticipantId);
                     }
                 }
                 else

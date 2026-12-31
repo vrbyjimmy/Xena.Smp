@@ -31,47 +31,73 @@ public sealed partial class SmpDirectoryUpdater(
 {
     private readonly SemaphoreSlim _slots = new(Math.Max(1, options.Value.Directory.Parallelism));
 
-    // whether a deletion is among the changes that wait; a key without a waiting change is one being sent
-    private readonly Dictionary<ParticipantIdentifier, bool?> _pending = [];
+    // the strongest of the changes that wait; a key without a waiting change is one being sent
+    private readonly Dictionary<ParticipantIdentifier, Change?> _pending = [];
     private readonly Lock _lock = new();
+
+    private enum Change
+    {
+        /// <summary>The business card or the service information was saved.</summary>
+        Saved,
+
+        /// <summary>The business card is gone, because the participant is with another SMP now.</summary>
+        Moved,
+
+        /// <summary>The business card was deleted.</summary>
+        Deleted,
+    }
 
     /// <inheritdoc/>
     public Task BusinessCardSavedAsync(SmpBusinessCard businessCard, bool syncToDirectory)
     {
         ArgumentNullException.ThrowIfNull(businessCard);
-        return syncToDirectory ? UpdateAsync(businessCard.ParticipantId, false) : Task.CompletedTask;
+        return syncToDirectory ? UpdateAsync(businessCard.ParticipantId) : Task.CompletedTask;
     }
 
     /// <inheritdoc/>
     public Task BusinessCardDeletedAsync(ParticipantIdentifier participantId, bool syncToDirectory)
-        => syncToDirectory ? UpdateAsync(participantId, true) : Task.CompletedTask;
+        => syncToDirectory ? QueueAsync(participantId, Change.Deleted) : Task.CompletedTask;
 
     /// <inheritdoc/>
     public Task ServiceInformationSavedAsync(SmpServiceInformation serviceInformation, bool created)
     {
         ArgumentNullException.ThrowIfNull(serviceInformation);
-        return UpdateAsync(serviceInformation.ParticipantId, false);
+        return UpdateAsync(serviceInformation.ParticipantId);
     }
 
     /// <inheritdoc/>
-    public Task ServiceInformationDeletedAsync(ParticipantIdentifier participantId, DocumentTypeIdentifier documentTypeId) => UpdateAsync(participantId, false);
+    public Task ServiceInformationDeletedAsync(ParticipantIdentifier participantId, DocumentTypeIdentifier documentTypeId) => UpdateAsync(participantId);
 
-    /// <summary>Queues the participant when the automatic update is on.</summary>
-    /// <param name="participantId">The participant.</param>
-    /// <param name="cardDeleted">Whether its business card was deleted.</param>
-    public async Task UpdateAsync(ParticipantIdentifier participantId, bool cardDeleted)
+    /// <summary>Queues the participant, whose data changed, when the automatic update is on. Never fails: the change is done.</summary>
+    public Task UpdateAsync(ParticipantIdentifier participantId) => QueueAsync(participantId, Change.Saved);
+
+    /// <summary>
+    /// Queues the participant, whose business card was deleted because another SMP has it now. The entry is only deleted,
+    /// not taken over first: the Directory refuses that when the other SMP has published its own card already.
+    /// </summary>
+    public Task MovedAsync(ParticipantIdentifier participantId) => QueueAsync(participantId, Change.Moved);
+
+    private async Task QueueAsync(ParticipantIdentifier participantId, Change change)
     {
         ArgumentNullException.ThrowIfNull(participantId);
-        var settings = await GetSettingsAsync();
-        if (!settings.DirectoryIntegrationEnabled || !settings.DirectoryIntegrationAutoUpdate)
+        try
         {
+            var settings = await GetSettingsAsync();
+            if (!settings.DirectoryIntegrationEnabled || !settings.DirectoryIntegrationAutoUpdate)
+            {
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LogFailed(ex, participantId.UriEncoded);
             return;
         }
 
         lock (_lock)
         {
             var isRunning = _pending.TryGetValue(participantId, out var waiting);
-            _pending[participantId] = cardDeleted || waiting == true;
+            _pending[participantId] = waiting > change ? waiting : change;
             if (isRunning)
             {
                 return;
@@ -88,7 +114,7 @@ public sealed partial class SmpDirectoryUpdater(
     {
         while (true)
         {
-            bool cardDeleted;
+            Change change;
             lock (_lock)
             {
                 if (_pending[participantId] is not { } waiting)
@@ -97,7 +123,7 @@ public sealed partial class SmpDirectoryUpdater(
                     return;
                 }
 
-                cardDeleted = waiting;
+                change = waiting;
                 _pending[participantId] = null;
             }
 
@@ -106,7 +132,7 @@ public sealed partial class SmpDirectoryUpdater(
                 await _slots.WaitAsync(cancellationToken);
                 try
                 {
-                    await SendAsync(participantId, cardDeleted, cancellationToken);
+                    await SendAsync(participantId, change, cancellationToken);
                 }
                 finally
                 {
@@ -121,7 +147,7 @@ public sealed partial class SmpDirectoryUpdater(
         }
     }
 
-    private async Task SendAsync(ParticipantIdentifier participantId, bool cardDeleted, CancellationToken cancellationToken)
+    private async Task SendAsync(ParticipantIdentifier participantId, Change change, CancellationToken cancellationToken)
     {
         var settings = await GetSettingsAsync();
         var businessCards = services.GetRequiredService<BusinessCardManager>();
@@ -133,10 +159,14 @@ public sealed partial class SmpDirectoryUpdater(
                 await client.AddAsync(settings, participantId, cancellationToken);
                 LogSent("changed", participantId.UriEncoded);
             }
-            else if (cardDeleted)
+            else if (change != Change.Saved)
             {
                 // first added: that makes this SMP the owner of the entry, also after a change of its certificate
-                await client.AddAsync(settings, participantId, cancellationToken);
+                if (change == Change.Deleted)
+                {
+                    await client.AddAsync(settings, participantId, cancellationToken);
+                }
+
                 await client.DeleteAsync(settings, participantId, cancellationToken);
                 LogSent("deleted", participantId.UriEncoded);
             }
@@ -151,7 +181,7 @@ public sealed partial class SmpDirectoryUpdater(
                 return;
             }
 
-            cardDeleted = true;
+            change = change == Change.Saved ? Change.Deleted : change;
         }
     }
 

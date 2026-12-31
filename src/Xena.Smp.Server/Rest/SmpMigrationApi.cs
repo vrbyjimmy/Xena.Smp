@@ -13,6 +13,7 @@ using Xena.Smp.Domain;
 using Xena.Smp.Exchange;
 using Xena.Smp.Identifiers;
 using Xena.Smp.Server.Security;
+using Xena.Smp.Server.PeppolDirectory;
 using Xena.Smp.Server.Sml;
 using Xena.Smp.Sml;
 
@@ -32,6 +33,7 @@ public sealed partial class SmpMigrationApi(
     ParticipantMigrationManager migrations,
     SmpServiceGroupApi serviceGroupApi,
     SmlConnector connector,
+    SmpDirectoryUpdater directoryUpdater,
     IDbContextFactory<SmpDbContext> contextFactory,
     ILogger<SmpMigrationApi> logger)
 {
@@ -155,7 +157,11 @@ public sealed partial class SmpMigrationApi(
         using var ownerGuard = user.IsAdministrator ? null : SmpOwnerGuard.Require(user.Id);
 
         // the record of the migration goes with the service group, in one transaction
-        await serviceGroups.DeleteAsync(participantId, false, cancellationToken);
+        if (await serviceGroups.DeleteAsync(participantId, false, false, cancellationToken))
+        {
+            await directoryUpdater.MovedAsync(participantId);
+        }
+
         LogDone("Finalized the outbound", participantId.UriEncoded);
     }
 
@@ -197,7 +203,10 @@ public sealed partial class SmpMigrationApi(
         catch (SmlException ex)
         {
             throw new SmpSmlException(
-                $"Failed to confirm the migration for participant '{participantId.UriEncoded}' in SML, hence the migration failed. Please check the participant identifier and the migration key. - {ex.Message}",
+                $"Failed to confirm the migration for participant '{participantId.UriEncoded}' in SML, hence the migration failed. Please check the participant identifier and the migration key. - {ex.Message}"
+                + (ex.Kind == SmlErrorKind.Communication
+                    ? ". It is not known whether the SML did it; if the key is refused when you try again, create the Service Group with 'create-in-sml=false'"
+                    : string.Empty),
                 ex);
         }
 

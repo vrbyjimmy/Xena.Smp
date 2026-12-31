@@ -131,13 +131,13 @@ HTTPS is required, as the Peppol SMP specification requires since 1.4.0. A reque
 
 Both are called with the certificate of the keystore as the TLS client certificate, so it must be the SMP certificate of the network.
 
-*   **SML.** With `SmlEnabled`, a new service group is registered in the selected SML before it is stored, and removed from it before it is deleted; when the database refuses the change, the call is taken back. `SmlInfoId` is the ID of a predefined SML (`peppolprod`, `peppoltest`…) or of one of your own. The SMP itself must be registered there under `Smp:Sml:SmpId` first.
+*   **SML.** With `SmlEnabled`, a new service group is registered in the selected SML before it is stored, and removed from it before it is deleted; when the database fails, or the answer of the SML gets lost, the call is taken back. Should that fail too, the message says how to go on (`create-in-sml=false`, `delete-in-sml=false`), and the comparison with the SML finds the difference. `SmlInfoId` is the ID of a predefined SML (`peppolprod`, `peppoltest`…) or of one of your own. The SMP itself must be registered there under `Smp:Sml:SmpId` first.
 *   **Peppol Directory.** It is **on by default and points to the production Directory**, as in phoss-SMP. For a test system set `DirectoryHostName` to `https://test-directory.peppol.eu`, or switch it off. The Directory is told in the background when a business card or the service information of a participant with one changes; a failure is logged and does not fail the change. `POST /businesscard/{participant}/push` tells it again.
 *   **Migration** of a participant to another SMP: `PUT /migration/outbound/start/{participant}` gives the migration key to pass on; once the other SMP has taken the participant, `PUT /migration/outbound/finalize/{participant}` deletes the service group here (the SML is not told: it has the new SMP already). `cancel` ends it. The other direction is `PUT /migration/inbound/{participant}/{key}`, or `PUT /migration/inbound` with `<migration><participantID>…</participantID><migrationKey>…</migrationKey></migration>`, which registers the participant with this SMP and creates an empty service group.
 
 ### PgBouncer
 
-The server connects to PostgreSQL through [PgBouncer](https://www.pgbouncer.org/) in the transaction mode (`pool_mode = transaction`). It uses nothing that lives longer than a transaction: the locks between the nodes are transaction locks. Create the database before the first start; the tables are made by the server. An import, an export or a bulk change holds one connection of the pool for its lock beside the one it works with, so leave `idle_transaction_timeout` of PgBouncer and `idle_in_transaction_session_timeout` of PostgreSQL off, or longer than an import takes.
+The server connects to PostgreSQL through [PgBouncer](https://www.pgbouncer.org/) in the transaction mode (`pool_mode = transaction`). It uses nothing that lives longer than a transaction: the locks between the nodes are transaction locks. Create the database before the first start; the tables are made by the server. An import, an export, a bulk change, a migration call and a comparison with the SML or its repair hold one connection of the pool for their lock beside the one they work with, and the deletion of a service group keeps its transaction open while the SML is called (up to `Smp:Sml:RequestTimeout`). So leave `idle_transaction_timeout` of PgBouncer and `idle_in_transaction_session_timeout` of PostgreSQL off, or longer than the longest of these takes.
 
 ### OpenTelemetry
 
@@ -204,9 +204,10 @@ As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity 
 *   Endpoints and a redirect of one document type replace each other (phoss-SMP keeps both and keeps answering the redirect).
 *   An export, an import and a bulk change run once at a time in the whole cluster (a PostgreSQL advisory lock), not only on one node; a second bulk change is answered 503 while one runs.
 *   A write that conflicts with a concurrent one is answered 409.
-*   A migration is seen, started, cancelled and finished only by the owner of the participant and by administrators; one call at a time for a participant in the whole cluster, another one is answered 503. The migration key is left out of the logs and traces.
+*   A migration is seen, started, cancelled and finished only by the owner of the participant and by administrators; one call at a time for a participant in the whole cluster, another one is answered 503. The migration key is left out of the traces and of the logs (except those of ASP.NET Core itself, which write the path of each request once `Logging:LogLevel:Microsoft.AspNetCore` is `Information` or lower; the call with the XML has the key in the body).
+*   A finished outbound migration only deletes the entry in the Peppol Directory and does not take it over first (phoss-SMP does both), so that the business card of the new SMP is not removed.
 *   The TLS certificate and the host name of the SML and of the Peppol Directory are always checked.
-*   A repair of differences to the SML leaves out those that are gone since the comparison, and refuses a comparison with another SML or another SMP ID. The DNS check tells a participant that is not registered from a lookup that failed.
+*   A repair of differences to the SML leaves out those that are gone by the time they are sent, and refuses a comparison with another SML or another SMP ID. The DNS check tells a participant that is not registered from a lookup that failed.
 
 ### Several nodes
 

@@ -37,11 +37,18 @@ public sealed class MigrationApiTests : PeppolNetworkTestBase
         var list = await ReadXmlAsync(await AsUserAsync(HttpMethod.Get, "/migration/outbound?state=inprogress"));
         Assert.AreEqual(renewed, list.Root!.Elements("migration").Single().Element("migrationKey")!.Value);
 
+        await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Put, "/businesscard/" + Escaped, CardXml));
+        await WaitForDirectoryAsync(1);
+
         // the other SMP takes it; here it goes without the SML
         Network.Participants[Id] = "OTHER-SMP";
         await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Put, "/migration/outbound/finalize/" + Escaped));
         Assert.IsFalse(await ExistsAsync());
         Assert.AreEqual("OTHER-SMP", Network.Participants[Id]);
+
+        // not taken over from the other SMP by a PUT
+        await WaitForDirectoryAsync(2);
+        Assert.AreEqual("DELETE", Network.CallsSnapshot[^1].Split(' ')[0]);
         await AssertStatusAsync(HttpStatusCode.BadRequest, await AsUserAsync(HttpMethod.Put, "/migration/outbound/finalize/" + Escaped));
     }
 
