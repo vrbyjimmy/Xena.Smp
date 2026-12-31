@@ -340,9 +340,10 @@ public static partial class SmpXmlWriter
             endpoint.ServiceExpiration is { } to ? new XElement(ns + "ServiceExpirationDate", FormatDateTime(to)) : null,
 
             // without BEGIN/END lines, lines split with \n only (for .NET clients, as phoss-SMP)
-            Optional(ns + "Certificate", GetRfc1421CompliantString(endpoint.Certificate)),
-            Optional(ns + "ServiceDescription", endpoint.ServiceDescription),
-            Optional(ns + "TechnicalContactUrl", endpoint.TechnicalContactUrl),
+            // mandatory in the schema: empty when not set
+            new XElement(ns + "Certificate", GetRfc1421CompliantString(endpoint.Certificate) ?? string.Empty),
+            new XElement(ns + "ServiceDescription", endpoint.ServiceDescription ?? string.Empty),
+            new XElement(ns + "TechnicalContactUrl", endpoint.TechnicalContactUrl ?? string.Empty),
             string.IsNullOrEmpty(endpoint.TechnicalInformationUrl) ? null : new XElement(ns + "TechnicalInformationUrl", endpoint.TechnicalInformationUrl),
             PeppolExtension(endpoint.Extension));
     }
@@ -355,7 +356,7 @@ public static partial class SmpXmlWriter
             new XElement(
                 ns + "Redirect",
                 new XAttribute("href", GetPercentEncodedUrl(redirect.TargetHref)),
-                Optional(ns + "CertificateUID", redirect.SubjectUniqueIdentifier),
+                new XElement(ns + "CertificateUID", redirect.SubjectUniqueIdentifier ?? string.Empty),
                 PeppolExtension(redirect.Extension)));
     }
 
@@ -429,9 +430,10 @@ public static partial class SmpXmlWriter
             Optional(ns + "MinimumAuthenticationLevel", endpoint.MinimumAuthenticationLevel),
             endpoint.ServiceActivation is { } from ? new XElement(ns + "ServiceActivationDate", FormatDateTime(from)) : null,
             endpoint.ServiceExpiration is { } to ? new XElement(ns + "ServiceExpirationDate", FormatDateTime(to)) : null,
-            certificate is null ? null : new XElement(ns + "Certificate", Convert.ToBase64String(certificate)),
-            Optional(ns + "ServiceDescription", endpoint.ServiceDescription),
-            Optional(ns + "TechnicalContactUrl", endpoint.TechnicalContactUrl),
+            // mandatory in the schema: empty when not set
+            new XElement(ns + "Certificate", certificate is null ? string.Empty : Convert.ToBase64String(certificate)),
+            new XElement(ns + "ServiceDescription", endpoint.ServiceDescription ?? string.Empty),
+            new XElement(ns + "TechnicalContactUrl", endpoint.TechnicalContactUrl ?? string.Empty),
             Optional(ns + "TechnicalInformationUrl", endpoint.TechnicalInformationUrl),
             Bdxr1Extensions(endpoint.Extension));
     }
@@ -444,7 +446,7 @@ public static partial class SmpXmlWriter
             new XElement(
                 ns + "Redirect",
                 new XAttribute("href", GetPercentEncodedUrl(redirect.TargetHref)),
-                Optional(ns + "CertificateUID", redirect.SubjectUniqueIdentifier),
+                new XElement(ns + "CertificateUID", redirect.SubjectUniqueIdentifier ?? string.Empty),
                 Bdxr1Extensions(redirect.Extension)));
     }
 
@@ -695,7 +697,8 @@ public static partial class SmpXmlWriter
             }
             else if (part.Length > 0)
             {
-                var decoded = SmpUrlCoder.DecodeQueryComponent(part);
+                // a plus in a path is a plus, so it becomes %2B
+                var decoded = SmpUrlCoder.DecodePath(part);
                 ret.Append(SmpUrlCoder.Encode(decoded ?? part)).Append('/');
             }
         }

@@ -490,7 +490,9 @@ public sealed partial class SmpPublicApiMiddleware
         var builder = new StringBuilder(value.Length);
         foreach (var c in value)
         {
-            if (char.IsControl(c))
+            // control characters, and line and paragraph separators and formatting (bidi) characters that viewers may break on
+            if (char.IsControl(c) || char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.LineSeparator
+                or System.Globalization.UnicodeCategory.ParagraphSeparator or System.Globalization.UnicodeCategory.Format)
             {
                 builder.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
             }

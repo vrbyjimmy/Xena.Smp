@@ -51,9 +51,9 @@ public sealed class SmpDatabaseInitializer(IDbContextFactory<SmpDbContext> conte
             {
                 await creator.CreateAsync(cancellationToken);
             }
-            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.DuplicateDatabase)
+            catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.DuplicateDatabase or PostgresErrorCodes.UniqueViolation)
             {
-                // made by another instance
+                // made by another instance at the same time (PostgreSQL may report the duplicate name of pg_database)
             }
         }
 

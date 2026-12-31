@@ -300,6 +300,7 @@ public sealed class PublicApiTests
         Assert.AreEqual(lastModified, SmpPublicApiMiddleware.GetLastModifiedHeaderValue(lastModified.AddMilliseconds(400), lastModified.AddHours(-1), lastModified.AddSeconds(1)));
         Assert.IsNull(SmpPublicApiMiddleware.GetLastModifiedHeaderValue(lastModified, lastModified, lastModified.AddMilliseconds(900)));
         Assert.AreEqual("a\\u000ab", SmpPublicApiMiddleware.LogEscape("a\nb"));
+        Assert.AreEqual("a\\u2028b\\u202ec", SmpPublicApiMiddleware.LogEscape("a\u2028b\u202Ec"));
     }
 
     [TestMethod]

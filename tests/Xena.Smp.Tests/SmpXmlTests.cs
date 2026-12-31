@@ -69,6 +69,26 @@ public sealed class SmpXmlTests
     }
 
     [TestMethod]
+    [DataRow(SmpRestType.Peppol)]
+    [DataRow(SmpRestType.Bdxr1)]
+    [DataRow(SmpRestType.Bdxr2)]
+    public void ServiceMetadata_WithoutOptionalDataIsValid(SmpRestType type)
+    {
+        var endpoint = new SmpPublicEndpoint("peppol-transport-as4-v2_0", "https://ap.example.org/as4", false, null, null, null, null, null, null, null, null);
+        var info = new SmpPublicServiceInformation(Invoice.Scheme, Invoice.Value, null, [new SmpPublicProcess("cenbii-procid-ubl", "urn:p", null, [endpoint])]);
+        var redirect = new SmpPublicRedirect(Redirected.Scheme, Redirected.Value, "https://other.example.org/a+b/x%20y", null, null, null);
+        var participant = new SmpPublicParticipant(Participant.Scheme, Participant.Value, null, null, [info], [redirect], null);
+        foreach (var documentType in new[] { Invoice, Redirected })
+        {
+            var document = SmpXmlWriter.ServiceMetadata(type, participant, documentType)!;
+            Validate(XDocument.Parse(System.Text.Encoding.UTF8.GetString(new SmpXmlSigner(TestKeys.Rsa).SignToBytes(document, type))));
+        }
+
+        // a plus of the path stays a plus, a space is %20
+        Assert.Contains("https://other.example.org/a%2Bb/x%20y", SmpXmlWriter.ServiceMetadata(SmpRestType.Peppol, participant, Redirected)!.ToString());
+    }
+
+    [TestMethod]
     public void ServiceMetadata_OfUnknownDocumentTypeIsNull()
         => Assert.IsNull(SmpXmlWriter.ServiceMetadata(SmpRestType.Peppol, CreateParticipant(), new DocumentTypeIdentifier("busdox-docid-qns", "unknown")));
 

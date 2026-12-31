@@ -227,6 +227,28 @@ public sealed class CacheTests
     }
 
     [TestMethod]
+    public async Task GarnetRestartsEmpty_NodeStartedLaterAgreesOnTheEpoch()
+    {
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+        await a.Get<ServiceInformationManager>().UpdateAllEndpointUrlsAsync(null, OldUrl, NewUrl);
+        await a.Get<ServiceInformationManager>().UpdateAllEndpointUrlsAsync(null, NewUrl, OldUrl);
+
+        // the running node gives its epoch back to the empty Garnet, so a node started now takes it
+        _garnet.Stop();
+        _garnet.Start();
+        await WaitForAsync(async () => await IsConnectedAsync(a)
+            && (await (await a.Get<SmpGarnetConnection>().GetAsync()).GetDatabase().StringGetAsync("xena-smp:epoch")).HasValue);
+        var (c, _) = await StartNodeAsync(_garnet.Configuration);
+        Assert.Contains(OldUrl, await GetMetadataAsync(c));
+        Assert.AreEqual(a.Get<SmpCacheEpoch>().Current, c.Get<SmpCacheEpoch>().Current);
+
+        await ChangeUrlAsync(a, NewUrl);
+        await WaitForAsync(async () => (await GetMetadataAsync(c)).Contains(NewUrl, StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public async Task NodeStartedWhileGarnetWasDown_HearsOfChangesLater()
     {
         _garnet = new TestGarnet();

@@ -29,7 +29,8 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
     private volatile string _current = "0";
     private IConnectionMultiplexer? _connection;
     private Task? _started;
-    private bool _subscribed;
+    private volatile bool _subscribed;
+    private volatile bool _ready;
     private long _lastStart;
 
     /// <summary>Creates the epoch.</summary>
@@ -52,7 +53,7 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
     public Task StartAsync()
     {
         var started = _started;
-        if (started is null || (!_subscribed && started.IsCompleted && Environment.TickCount64 - Interlocked.Read(ref _lastStart) > 5000))
+        if (started is null || (!_ready && started.IsCompleted && Environment.TickCount64 - Interlocked.Read(ref _lastStart) > 5000))
         {
             // the first time, and again every few seconds while Garnet could not be reached
             Interlocked.Exchange(ref _lastStart, Environment.TickCount64);
@@ -147,6 +148,7 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
 
             await SubscribeAsync();
             await ReadSharedAsync();
+            _ready = true;
         }
         catch (RedisException ex)
         {
@@ -175,13 +177,23 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
         _subscribed = true;
     }
 
+    /// <summary>
+    /// Takes the epoch of Garnet. When Garnet has none or a lower one (it restarted without its data), it gets the epoch
+    /// of this node back and all nodes are told, so that they agree again.
+    /// </summary>
     private async Task ReadSharedAsync()
     {
-        var value = await _connection!.GetDatabase().StringGetAsync(_key);
-        if (value.HasValue && long.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var epoch))
+        var database = _connection!.GetDatabase();
+        var value = await database.StringGetAsync(_key);
+        var remote = value.HasValue && long.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var epoch) ? epoch : 0;
+        var shared = Interlocked.Read(ref _shared);
+        if (remote < shared)
         {
-            SetShared(epoch);
+            remote = await database.StringIncrementAsync(_key, shared - remote);
+            await _connection.GetSubscriber().PublishAsync(_channel, remote.ToString(CultureInfo.InvariantCulture));
         }
+
+        SetShared(remote);
     }
 
     private void OnConnectionRestored(object? sender, ConnectionFailedEventArgs e)
