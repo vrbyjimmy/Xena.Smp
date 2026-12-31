@@ -1,6 +1,7 @@
 // Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Caching.StackExchangeRedis;
 using Microsoft.Extensions.Logging;
@@ -50,6 +51,7 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
     private readonly string _keyHead;
     private readonly long[] _generations = new long[StripeCount];
     private readonly CancellationTokenSource _stopping = new();
+    private readonly ConcurrentDictionary<Task, bool> _pendingRemovals = new();
 
     /// <summary>Creates the cache.</summary>
     public SmpPublicDataCache(
@@ -148,7 +150,18 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
+        // the second removals are made now, not dropped: a node stopped just after a change must not leave a value of
+        // another node's late read in Garnet
         await _stopping.CancelAsync();
+        try
+        {
+            await Task.WhenAll(_pendingRemovals.Keys).WaitAsync(StopTimeout);
+        }
+        catch (TimeoutException)
+        {
+            // Garnet does not answer; the entries expire
+        }
+
         if (_cache is not null)
         {
             _cache.Events.Backplane.MessageReceived -= OnBackplaneMessage;
@@ -163,6 +176,8 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
     // a read and a change name the participant in the same form, whatever case the caller used
     private string ParticipantKey(ParticipantIdentifier participantId)
         => ParticipantKind + (_identifiers.Normalize(participantId) ?? participantId).UriEncoded;
+
+    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(10);
 
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 
@@ -210,7 +225,9 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
         }
 
         await RemoveAsync(name);
-        _ = RemoveLaterAsync(name);
+        var later = RemoveLaterAsync(name);
+        _pendingRemovals.TryAdd(later, true);
+        _ = later.ContinueWith(t => _pendingRemovals.TryRemove(t, out _), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     private async Task RemoveAsync(string name)
@@ -225,15 +242,15 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
         try
         {
             await Task.Delay(_options.SecondInvalidationDelay, _stopping.Token);
-            await RemoveAsync(name);
         }
         catch (OperationCanceledException)
         {
-            // shutting down
+            // shutting down: remove now
         }
-        catch (ObjectDisposedException)
+
+        try
         {
-            // shutting down
+            await RemoveAsync(name);
         }
         catch (Exception ex)
         {

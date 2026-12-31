@@ -206,6 +206,31 @@ public sealed class CacheTests
     }
 
     [TestMethod]
+    public async Task NodeStoppedJustAfterAChange_StillMakesTheSecondRemoval()
+    {
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration, "01:00:00");
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+        await GetMetadataAsync(a);
+
+        using var redis = await StackExchange.Redis.ConnectionMultiplexer.ConnectAsync(_garnet.Configuration + ",allowAdmin=true");
+        var database = redis.GetDatabase();
+        var keys = redis.GetServer(redis.GetEndPoints()[0]).Keys(pattern: "*:p:*").ToList();
+        Assert.HasCount(1, keys, "the participant is in Garnet");
+        var key = keys[0];
+        var stale = await database.HashGetAllAsync(key);
+
+        // the late store of an old value by another node, after the first removal of the change
+        await ChangeUrlAsync(a, NewUrl);
+        Assert.IsFalse(await database.KeyExistsAsync(key));
+        await database.HashSetAsync(key, stale);
+
+        _hosts.Remove(a);
+        await a.DisposeAsync();
+        Assert.IsFalse(await database.KeyExistsAsync(key), "the second removal is made when the node stops");
+    }
+
+    [TestMethod]
     public async Task GarnetUnreachable_ServesFromTheDatabase()
     {
         var (host, _) = await StartNodeAsync("127.0.0.1:" + TestGarnet.GetFreePort());
