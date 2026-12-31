@@ -119,7 +119,7 @@ await services.GetRequiredService<ServiceInformationManager>()
 HTTPS is required, as the Peppol SMP specification requires since 1.4.0. A request by HTTP is refused with 403 and not redirected (the specification advises against redirects); only the probes `/ping` and `/smp-ready` answer by HTTP too. There are two ways:
 
 *   The server has the certificate itself: `Kestrel:Endpoints:Https:Url` = `https://*:443`, `Kestrel:Endpoints:Https:Certificate:Path` and `Password` (or `KeyPath` for PEM files). TLS 1.2 and 1.3 are offered.
-*   HTTPS ends at a reverse proxy that sends `X-Forwarded-Proto: https` (or `Forwarded: proto=https`). The proxy must be on the same machine or in `Smp:TrustedProxies`; the header of anyone else is ignored.
+*   HTTPS ends at a reverse proxy that sends `X-Forwarded-Proto: https` (or `Forwarded: proto=https`). The proxy must be on the same machine or in `Smp:TrustedProxies`; the header of anyone else is ignored. What it says counts even when the proxy itself connects by HTTPS: in a chain of proxies the last one must pass on how the client connected, not how the proxy before it did.
 
 ### PgBouncer
 

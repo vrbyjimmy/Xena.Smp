@@ -425,7 +425,7 @@ public static class SmpExchangeXml
     private static DateOnly? ParseDate(string text)
         => DateOnly.TryParseExact(text.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
             ? date
-            : ParseDateTime(text) is { } dateTime ? DateOnly.FromDateTime(dateTime.UtcDateTime) : null;
+            : ParseDateTime(text) is { } dateTime ? DateOnly.FromDateTime(text.Contains('T', StringComparison.Ordinal) ? dateTime.UtcDateTime : dateTime.DateTime) : null;
 
     private static T ReadIdentifier<T>(XElement? element, Func<string?, string?, T?> create, string kind)
         where T : class

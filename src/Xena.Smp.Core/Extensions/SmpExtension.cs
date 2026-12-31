@@ -267,9 +267,9 @@ public sealed class SmpExtensionList : IEquatable<SmpExtensionList>
 
         return extension.TrimStart()[0] == '<'
             ? SmpExtension.TryParseElement(extension) is not null
-            : SmpJson.TryParse(extension) is JsonArray array && array.All(n => n is JsonObject o && SmpExtension.OfJson(o) is { } e
+            : SmpJson.TryParse(extension) is JsonArray array && array.All(n => n is JsonObject { Count: 0 } || (n is JsonObject o && SmpExtension.OfJson(o) is { } e
                 && o.All(m => SmpXmlText.IsValid(SmpJson.GetString(o, m.Key) ?? string.Empty))
-                && (e.Any is not null || string.IsNullOrWhiteSpace(SmpJson.GetString(o, SmpExtension.JsonAny))));
+                && (e.Any is not null || string.IsNullOrWhiteSpace(SmpJson.GetString(o, SmpExtension.JsonAny)))));
     }
 
     /// <summary>A list of the text (see <see cref="SetExtensionAsString"/>); empty for <c>null</c>.</summary>

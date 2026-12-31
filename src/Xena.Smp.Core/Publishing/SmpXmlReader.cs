@@ -4,6 +4,7 @@
 // was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Xena.Smp.Domain;
@@ -93,7 +94,7 @@ public sealed record SmpBusinessCardPayload(SmpXmlIdentifier? ParticipantId, IRe
 /// cards). The documents of service groups, service metadata, OASIS BDXR SMP 2 endpoints and business cards are
 /// validated against their schemas first; every reader throws <see cref="SmpBadRequestException"/> for an invalid one.
 /// </summary>
-public static class SmpXmlReader
+public static partial class SmpXmlReader
 {
     /// <summary>The namespaces of the business cards (Peppol Directory 2016-01-12, 2016-11-23 and 2018-06-21).</summary>
     public static readonly IReadOnlyList<XNamespace> BusinessCardNamespaces =
@@ -122,6 +123,9 @@ public static class SmpXmlReader
 
     // OASIS BDXR SMP 2 gives each process of a group all endpoints of the group: a small document could make millions
     private const int MaxBdxr2Endpoints = 10_000;
+
+    // and so with the extensions of the group; in characters
+    private const int MaxBdxr2ExtensionSize = 20_000_000;
 
     /// <summary>Parses XML securely (no DTD, nothing resolved).</summary>
     /// <exception cref="SmpBadRequestException">It is not well-formed XML.</exception>
@@ -445,25 +449,51 @@ public static class SmpXmlReader
     private static XElement Detach(XElement element)
     {
         var copy = new XElement(element);
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        var namespaces = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var node in copy.DescendantNodesAndSelf())
+        {
+            if (node is XText text)
+            {
+                AddPrefixes(text.Value);
+            }
+            else if (node is XElement e)
+            {
+                namespaces.Add(e.Name.NamespaceName);
+                foreach (var attribute in e.Attributes().Where(a => !a.IsNamespaceDeclaration))
+                {
+                    namespaces.Add(attribute.Name.NamespaceName);
+                    AddPrefixes(attribute.Value);
+                }
+            }
+        }
+
+        // those of the names too: a prefix the writer makes up could be one of the values
         var declarations = element.Ancestors().SelectMany(a => a.Attributes())
             .Where(a => a.IsNamespaceDeclaration && a.Name.Namespace == XNamespace.Xmlns)
             .DistinctBy(a => a.Name.LocalName)
-            .Where(a => copy.Attribute(a.Name) is null)
+            .Where(a => (used.Contains(a.Name.LocalName) || namespaces.Contains(a.Value)) && copy.Attribute(a.Name) is null)
+            .Select(a => new XAttribute(a))
             .ToList();
-        if (declarations.Count == 0)
+        if (declarations.Count > 0)
         {
-            return copy;
-        }
-
-        var values = copy.DescendantNodesAndSelf().OfType<XText>().Select(t => t.Value)
-            .Concat(copy.DescendantsAndSelf().Attributes().Where(a => !a.IsNamespaceDeclaration).Select(a => a.Value)).ToList();
-        foreach (var declaration in declarations.Where(d => values.Exists(v => v.Contains(d.Name.LocalName + ":", StringComparison.Ordinal))))
-        {
-            copy.Add(new XAttribute(declaration));
+            // before the attributes that use them
+            copy.ReplaceAttributes(declarations, copy.Attributes().ToList());
         }
 
         return copy;
+
+        void AddPrefixes(string value)
+        {
+            foreach (var match in PrefixRegex().EnumerateMatches(value))
+            {
+                used.Add(value.Substring(match.Index, match.Length - 1));
+            }
+        }
     }
+
+    [GeneratedRegex(@"[\w.\-]+:")]
+    private static partial Regex PrefixRegex();
 
     private static string? ToJson(SmpExtensionList list)
         => list.Depth <= MaxExtensionDepth
@@ -538,6 +568,7 @@ public static class SmpXmlReader
         var processes = new List<SmpProcessPayload>();
         var hasEndpoints = false;
         var endpointCount = 0L;
+        var extensionSize = 0L;
         foreach (var metadata in root.Elements(cac + "ProcessMetadata"))
         {
             var endpoints = metadata.Elements(cac + "Endpoint").Select(Bdxr2Endpoint).ToList();
@@ -577,6 +608,12 @@ public static class SmpXmlReader
             if (endpointCount > MaxBdxr2Endpoints)
             {
                 throw new SmpBadRequestException($"Save Service Metadata was called with more than {MaxBdxr2Endpoints} Endpoints of all processes");
+            }
+
+            extensionSize += (long)processElements.Count * (Bdxr2Extensions(metadata)?.Length ?? 0);
+            if (extensionSize > MaxBdxr2ExtensionSize)
+            {
+                throw new SmpBadRequestException("Save Service Metadata was called with too large extensions of a ProcessMetadata with many processes");
             }
 
             foreach (var process in processElements)

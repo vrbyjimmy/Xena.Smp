@@ -34,6 +34,30 @@ public sealed class SmpXmlTests
     }
 
     [TestMethod]
+    [DataRow("2027-02-05", "2027-02-05T00:00:00Z")]
+    [DataRow("2027-02-05Z", "2027-02-05T00:00:00Z")]
+    [DataRow("2027-02-05+01:00", "2027-02-04T23:00:00Z")]
+    [DataRow("2027-02-05T10:20:30.5+01:00", "2027-02-05T09:20:30.5Z")]
+    [DataRow("05/02/2027", null)]
+    [DataRow("2027-02-05T", null)]
+    public void DateTimes_AreReadStrictly(string text, string? expected)
+    {
+        Assert.AreEqual(expected is not null, SmpXmlText.TryParseDateTime(text, out var value));
+        if (expected is not null)
+        {
+            Assert.AreEqual(DateTimeOffset.Parse(expected, System.Globalization.CultureInfo.InvariantCulture), value);
+        }
+    }
+
+    [TestMethod]
+    public void Extension_EmptyEntriesAreReadable()
+    {
+        Assert.IsTrue(Xena.Smp.Extensions.SmpExtensionList.IsReadable("[{}]"));
+        Assert.IsTrue(Xena.Smp.Extensions.SmpExtensionList.IsReadable("[]"));
+        Assert.IsFalse(Xena.Smp.Extensions.SmpExtensionList.IsReadable("[1]"));
+    }
+
+    [TestMethod]
     public void Extension_KeepsThePrefixesOfItsValues()
     {
         var document = XDocument.Parse($"""
@@ -48,6 +72,11 @@ public sealed class SmpXmlTests
         var element = Xena.Smp.Extensions.SmpExtensionList.Of(extension).Extensions.Single().Any!;
         Assert.AreEqual("http://www.w3.org/2001/XMLSchema", element.Elements().Single().GetNamespaceOfPrefix("xs")?.NamespaceName);
         Assert.IsNull(element.GetNamespaceOfPrefix("unused"));
+
+        // a prefix the writer would make up itself
+        var made = XDocument.Parse(document.ToString().Replace("xs:", "p1:", StringComparison.Ordinal).Replace("xmlns:xs=", "xmlns:p1=", StringComparison.Ordinal)
+            .Replace("<x:e><x:v xsi:type=\"p1:string\">a</x:v></x:e>", "<e xmlns=\"urn:x\" xsi:type=\"p1:string\"/>", StringComparison.Ordinal));
+        StringAssert.Contains(SmpXmlReader.ReadServiceGroup(SmpRestType.Peppol, made).Extension, "p1:string");
     }
 
     [TestMethod]
@@ -213,6 +242,15 @@ public sealed class SmpXmlTests
 
         XElement Redirect() => new(cac + "ProcessMetadata", new XElement(cac + "Redirect", new XElement(SmpNamespaces.Bdxr2Basic + "PublisherURI", "https://other.example.org")));
         Refused(d => d.Descendants(cac + "ProcessMetadata").First().Elements(cac + "Endpoint").Remove());
+
+        // every process gets the extension: 200 x 200 000 characters
+        Refused(d =>
+        {
+            var metadata = d.Descendants(cac + "ProcessMetadata").First();
+            var process = metadata.Element(cac + "Process")!;
+            process.AddAfterSelf(Enumerable.Range(0, 199).Select(_ => new XElement(process)));
+            metadata.AddFirst(new XElement(ext + "SMPExtensions", new XElement(ext + "SMPExtension", new XElement(ext + "ExtensionContent", new XElement(XName.Get("any", "urn:example"), new string('x', 200_000))))));
+        });
 
         // every process gets every endpoint: 200 x 200
         Refused(d =>

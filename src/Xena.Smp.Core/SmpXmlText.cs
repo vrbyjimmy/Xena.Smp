@@ -19,10 +19,20 @@ public static partial class SmpXmlText
         ArgumentNullException.ThrowIfNull(text);
         value = default;
         text = text.Trim();
-        return DateTimeRegex().IsMatch(text) && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out value);
+        if (!DateTimeRegex().IsMatch(text))
+        {
+            return false;
+        }
+
+        if (text.Length > 10 && text[10] != 'T')
+        {
+            text = text.Insert(10, "T00:00:00");
+        }
+
+        return DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out value);
     }
 
-    [GeneratedRegex(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2})?)?\z")]
+    [GeneratedRegex(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?)?(Z|[+-][0-9]{2}:[0-9]{2})?\z")]
     private static partial Regex DateTimeRegex();
 
     /// <summary>The text with U+FFFD in place of what XML 1.0 can not hold: for old data that was stored unchecked.</summary>
