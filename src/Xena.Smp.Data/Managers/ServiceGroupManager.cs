@@ -74,11 +74,13 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
     {
         var serviceGroup = new SmpServiceGroup(ownerId, participantId, extension, customProperties) { LastModified = services.UtcNow };
         Func<Task>? undo = null;
+        IRegistration? registration = null;
         try
         {
+            registration = createInSml ? await services.RegistrationHook.PrepareAsync(cancellationToken) : null;
             await using var db = await services.CreateContextAsync(cancellationToken);
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-            if (createInSml)
+            if (registration is not null)
             {
                 await LockForSmlAsync(db, participantId, cancellationToken);
             }
@@ -88,12 +90,12 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
                 throw AlreadyExists(participantId);
             }
 
-            if (createInSml)
+            if (registration is not null)
             {
                 // from here on nothing may be cancelled: the SML and the database have to agree
                 cancellationToken.ThrowIfCancellationRequested();
                 cancellationToken = CancellationToken.None;
-                undo = await services.RegistrationHook.CreateServiceGroupAsync(participantId, cancellationToken);
+                undo = await registration.CreateServiceGroupAsync(participantId, cancellationToken);
             }
 
             if (content is not null)
@@ -134,6 +136,10 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
                 _ when ex.IsInvalidValue() => new SmpBadRequestException("A value of the service group is too long or has an invalid character", ex),
                 _ => new SmpInternalErrorException($"Error creating ServiceGroup '{participantId.UriEncoded}'", ex),
             };
+        }
+        finally
+        {
+            registration?.Dispose();
         }
 
         await services.Auditor.AuditAsync(AuditActionType.Create, true, AuditObjectTypes.ServiceGroup, participantId.UriEncoded, ownerId, extension, createInSml);
@@ -371,23 +377,25 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
     public async Task<bool> DeleteAsync(ParticipantIdentifier participantId, bool deleteInSml, bool syncToDirectory, CancellationToken cancellationToken = default)
     {
         Func<Task>? undo = null;
+        IRegistration? registration = null;
         var cardDeleted = false;
         try
         {
+            registration = deleteInSml ? await services.RegistrationHook.PrepareAsync(cancellationToken) : null;
             await using var db = await services.CreateContextAsync(cancellationToken);
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-            if (deleteInSml)
+            if (registration is not null)
             {
                 await LockForSmlAsync(db, participantId, cancellationToken);
             }
 
             await services.TouchExistingServiceGroupAsync(db, participantId, cancellationToken);
-            if (deleteInSml)
+            if (registration is not null)
             {
                 // from here on nothing may be cancelled: the SML and the database have to agree
                 cancellationToken.ThrowIfCancellationRequested();
                 cancellationToken = CancellationToken.None;
-                undo = await services.RegistrationHook.DeleteServiceGroupAsync(participantId, cancellationToken);
+                undo = await registration.DeleteServiceGroupAsync(participantId, cancellationToken);
             }
 
             var pid = participantId.UriEncoded;
@@ -414,6 +422,10 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
                 RegistrationHookException => new SmpSmlException($"Failed to delete '{participantId.UriEncoded}' in SML - {ex.Message}", ex),
                 _ => new SmpInternalErrorException($"Failed to delete ServiceGroup '{participantId.UriEncoded}'", ex),
             };
+        }
+        finally
+        {
+            registration?.Dispose();
         }
 
         await services.Auditor.AuditAsync(AuditActionType.Delete, true, AuditObjectTypes.ServiceGroup, participantId.UriEncoded, deleteInSml);

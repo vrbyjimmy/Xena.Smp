@@ -204,6 +204,42 @@ public sealed class SmlTests : PeppolNetworkTestBase
         Assert.IsEmpty(Network.Participants);
     }
 
+    /// <summary>More calls at once than PgBouncer has connections: none waits for the connection of another.</summary>
+    [TestMethod]
+    public async Task ServiceGroups_ManyAtOnceAndASlowSml_AllSucceed()
+    {
+        var running = 0;
+        var most = 0;
+        Network.Before = async _ =>
+        {
+            InterlockedMax(ref most, Interlocked.Increment(ref running));
+            await Task.Delay(100);
+            Interlocked.Decrement(ref running);
+        };
+        var participants = Enumerable.Range(0, 40).Select(i => P("9915:many" + i)).ToArray();
+        foreach (var response in await Task.WhenAll(participants.Select(p => PutServiceGroupAsync(p))))
+        {
+            await AssertStatusAsync(HttpStatusCode.OK, response);
+        }
+
+        Assert.HasCount(40, Network.Participants);
+        foreach (var response in await Task.WhenAll(participants.Select(p => AsUserAsync(HttpMethod.Delete, Path(p)))))
+        {
+            await AssertStatusAsync(HttpStatusCode.OK, response);
+        }
+
+        Assert.IsEmpty(Network.Participants);
+        Assert.AreEqual(4, most);
+
+        static void InterlockedMax(ref int target, int value)
+        {
+            for (var old = Volatile.Read(ref target); value > old; old = Volatile.Read(ref target))
+            {
+                Interlocked.CompareExchange(ref target, value, old);
+            }
+        }
+    }
+
     [TestMethod]
     public async Task Repair_LeavesWhatChangesWhileItRuns_AndTellsWhatItDidWhenStopped()
     {

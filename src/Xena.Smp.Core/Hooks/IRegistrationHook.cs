@@ -23,6 +23,18 @@ public sealed class RegistrationHookException : Exception
 /// </summary>
 public interface IRegistrationHook
 {
+    /// <summary>
+    /// Gets ready for a change, before the transaction of the database begins: what follows must not need another
+    /// connection to it, or many changes at once would wait for each other's. Returns <c>null</c> when participants are
+    /// not registered anywhere.
+    /// </summary>
+    /// <exception cref="RegistrationHookException">The registration is not configured.</exception>
+    Task<IRegistration?> PrepareAsync(CancellationToken cancellationToken = default);
+}
+
+/// <summary>A registration that is ready for one change; its end lets the next change begin.</summary>
+public interface IRegistration : IDisposable
+{
     /// <summary>Registers the participant. Returns what takes that back after the database failed; it must not need the database.</summary>
     Task<Func<Task>> CreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default);
 
@@ -36,12 +48,6 @@ public sealed class NullRegistrationHook : IRegistrationHook
     /// <summary>The instance.</summary>
     public static readonly NullRegistrationHook Instance = new();
 
-    /// <summary>There is nothing to take back.</summary>
-    public static readonly Func<Task> NothingToUndo = () => Task.CompletedTask;
-
     /// <inheritdoc/>
-    public Task<Func<Task>> CreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => Task.FromResult(NothingToUndo);
-
-    /// <inheritdoc/>
-    public Task<Func<Task>> DeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => Task.FromResult(NothingToUndo);
+    public Task<IRegistration?> PrepareAsync(CancellationToken cancellationToken = default) => Task.FromResult<IRegistration?>(null);
 }

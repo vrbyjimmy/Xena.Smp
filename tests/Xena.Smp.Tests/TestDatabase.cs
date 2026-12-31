@@ -108,8 +108,14 @@ internal sealed class TestClock : TimeProvider
 }
 
 /// <summary>Records the calls to the SML and fails when told to.</summary>
-internal sealed class TestHook : IRegistrationHook
+internal sealed class TestHook : IRegistrationHook, IRegistration
 {
+    public Task<IRegistration?> PrepareAsync(CancellationToken cancellationToken = default) => Task.FromResult<IRegistration?>(this);
+
+    public void Dispose()
+    {
+    }
+
     public List<string> Calls { get; } = [];
 
     public bool Fail { get; set; }

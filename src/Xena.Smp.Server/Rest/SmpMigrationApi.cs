@@ -81,6 +81,7 @@ public sealed partial class SmpMigrationApi(
     {
         var sml = await connector.ConnectAsync(MigratePurpose, cancellationToken);
         var participantId = serviceGroupApi.ParseServiceGroupId(pathServiceGroupId);
+        using var slot = await connector.EnterAsync(cancellationToken);
         await using var clusterLock = await LockAsync(participantId, cancellationToken);
         if (!await VerifyOwnerOrAdministratorAsync(participantId, user, cancellationToken))
         {
@@ -119,6 +120,7 @@ public sealed partial class SmpMigrationApi(
     {
         var sml = await connector.ConnectAsync("no participant migration can be cancelled", cancellationToken);
         var participantId = serviceGroupApi.ParseServiceGroupId(pathServiceGroupId);
+        using var slot = await connector.EnterAsync(cancellationToken);
         await using var clusterLock = await LockAsync(participantId, cancellationToken);
         await VerifyOwnerOrAdministratorAsync(participantId, user, cancellationToken);
         var migration = await GetInProgressAsync(participantId, pathServiceGroupId, cancellationToken);
@@ -151,6 +153,7 @@ public sealed partial class SmpMigrationApi(
     {
         ArgumentNullException.ThrowIfNull(user);
         var participantId = serviceGroupApi.ParseServiceGroupId(pathServiceGroupId);
+        using var slot = await connector.EnterAsync(cancellationToken);
         await using var clusterLock = await LockAsync(participantId, cancellationToken);
         await VerifyOwnerOrAdministratorAsync(participantId, user, cancellationToken);
         await GetInProgressAsync(participantId, pathServiceGroupId, cancellationToken);
@@ -184,6 +187,7 @@ public sealed partial class SmpMigrationApi(
         ArgumentNullException.ThrowIfNull(user);
         var sml = await connector.ConnectAsync(MigratePurpose, cancellationToken);
         var participantId = serviceGroupApi.ParseServiceGroupId(serviceGroupId);
+        using var slot = await connector.EnterAsync(cancellationToken);
         await using var clusterLock = await LockAsync(participantId, cancellationToken);
 
         // a participant can also be migrated from this SMP to this SMP: the service group stays, the outbound migration ends

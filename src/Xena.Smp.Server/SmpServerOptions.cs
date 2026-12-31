@@ -282,6 +282,12 @@ public sealed class SmpSmlOptions
     /// <summary>How long a call may take; zero = no limit (<c>sml.request.timeout</c>).</summary>
     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// How many participants a node registers, removes or migrates at a time. Each keeps a connection to the database, so
+    /// it must stay well below the pool of PgBouncer.
+    /// </summary>
+    public int Parallelism { get; set; } = 4;
+
     /// <summary>The pause between two pages of participants (<c>sml.sync.page.delay</c>).</summary>
     public TimeSpan SyncPageDelay { get; set; }
 

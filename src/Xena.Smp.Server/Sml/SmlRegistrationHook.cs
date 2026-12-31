@@ -21,8 +21,24 @@ public sealed record SmlConnection(SmlClient Client, string SmpId);
 
 /// <summary>Connects to the SML that is selected in the settings.</summary>
 /// <remarks>The managers are resolved on first use: they take the registration hook, which takes this.</remarks>
-public sealed class SmlConnector(IServiceProvider services, SmpOutboundHttp http, IOptions<SmpServerOptions> options)
+public sealed class SmlConnector(IServiceProvider services, SmpOutboundHttp http, IOptions<SmpServerOptions> options) : IDisposable
 {
+    private readonly SemaphoreSlim _slots = new(options.Value.Sml.Parallelism);
+
+    /// <summary>
+    /// Waits until this node may change one more participant. A change keeps a connection to the database while the SML
+    /// is called: without the limit a slow SML would take all connections of PgBouncer. Taken before any lock or
+    /// transaction, and once per change.
+    /// </summary>
+    public async Task<IDisposable> EnterAsync(CancellationToken cancellationToken)
+    {
+        await _slots.WaitAsync(cancellationToken);
+        return new Slot(_slots);
+    }
+
+    /// <inheritdoc/>
+    public void Dispose() => _slots.Dispose();
+
     /// <summary>
     /// The connection by the settings in the database, not those of the cache: an old value would register a participant
     /// in the wrong SML. <c>null</c> when the SML is disabled.
@@ -54,6 +70,19 @@ public sealed class SmlConnector(IServiceProvider services, SmpOutboundHttp http
             ? throw new SmpPreconditionFailedException("The ID of this SMP in the SML is not configured (Smp:Sml:SmpId)")
             : new SmlConnection(new SmlClient(http, sml, smlOptions.RequestTimeout), smlOptions.SmpId.Trim());
     }
+
+    private sealed class Slot(SemaphoreSlim slots) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+            {
+                slots.Release();
+            }
+        }
+    }
 }
 
 /// <summary>
@@ -63,32 +92,25 @@ public sealed class SmlConnector(IServiceProvider services, SmpOutboundHttp http
 public sealed partial class SmlRegistrationHook(SmlConnector connector, ILogger<SmlRegistrationHook> logger) : IRegistrationHook
 {
     /// <inheritdoc/>
-    public Task<Func<Task>> CreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
-        => CallAsync(participantId, true, cancellationToken);
+    public async Task<IRegistration?> PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await connector.TryConnectAsync(cancellationToken) is { } sml
+                ? new Registration(this, sml, await connector.EnterAsync(cancellationToken))
+                : null;
+        }
+        catch (SmpPreconditionFailedException ex)
+        {
+            throw new RegistrationHookException(ex.Message, ex);
+        }
+    }
 
-    /// <inheritdoc/>
-    public Task<Func<Task>> DeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
-        => CallAsync(participantId, false, cancellationToken);
-
-    private async Task<Func<Task>> CallAsync(ParticipantIdentifier participantId, bool create, CancellationToken cancellationToken)
+    private async Task<Func<Task>> CallAsync(SmlConnection sml, ParticipantIdentifier participantId, bool create, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(participantId);
         var id = participantId.UriEncoded;
         var message = create ? $"Could not create business {id} in SML" : $"Could not delete business {id} from SML";
-        SmlConnection? sml;
-        try
-        {
-            sml = await connector.TryConnectAsync(cancellationToken);
-        }
-        catch (SmpPreconditionFailedException ex)
-        {
-            throw new RegistrationHookException(message + " - " + ex.Message, ex);
-        }
-
-        if (sml is null)
-        {
-            return NullRegistrationHook.NothingToUndo;
-        }
 
         // the same SML, whatever the settings are by then, and without the database, which may be what fails
         Task UndoAsync() => SendAsync(sml, participantId, !create, CancellationToken.None);
@@ -147,4 +169,15 @@ public sealed partial class SmlRegistrationHook(SmlConnector connector, ILogger<
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The SML call to {Operation} the participant '{Participant}' failed")]
     private partial void LogFailed(Exception exception, string operation, string participant);
+
+    private sealed class Registration(SmlRegistrationHook hook, SmlConnection sml, IDisposable slot) : IRegistration
+    {
+        public Task<Func<Task>> CreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
+            => hook.CallAsync(sml, participantId, true, cancellationToken);
+
+        public Task<Func<Task>> DeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
+            => hook.CallAsync(sml, participantId, false, cancellationToken);
+
+        public void Dispose() => slot.Dispose();
+    }
 }
