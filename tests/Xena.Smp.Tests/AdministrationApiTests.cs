@@ -366,6 +366,7 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
             (File($"<redirect targethref=\"https://other.example.org\">{documentType}<extension>{System.Security.SecurityElement.Escape(deep)}</extension></redirect>"), "nested deeper"),
             (File("<extension>[{\"Any\":\"&lt;a>&lt;b>&lt;/a>\"}]</extension>"), "neither XML nor JSON"),
             (File("<extension>text</extension>"), "neither XML nor JSON"),
+            (File("<extension>[{\"Name\":\"\\u0001\"}]</extension>"), "neither XML nor JSON"),
             (File(string.Empty, $"<businesscard servicegroupid=\"{Participant.UriEncoded}\"><entity country=\"CZE\"><name name=\"N\"/></entity></businesscard>"), "must have 2 characters"),
             (File(string.Empty, $"<businesscard servicegroupid=\"{Participant.UriEncoded}\"><entity country=\"CZ\"><name/></entity></businesscard>"), "needs a name"),
         })

@@ -256,7 +256,7 @@ public sealed class SmpExtensionList : IEquatable<SmpExtensionList>
 
     /// <summary>
     /// Whether nothing of the text is lost by <see cref="Of"/>: it is empty, an XML element or a JSON array of extensions
-    /// whose XML is well-formed.
+    /// whose XML is well-formed and whose texts XML can hold.
     /// </summary>
     public static bool IsReadable(string? extension)
     {
@@ -268,6 +268,7 @@ public sealed class SmpExtensionList : IEquatable<SmpExtensionList>
         return extension.TrimStart()[0] == '<'
             ? SmpExtension.TryParseElement(extension) is not null
             : SmpJson.TryParse(extension) is JsonArray array && array.All(n => n is JsonObject o && SmpExtension.OfJson(o) is { } e
+                && o.All(m => SmpXmlText.IsValid(SmpJson.GetString(o, m.Key) ?? string.Empty))
                 && (e.Any is not null || string.IsNullOrWhiteSpace(SmpJson.GetString(o, SmpExtension.JsonAny))));
     }
 

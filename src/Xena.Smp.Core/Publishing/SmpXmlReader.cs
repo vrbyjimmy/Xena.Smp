@@ -438,6 +438,33 @@ public static class SmpXmlReader
         };
     }
 
+    /// <summary>
+    /// A copy of the element that stands alone: with the prefixes declared above it that its values use, like that of
+    /// <c>xsi:type="xs:string"</c>. A copy of LINQ to XML has only those of the names.
+    /// </summary>
+    private static XElement Detach(XElement element)
+    {
+        var copy = new XElement(element);
+        var declarations = element.Ancestors().SelectMany(a => a.Attributes())
+            .Where(a => a.IsNamespaceDeclaration && a.Name.Namespace == XNamespace.Xmlns)
+            .DistinctBy(a => a.Name.LocalName)
+            .Where(a => copy.Attribute(a.Name) is null)
+            .ToList();
+        if (declarations.Count == 0)
+        {
+            return copy;
+        }
+
+        var values = copy.DescendantNodesAndSelf().OfType<XText>().Select(t => t.Value)
+            .Concat(copy.DescendantsAndSelf().Attributes().Where(a => !a.IsNamespaceDeclaration).Select(a => a.Value)).ToList();
+        foreach (var declaration in declarations.Where(d => values.Exists(v => v.Contains(d.Name.LocalName + ":", StringComparison.Ordinal))))
+        {
+            copy.Add(new XAttribute(declaration));
+        }
+
+        return copy;
+    }
+
     private static string? ToJson(SmpExtensionList list)
         => list.Depth <= MaxExtensionDepth
             ? list.ToJsonString()
@@ -452,7 +479,7 @@ public static class SmpXmlReader
         }
 
         var list = new SmpExtensionList();
-        list.Extensions.Add(new SmpExtension { Any = new XElement(any) });
+        list.Extensions.Add(new SmpExtension { Any = Detach(any) });
         return ToJson(list);
     }
 
@@ -494,7 +521,7 @@ public static class SmpXmlReader
                 ExtensionReason = Text(e.Element(ns + "ExtensionReason")),
 
                 // the content is the element of another namespace
-                Any = e.Elements().FirstOrDefault(c => c.Name.Namespace != ns) is { } any ? new XElement(any) : null,
+                Any = e.Elements().FirstOrDefault(c => c.Name.Namespace != ns) is { } any ? Detach(any) : null,
             });
         }
 
@@ -612,7 +639,7 @@ public static class SmpXmlReader
                 ExtensionUri = Text(e.Element(ext + "ExtensionURI")),
                 ExtensionReasonCode = Text(e.Element(ext + "ExtensionReasonCode")),
                 ExtensionReason = Text(e.Element(ext + "ExtensionReason")),
-                Any = e.Element(ext + "ExtensionContent")?.Elements().FirstOrDefault() is { } any ? new XElement(any) : null,
+                Any = e.Element(ext + "ExtensionContent")?.Elements().FirstOrDefault() is { } any ? Detach(any) : null,
             });
         }
 

@@ -34,6 +34,23 @@ public sealed class SmpXmlTests
     }
 
     [TestMethod]
+    public void Extension_KeepsThePrefixesOfItsValues()
+    {
+        var document = XDocument.Parse($"""
+            <ServiceGroup xmlns="http://busdox.org/serviceMetadata/publishing/1.0/" xmlns:id="http://busdox.org/transport/identifiers/1.0/"
+                xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:x="urn:x" xmlns:unused="urn:unused">
+              <id:ParticipantIdentifier scheme="{Participant.Scheme}">{Participant.Value}</id:ParticipantIdentifier>
+              <ServiceMetadataReferenceCollection/>
+              <Extension><x:e><x:v xsi:type="xs:string">a</x:v></x:e></Extension>
+            </ServiceGroup>
+            """);
+        var extension = SmpXmlReader.ReadServiceGroup(SmpRestType.Peppol, document).Extension!;
+        var element = Xena.Smp.Extensions.SmpExtensionList.Of(extension).Extensions.Single().Any!;
+        Assert.AreEqual("http://www.w3.org/2001/XMLSchema", element.Elements().Single().GetNamespaceOfPrefix("xs")?.NamespaceName);
+        Assert.IsNull(element.GetNamespaceOfPrefix("unused"));
+    }
+
+    [TestMethod]
     [DoNotParallelize]
     public void Schemas_NamesOfDocumentsAreForgotten()
     {
