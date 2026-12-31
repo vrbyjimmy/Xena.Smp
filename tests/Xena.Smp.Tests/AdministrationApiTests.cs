@@ -252,6 +252,11 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
     public async Task Exchange_ImportRefusesWhatIsInvalid()
     {
         await AssertStatusAsync(HttpStatusCode.Forbidden, await AsUserAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName, "<smp-data version=\"1.0\"/>"));
+
+        // the role is checked before the body is read
+        await AssertStatusAsync(HttpStatusCode.Forbidden, await AsUserAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName, "<not-xml"));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, await AsUserAsync(HttpMethod.Post, "/endpoints/url/bulk-change", "not json", "application/json"));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, await AsUserAsync(HttpMethod.Put, "/accesspoint/name/x", "<not-xml"));
         await AssertStatusAsync(HttpStatusCode.BadRequest, await AsAdminAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName, "<smp-data version=\"9\"/>"));
         await AssertStatusAsync(HttpStatusCode.BadRequest, await AsAdminAsync(HttpMethod.Put, "/exchange/import/xml/v1/nobody", "<smp-data version=\"1.0\"/>"));
 

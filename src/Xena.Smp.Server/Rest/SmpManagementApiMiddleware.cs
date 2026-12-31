@@ -100,7 +100,7 @@ public sealed partial class SmpManagementApiMiddleware(
                     SmpRestIo.WriteStatus(c, StatusCodes.Status200OK);
                 });
             case "endpoints" when post && s.Count == 3 && SmpBulkChangeApi.Kinds.Contains(s[1]) && s[2] == "bulk-change":
-                return Write("The bulk endpoint change", async (c, u) =>
+                return Admin("The bulk endpoint change", true, async (c, u) =>
                     await bulkChanges.ExecuteAsync(c, s[1], await SmpRestIo.ReadJsonObjectAsync(c, _options.Rest.MaxRequestBodySize), u));
             case "accesspoint" when MatchAccessPoint(get, put, delete, post, s) is { } accessPointRoute:
                 return accessPointRoute;
@@ -193,7 +193,7 @@ public sealed partial class SmpManagementApiMiddleware(
     {
         if (get && s.Count == 2 && s[1] == "list")
         {
-            return Read("accesspoint list", async (c, u) => await SmpRestIo.WriteXmlAsync(c, await accessPoints.GetAllAsync(u, c.RequestAborted)));
+            return Admin("accesspoint list", false, async (c, u) => await SmpRestIo.WriteXmlAsync(c, await accessPoints.GetAllAsync(u, c.RequestAborted)));
         }
 
         if (s.Count < 3 || s[1] != "name")
@@ -204,15 +204,15 @@ public sealed partial class SmpManagementApiMiddleware(
         var name = s[2];
         return s.Count switch
         {
-            3 when get => Read("accesspoint GET", async (c, u) => await SmpRestIo.WriteXmlAsync(c, await accessPoints.GetAsync(name, u, c.RequestAborted))),
-            3 when put => Write("accesspoint PUT", async (c, u) =>
+            3 when get => Admin("accesspoint GET", false, async (c, u) => await SmpRestIo.WriteXmlAsync(c, await accessPoints.GetAsync(name, u, c.RequestAborted))),
+            3 when put => Admin("accesspoint PUT", true, async (c, u) =>
                 await SmpRestIo.WriteXmlAsync(c, await accessPoints.CreateOrUpdateAsync(name, await SmpRestIo.ReadXmlAsync(c, _options.Rest.MaxRequestBodySize), u, c.RequestAborted))),
-            3 when delete => Write("accesspoint DELETE", async (c, u) =>
+            3 when delete => Admin("accesspoint DELETE", true, async (c, u) =>
             {
                 await accessPoints.DeleteAsync(name, u, c.RequestAborted);
                 SmpRestIo.WriteStatus(c, StatusCodes.Status200OK);
             }),
-            4 when post && s[3] == "use-for-matching-endpoints" => Write("accesspoint POST", async (c, u) =>
+            4 when post && s[3] == "use-for-matching-endpoints" => Admin("accesspoint POST", true, async (c, u) =>
                 await SmpRestIo.WriteXmlAsync(
                     c,
                     await accessPoints.UseForMatchingEndpointsAsync(name, SmpRestIo.GetBoolParameter(c, SmpAccessPointApi.ParamRequireSameUrl, true), u, c.RequestAborted))),
@@ -226,8 +226,8 @@ public sealed partial class SmpManagementApiMiddleware(
         {
             return (s.Count, s[2]) switch
             {
-                (5, "all") => Read("exportAll", (c, u) => exchange.ExportAllAsync(c, u)),
-                (5, "outboundmigip") => Read("exportOutboundMigrationInProcess", (c, u) => exchange.ExportOutboundMigrationsInProgressAsync(c, u)),
+                (5, "all") => Admin("exportAll", false, (c, u) => exchange.ExportAllAsync(c, u)),
+                (5, "outboundmigip") => Admin("exportOutboundMigrationInProcess", false, (c, u) => exchange.ExportOutboundMigrationsInProgressAsync(c, u)),
                 (6, "byowner") => Read("exportByOwner", (c, u) => exchange.ExportByOwnerAsync(c, s[3], u)),
                 (6, "specific") => Read("exportSpecific", (c, u) => exchange.ExportSpecificAsync(c, s[3], u)),
                 _ => null,
@@ -236,7 +236,7 @@ public sealed partial class SmpManagementApiMiddleware(
 
         if (put && s.Count == 5 && s[1] == "import" && s[2] == "xml" && s[3] == "v1")
         {
-            return Write("importServiceGroups", async (c, u) =>
+            return Admin("importServiceGroups", true, async (c, u) =>
                 await exchange.ImportAsync(c, s[4], await SmpRestIo.ReadXmlAsync(c, _options.Rest.MaxImportBodySize), u));
         }
 
@@ -248,6 +248,22 @@ public sealed partial class SmpManagementApiMiddleware(
 
     private Route Write(string name, Func<HttpContext, SmpApiUser, Task> handler)
         => new(name, true, false, async c => await handler(c, await authenticator.AuthenticateAsync(c)));
+
+    /// <summary>
+    /// A route of administrators: the role is checked before the handler reads the body (an import may be large). Writes
+    /// check the writable-API setting before.
+    /// </summary>
+    private Route Admin(string name, bool isWrite, Func<HttpContext, SmpApiUser, Task> handler)
+        => new(name, isWrite, false, async c =>
+        {
+            var user = await authenticator.AuthenticateAsync(c);
+            if (!user.IsAdministrator)
+            {
+                throw new SmpUnauthorizedException($"User '{user.UserName}' is not an administrator and therefore not allowed to call '{name}'");
+            }
+
+            await handler(c, user);
+        });
 
     private Route Public(string name, Func<HttpContext, SmpApiUser?, Task> handler)
         => new(name, false, true, async c => await handler(c, await authenticator.TryAuthenticateAsync(c)));
