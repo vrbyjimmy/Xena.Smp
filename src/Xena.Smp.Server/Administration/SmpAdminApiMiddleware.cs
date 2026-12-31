@@ -1,0 +1,77 @@
+// Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
+// Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+using Xena.Smp.Server.Rest;
+
+namespace Xena.Smp.Server.Administration;
+
+/// <summary>What all calls of the API of the administration have in common: no caching, the protection against calls from other sites, errors as JSON.</summary>
+public sealed partial class SmpAdminApiMiddleware(RequestDelegate next, ILogger<SmpAdminApiMiddleware> logger)
+{
+    /// <summary>
+    /// The header that every call that changes something must have, with any value. A page of another site can not send it
+    /// without asking this server first (CORS), which never allows it. The cookies are <c>SameSite=Strict</c>
+    /// too, but this alone does not keep out other servers of the same domain.
+    /// </summary>
+    public const string RequestHeader = "X-Xena-Smp";
+
+    /// <summary>Answers a call.</summary>
+    public async Task InvokeAsync(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        context.Response.OnStarting(() =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Task.CompletedTask;
+        });
+        try
+        {
+            if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method) && context.Request.Headers[RequestHeader].Count == 0)
+            {
+                throw new SmpAdminException(StatusCodes.Status400BadRequest, "MissingRequestHeader", $"The header '{RequestHeader}' is missing");
+            }
+
+            // PostgreSQL refuses NUL, even in a search; Kestrel itself refuses it in the path
+            if (context.Request.Query.Any(q => q.Value.Any(v => v?.Contains('\0', StringComparison.Ordinal) == true)))
+            {
+                throw new SmpAdminException(StatusCodes.Status400BadRequest, "InvalidRequest", "The address has an invalid character");
+            }
+
+            await next(context);
+        }
+        catch (SmpAdminException ex) when (!context.Response.HasStarted)
+        {
+            await WriteAsync(context, ex.Status, ex.Errors);
+        }
+        catch (SmpServerException ex) when (!context.Response.HasStarted)
+        {
+            var status = SmpPublicApiMiddleware.GetStatusCode(ex, context.Request.Method, deleteNotFoundOk: false);
+            await WriteAsync(context, status, [new SmpAdminError(ex.GetType().Name.Replace("Smp", string.Empty, StringComparison.Ordinal).Replace("Exception", string.Empty, StringComparison.Ordinal), ex.Message)]);
+        }
+        catch (BadHttpRequestException ex) when (!context.Response.HasStarted)
+        {
+            // the message names the parameter or the property of the JSON
+            await WriteAsync(context, ex.StatusCode, [new SmpAdminError("InvalidRequest", ex.InnerException is System.Text.Json.JsonException json ? json.Message : ex.Message)]);
+        }
+    }
+
+    /// <summary>Answers with a refusal: <c>{"status":…,"errors":[{"code":…,"message":…}]}</c>.</summary>
+    public static Task WriteAsync(HttpContext context, int status, string code, string message) => WriteJsonAsync(context, status, [new SmpAdminError(code, message)]);
+
+    private static Task WriteJsonAsync(HttpContext context, int status, IReadOnlyList<SmpAdminError> errors)
+    {
+        context.Response.StatusCode = status;
+        return context.Response.WriteAsJsonAsync(new { status, errors }, context.RequestAborted);
+    }
+
+    private Task WriteAsync(HttpContext context, int status, IReadOnlyList<SmpAdminError> errors)
+    {
+        LogRefused(context.Request.Method, SmpPublicApiMiddleware.LogEscape(context.Request.Path.Value), status, string.Join(", ", errors.Select(e => e.Code)));
+        return WriteJsonAsync(context, status, errors);
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "[Administration] {Method} {Path} was refused with {Status}: {Codes}")]
+    private partial void LogRefused(string method, string path, int status, string codes);
+}

@@ -91,6 +91,9 @@ public sealed class SmpServerOptions
     /// </summary>
     public SmpInitialAdministratorOptions InitialAdministrator { get; set; } = new();
 
+    /// <summary>The logins of the administration.</summary>
+    public SmpAdministrationOptions Administration { get; set; } = new();
+
     /// <summary>The MimeCode of certificates in OASIS BDXR SMP 2 responses (<c>smp.bdxr2.certificate.mimecode</c>).</summary>
     public string Bdxr2CertificateMimeCode { get; set; } = SmpXmlOptions.DefaultBdxr2CertificateMimeCode;
 
@@ -330,4 +333,23 @@ public sealed class SmpInitialAdministratorOptions
 
     /// <summary>The password; it must meet the password rules of ASP.NET Core Identity.</summary>
     public string? Password { get; set; }
+}
+
+/// <summary>The logins of the administration (<c>Smp:Administration</c>).</summary>
+public sealed class SmpAdministrationOptions
+{
+    /// <summary>A login ends when it was not used for this long.</summary>
+    public TimeSpan SessionTimeout { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// How many passwords and two-factor codes a client address may try on a node per minute; 0 = no limit. The lockout
+    /// of a user after 5 failures does not depend on it.
+    /// </summary>
+    public int LoginAttemptsPerMinute { get; set; } = 20;
+
+    /// <summary>Tell why a login failed (<c>webapp.security.login.errordetails</c> of phoss-SMP); else nobody learns which users exist.</summary>
+    public bool LoginErrorDetails { get; set; }
+
+    /// <summary>The name of this SMP in authenticator apps (<c>smp.totp.issuer</c> of phoss-SMP).</summary>
+    public string TwoFactorIssuer { get; set; } = "Xena.Smp";
 }

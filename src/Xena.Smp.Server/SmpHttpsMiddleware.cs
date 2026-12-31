@@ -24,7 +24,7 @@ public sealed class SmpHttpsMiddleware(RequestDelegate next, IOptions<SmpServerO
     {
         ArgumentNullException.ThrowIfNull(context);
         var request = context.Request;
-        if (IsTrustedProxy(context.Connection.RemoteIpAddress) && SmpPublicUrl.IsForwardedHttps(request) is { } forwardedHttps)
+        if (SmpClientAddress.IsTrustedProxy(context.Connection.RemoteIpAddress, _trustedProxies) && SmpPublicUrl.IsForwardedHttps(request) is { } forwardedHttps)
         {
             // also when the proxy itself connects by HTTPS: what counts is how the client connected
             request.Scheme = forwardedHttps ? "https" : "http";
@@ -49,17 +49,5 @@ public sealed class SmpHttpsMiddleware(RequestDelegate next, IOptions<SmpServerO
         }
 
         await next(context);
-    }
-
-    private bool IsTrustedProxy(IPAddress? address)
-    {
-        // no address: a socket of this machine
-        if (address is null || IPAddress.IsLoopback(address))
-        {
-            return true;
-        }
-
-        address = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
-        return _trustedProxies.Any(n => n.Contains(address));
     }
 }

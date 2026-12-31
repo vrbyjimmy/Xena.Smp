@@ -71,6 +71,30 @@ public sealed class SmpUserManager(
     public override async Task<IdentityResult> ResetAccessFailedCountAsync(SmpUser user)
         => await GetAccessFailedCountAsync(user) == 0 ? IdentityResult.Success : await CountLoginAsync(user, failed: false);
 
+    /// <summary>
+    /// Puts the user into exactly these user groups with the next <see cref="UserManager{TUser}.CreateAsync(TUser)"/> or
+    /// <see cref="UserManager{TUser}.UpdateAsync"/>.
+    /// </summary>
+    public void SetUserGroups(SmpUser user, IReadOnlyCollection<string> groupIds)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(groupIds);
+        ((SmpUserStore)Store).SetGroups(user, groupIds);
+    }
+
+    /// <summary>
+    /// Removes the two-factor login with its secret and recovery codes, and ends the logins of the user. Unlike
+    /// <see cref="UserManager{TUser}.SetTwoFactorEnabledAsync"/> it leaves no secret that waits for its confirmation.
+    /// </summary>
+    public Task<IdentityResult> RemoveTwoFactorAsync(SmpUser user)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(user);
+        ((SmpUserStore)Store).RemoveTwoFactor(user);
+        return UpdateSecurityStampAsync(user);
+    }
+
     private async Task<IdentityResult> CountLoginAsync(SmpUser user, bool failed)
     {
         ThrowIfDisposed();

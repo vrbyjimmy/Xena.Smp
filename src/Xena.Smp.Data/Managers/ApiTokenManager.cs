@@ -9,6 +9,7 @@ using Xena.Smp.Audit;
 using Xena.Smp.Data.Entities;
 using Xena.Smp.Data.Security;
 using Xena.Smp.Extensions;
+using Xena.Smp.Paging;
 
 namespace Xena.Smp.Data.Managers;
 
@@ -147,6 +148,20 @@ public sealed class ApiTokenManager(SmpManagerServices services, ICurrentUserPro
         var rows = await db.UserTokens.AsNoTracking().Where(t => t.UserId == userId && t.DeletionDateTime == null)
             .OrderByDescending(t => t.CreationDateTime).ThenByDescending(t => t.Id).ToListAsync(cancellationToken);
         return rows.ConvertAll(ToDomain);
+    }
+
+    /// <summary>A page of the tokens of all users, the newest first.</summary>
+    public async Task<PagedResult<SmpApiToken>> GetPageAsync(PagingSpec paging, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(paging);
+        await using var db = await services.CreateContextAsync(cancellationToken);
+
+        // the tokens of deleted users are of no use
+        var query = db.UserTokens.AsNoTracking().Where(t => t.DeletionDateTime == null && db.Users.Any(u => u.Id == t.UserId && u.DeletionDateTime == null));
+        var count = await query.LongCountAsync(cancellationToken);
+        var rows = paging.IsEmptyPage ? []
+            : await query.OrderByDescending(t => t.CreationDateTime).ThenByDescending(t => t.Id).Skip(paging.Skip).Take(paging.Take).ToListAsync(cancellationToken);
+        return new PagedResult<SmpApiToken>(rows.ConvertAll(ToDomain), count);
     }
 
     /// <summary>

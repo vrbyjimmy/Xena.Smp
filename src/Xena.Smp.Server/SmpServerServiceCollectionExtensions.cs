@@ -14,6 +14,7 @@ using Xena.Smp.Data.Entities;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Data.Security;
 using Xena.Smp.Hooks;
+using Xena.Smp.Server.Administration;
 using Xena.Smp.Server.Caching;
 using Xena.Smp.Server.PeppolDirectory;
 using Xena.Smp.Server.Rest;
@@ -49,6 +50,8 @@ public static class SmpServerServiceCollectionExtensions
             })
             .Validate(o => AreOptionsValid(o), "Smp:IdentifierType, Smp:RestType, Smp:PublicUrlMode or Smp:TrustedProxies is invalid, or Smp:PublicUrl is no https URL")
             .Validate(o => AreOutboundOptionsValid(o), "Smp:Sml:LogicalAddress is no http or https URL, Smp:DnsCheck:Servers has something else than IP addresses, or a number or time of Smp:Sml, Smp:Directory or Smp:DnsCheck is out of range")
+            .Validate(o => o.Administration.SessionTimeout >= TimeSpan.FromMinutes(1) && o.Administration.LoginAttemptsPerMinute >= 0 && !string.IsNullOrWhiteSpace(o.Administration.TwoFactorIssuer)
+                && !o.Administration.TwoFactorIssuer.Contains(':', StringComparison.Ordinal), "Smp:Administration:SessionTimeout is less than a minute, LoginAttemptsPerMinute is negative, or TwoFactorIssuer is empty or has a colon")
             .Validate(o => o.OpenTelemetry.IsValid, "Smp:OpenTelemetry:Endpoint is no http or https URL, or MetricsInterval is not between 1 second and 1 day")
             .ValidateOnStart();
         services.AddSmpTelemetry(configuration);
@@ -81,6 +84,7 @@ public static class SmpServerServiceCollectionExtensions
         services.TryAddSingleton<ICurrentUserProvider, SmpHttpCurrentUserProvider>();
         services.AddSmpData(connectionString);
         services.AddSmpIdentity();
+        services.AddSmpAdministration();
         services.TryAddSingleton<SmpIdentityInitializer>();
         services.TryAddSingleton<SmpApiAuthenticator>();
         services.TryAddSingleton<SmpServiceGroupApi>();
@@ -117,7 +121,7 @@ public static class SmpServerServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Requires HTTPS, compresses the responses and answers <c>/ping</c>, <c>/smp-status/</c>, <c>/smp-ready</c>, the management REST API and the public read REST
+    /// Requires HTTPS, compresses the responses and answers <c>/ping</c>, <c>/smp-status/</c>, <c>/smp-ready</c>, the API of the administration, the management REST API and the public read REST
     /// API; any other request goes on to the next middleware.
     /// </summary>
     public static IApplicationBuilder UseSmpServer(this IApplicationBuilder app)
@@ -157,6 +161,7 @@ public static class SmpServerServiceCollectionExtensions
 
             await next(context);
         });
+        app.UseSmpAdministration();
         app.UseMiddleware<SmpManagementApiMiddleware>();
         return app.UseSmpPublicApi();
     }

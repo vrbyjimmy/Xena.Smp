@@ -69,6 +69,31 @@ public sealed class SmpUserGroups(SmpManagerServices services, ICurrentUserProvi
         await transaction.CommitAsync(CancellationToken.None);
     }
 
+    /// <summary>The IDs of the roles the user has through its groups. The names of roles can be changed, their IDs not.</summary>
+    public async Task<IReadOnlySet<string>> GetRoleIdsAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        return await GetRoleIdsAsync(db, userId, cancellationToken);
+    }
+
+    /// <summary>The roles that every start gives to a predefined group again; empty for any other group.</summary>
+    internal static IReadOnlyList<string> GetPredefinedRoleIds(string groupId) => PredefinedGroups.FirstOrDefault(g => g.Id == groupId).RoleIds ?? [];
+
+    /// <summary>
+    /// Whether somebody can administer the SMP: a user with a password that is not disabled and has the roles
+    /// <see cref="SmpRoles.Administrator"/> and <see cref="SmpRoles.Config"/>. No change may take the last one away.
+    /// </summary>
+    internal static async Task<bool> HasUsableAdministratorAsync(SmpDbContext db, CancellationToken cancellationToken)
+    {
+        var groups = await db.UserGroups.AsNoTracking().Where(g => g.DeletionDateTime == null && g.UserIds != null && g.RoleIds != null).ToListAsync(cancellationToken);
+        HashSet<string> UsersWith(string roleId) => groups.Where(g => SmpAttributes.ParseIds(g.RoleIds).Contains(roleId, StringComparer.Ordinal))
+            .SelectMany(g => SmpAttributes.ParseIds(g.UserIds)).ToHashSet(StringComparer.Ordinal);
+        var ids = UsersWith(SmpRoles.AdministratorId);
+        ids.IntersectWith(UsersWith(SmpRoles.ConfigId));
+        var candidates = ids.ToArray();
+        return await db.Users.AnyAsync(u => candidates.Contains(u.Id) && u.DeletionDateTime == null && !u.Disabled && u.PasswordHashValue != "", cancellationToken);
+    }
+
     /// <summary>
     /// Lets the transaction be the only one that changes users, user groups and roles. The database can not keep login
     /// names unique, and the groups hold their users as text.
@@ -144,7 +169,7 @@ public sealed class SmpUserGroups(SmpManagerServices services, ICurrentUserProvi
         }
     }
 
-    private static void SetUsers(UserGroupRow group, List<string> users, DateTimeOffset now, string changedBy)
+    internal static void SetUsers(UserGroupRow group, List<string> users, DateTimeOffset now, string changedBy)
     {
         group.UserIds = SmpAttributes.IdsToString(users);
         group.LastModificationDateTime = now;

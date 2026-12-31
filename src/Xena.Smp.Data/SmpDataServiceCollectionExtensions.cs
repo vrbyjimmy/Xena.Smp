@@ -49,6 +49,10 @@ public static class SmpDataServiceCollectionExtensions
         services.TryAddSingleton<SettingsManager>();
         services.TryAddSingleton<ApiTokenManager>();
         services.TryAddSingleton<SmpUserGroups>();
+        services.TryAddSingleton<UserGroupManager>();
+        services.TryAddSingleton<UserDirectory>();
+        services.TryAddSingleton<AuditTrailReader>();
+        services.TryAddSingleton<SystemMessageManager>();
         services.TryAddSingleton<SmpDatabaseInitializer>();
         return services;
     }
