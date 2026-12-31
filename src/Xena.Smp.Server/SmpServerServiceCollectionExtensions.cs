@@ -15,8 +15,10 @@ using Xena.Smp.Data.Entities;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Hooks;
 using Xena.Smp.Server.Caching;
+using Xena.Smp.Server.PeppolDirectory;
 using Xena.Smp.Server.Rest;
 using Xena.Smp.Server.Security;
+using Xena.Smp.Server.Sml;
 using Xena.Smp.Server.Telemetry;
 
 namespace Xena.Smp.Server;
@@ -46,6 +48,7 @@ public static class SmpServerServiceCollectionExtensions
                 }
             })
             .Validate(o => AreOptionsValid(o), "Smp:IdentifierType, Smp:RestType, Smp:PublicUrlMode or Smp:TrustedProxies is invalid, or Smp:PublicUrl is no https URL")
+            .Validate(o => AreOutboundOptionsValid(o), "Smp:Sml:LogicalAddress is no http or https URL, Smp:DnsCheck:Servers has something else than IP addresses, or a number or time of Smp:Sml, Smp:Directory or Smp:DnsCheck is out of range")
             .Validate(o => o.OpenTelemetry.IsValid, "Smp:OpenTelemetry:Endpoint is no http or https URL, or MetricsInterval is not between 1 second and 1 day")
             .ValidateOnStart();
         services.AddSmpTelemetry(configuration);
@@ -59,6 +62,19 @@ public static class SmpServerServiceCollectionExtensions
 
         // drops cached data on all nodes after each change
         services.AddSingleton<ISmpChangeListener, SmpCacheInvalidator>();
+
+        // the SML and the Peppol Directory; whether they are used is a runtime setting
+        services.TryAddSingleton<SmpOutboundHttp>();
+        services.TryAddSingleton<SmlConnector>();
+        services.TryAddSingleton<IRegistrationHook, SmlRegistrationHook>();
+        services.TryAddSingleton<SmlPublisherRegistration>();
+        services.TryAddSingleton<SmlReconciliation>();
+        services.TryAddSingleton<INaptrResolver, NaptrResolver>();
+        services.TryAddSingleton<SmpDnsChecker>();
+        services.TryAddSingleton<SmpDirectoryClient>();
+        services.TryAddSingleton<SmpDirectoryUpdater>();
+        services.AddSingleton<ISmpChangeListener>(p => p.GetRequiredService<SmpDirectoryUpdater>());
+        services.TryAddSingleton(p => new SmpSettingsDefaults(p.GetRequiredService<IOptions<SmpServerOptions>>().Value.Settings));
 
         // the audit names the user of the request
         services.AddHttpContextAccessor();
@@ -83,6 +99,7 @@ public static class SmpServerServiceCollectionExtensions
         services.AddHostedService(p => p.GetRequiredService<SmpBackgroundWork>());
         services.TryAddSingleton<SmpBulkChangeApi>();
         services.TryAddSingleton<SmpExchangeApi>();
+        services.TryAddSingleton<SmpMigrationApi>();
         services.TryAddSingleton<SmpHealthEndpoints>();
 
         // the order is the preference when a client takes several: zstd, and gzip for the clients without it
@@ -159,6 +176,20 @@ public static class SmpServerServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(app);
         return app.UseMiddleware<SmpPublicApiMiddleware>();
+    }
+
+    private static bool AreOutboundOptionsValid(SmpServerOptions options)
+    {
+        var limit = TimeSpan.FromDays(1);
+        return (string.IsNullOrWhiteSpace(options.Sml.LogicalAddress) || (Uri.TryCreate(options.Sml.LogicalAddress, UriKind.Absolute, out var url) && url.Scheme is "http" or "https"))
+            && options.Sml.RequestTimeout >= TimeSpan.Zero && options.Sml.RequestTimeout <= limit
+            && options.Sml.SyncPageDelay >= TimeSpan.Zero && options.Sml.SyncPageDelay <= limit
+            && options.Sml.SyncRetentionDays is >= 0 and <= 36500
+            && options.Sml.RepairChunkSize is >= 1 and <= 10_000
+            && options.Directory.RequestTimeout >= TimeSpan.Zero && options.Directory.RequestTimeout <= limit
+            && options.Directory.Parallelism is >= 1 and <= 1000
+            && options.DnsCheck.Parallelism is >= 1 and <= 1000
+            && options.DnsCheck.Servers.All(s => System.Net.IPAddress.TryParse(s, out _));
     }
 
     private static bool AreOptionsValid(SmpServerOptions options)

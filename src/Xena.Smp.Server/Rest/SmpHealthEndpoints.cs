@@ -80,6 +80,7 @@ public sealed partial class SmpHealthEndpoints(
             status["smp.sml.dnszone"] = sml.DnsZone;
         }
 
+        status["smp.sml.request-timeout-ms"] = (long)_options.Sml.RequestTimeout.TotalMilliseconds;
         var certificate = signingKey.Signer?.Certificate;
         status["smp.certificate.configuration-valid"] = certificate is not null;
         if (certificate is not null)

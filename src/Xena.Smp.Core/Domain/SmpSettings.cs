@@ -104,7 +104,7 @@ public sealed record SmpSettings
             DirectoryHostName = host,
             SmlRequired = B(Keys.SmlRequired, d.SmlRequired),
             SmlEnabled = B(Keys.SmlEnabled, d.SmlEnabled),
-            SmlInfoId = values.TryGetValue(Keys.SmlInfoId, out var sml) ? sml : null,
+            SmlInfoId = values.TryGetValue(Keys.SmlInfoId, out var sml) ? sml : d.SmlInfoId,
             ExtendedHelpEnabled = B(Keys.ExtendedHelpEnabled, d.ExtendedHelpEnabled),
         };
     }

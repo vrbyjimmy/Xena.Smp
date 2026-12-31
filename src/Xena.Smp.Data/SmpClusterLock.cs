@@ -1,9 +1,13 @@
 // Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+using System.Buffers.Binary;
 using System.Data.Common;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Xena.Smp.Identifiers;
 
 namespace Xena.Smp.Data;
 
@@ -36,11 +40,21 @@ public sealed class SmpClusterLock : IAsyncDisposable
     /// <summary>The creation of the first administrator.</summary>
     public const long InitialAdministrator = 0x58534D5008;
 
+    /// <summary>The comparison with the SML and its repair: each would falsify the other.</summary>
+    public const long SmlReconciliation = 0x58534D5009;
+
     private readonly SmpDbContext _db;
 
     private SmpClusterLock(SmpDbContext db)
     {
         _db = db;
+    }
+
+    /// <summary>The key of the migration of a participant: two calls for one participant must not mix.</summary>
+    public static long ParticipantMigration(ParticipantIdentifier participantId)
+    {
+        ArgumentNullException.ThrowIfNull(participantId);
+        return BinaryPrimitives.ReadInt64BigEndian(SHA256.HashData(Encoding.UTF8.GetBytes("migration:" + participantId.UriEncoded)));
     }
 
     /// <summary>Takes the lock if no node holds it; <c>null</c> when another holds it.</summary>

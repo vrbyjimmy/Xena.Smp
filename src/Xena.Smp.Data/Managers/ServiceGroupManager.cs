@@ -125,7 +125,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
 
             throw ex switch
             {
-                RegistrationHookException => new SmpSmlException($"Failed to create '{participantId.UriEncoded}' in SML", ex),
+                RegistrationHookException => new SmpSmlException($"Failed to create '{participantId.UriEncoded}' in SML - {ex.Message}", ex),
                 DbUpdateException update when update.IsUniqueViolation() => AlreadyExists(participantId),
                 _ when ex.IsInvalidValue() => new SmpBadRequestException("A value of the service group is too long or has an invalid character", ex),
                 _ => new SmpInternalErrorException($"Error creating ServiceGroup '{participantId.UriEncoded}'", ex),
@@ -399,7 +399,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
 
             throw ex switch
             {
-                RegistrationHookException => new SmpSmlException($"Failed to delete '{participantId.UriEncoded}' in SML", ex),
+                RegistrationHookException => new SmpSmlException($"Failed to delete '{participantId.UriEncoded}' in SML - {ex.Message}", ex),
                 _ => new SmpInternalErrorException($"Failed to delete ServiceGroup '{participantId.UriEncoded}'", ex),
             };
         }
@@ -442,6 +442,19 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
     /// <summary>All service groups, by participant identifier.</summary>
     public async Task<IReadOnlyList<SmpServiceGroup>> GetAllAsync(CancellationToken cancellationToken = default)
         => (await GetPageAsync(new PagingSpec(0, int.MaxValue), null, SmpServiceGroupFilter.All, cancellationToken)).Items;
+
+    /// <summary>The IDs of all service groups (URI encoded).</summary>
+    public async Task<HashSet<string>> GetAllIdsAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        await foreach (var row in db.ServiceGroups.AsNoTracking().Select(x => new { x.ParticipantScheme, x.ParticipantValue }).AsAsyncEnumerable().WithCancellation(cancellationToken))
+        {
+            ids.Add(SmpIdentifierHelper.GetUriEncoded(row.ParticipantScheme, row.ParticipantValue));
+        }
+
+        return ids;
+    }
 
     /// <summary>All service groups of an owner, by participant identifier.</summary>
     public async Task<IReadOnlyList<SmpServiceGroup>> GetAllOfOwnerAsync(string ownerId, CancellationToken cancellationToken = default)

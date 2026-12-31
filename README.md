@@ -6,7 +6,7 @@
 
 An SMP tells the senders of an eDelivery network where a participant receives documents: which document types and processes it supports, the URL of its access point and the certificate to encrypt for.
 
-> **The port is in progress.** The storage, the public and the writing REST API, import and export and the multi-node cache are done. The administration, the SML and the Peppol Directory are not there yet, see [Status](#status). Do not run it as an SMP yet.
+> **The port is in progress.** The storage, the public and the writing REST API, import and export, the multi-node cache, the SML and the Peppol Directory are done. The administration is not there yet, see [Status](#status). Do not run it as an SMP yet.
 
 ---
 
@@ -28,13 +28,13 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | Public REST API: Peppol SMP 1, OASIS BDXR SMP 1.0 and 2.0, signed responses, HTTP caching | done |
 | Multi-node operation with a distributed cache (FusionCache, Garnet), Data Protection keys in PostgreSQL | done |
 | Writing REST API, Access Point REST API, bulk changes, import and export, status and readiness | done |
-| SML registration, Peppol Directory, participant migration between SMPs | planned |
+| SML: registration of participants and of the SMP, change of the certificate, comparison and repair, DNS check; Peppol Directory; participant migration between SMPs | done; what has no REST call comes with the administration |
 | Users (ASP.NET Core Identity), the Administrator role, API tokens of the REST API | done |
 | Logins and TOTP in the administration | planned |
 | Administration (Vue 3) and Docker image | planned |
 | The same database structure as phoss-SMP with the Access Points of the fork, also for users, roles, tokens and two-factor logins; taking over a phoss-SMP database | [planned](docs/port-plan.md#1-the-same-database-structure) |
 | Cache as in the fork of phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | [planned](docs/port-plan.md#2-the-cache-as-in-the-fork) |
-| OpenTelemetry as in the fork of phoss-SMP: traces, metrics and logs by OTLP | done; the calls to SML and Directory come with these |
+| OpenTelemetry as in the fork of phoss-SMP: traces, metrics and logs by OTLP | done |
 
 ## Projects
 
@@ -109,6 +109,12 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:StatusEnabled` | `false` | Answer `/smp-status/` with the versions and the configuration. |
 | `Smp:ReadyTimeout` | 2 s | The time limit of the database check of `/smp-ready`. |
 | `Smp:InitialAdministrator:UserName`, `Password` | empty | In an empty database, the first user, with the role `Administrator`. Remove the password once the server has started. |
+| `Smp:Sml:SmpId`, `LogicalAddress` | empty | The ID of this SMP in the SML, and the URL it is registered with (empty: `Smp:PublicUrl`). See [SML and Peppol Directory](#sml-and-peppol-directory). |
+| `Smp:Sml:RequestTimeout` | 30 s | The time limit of a call to the SML; `00:00:00` = none. |
+| `Smp:Sml:SyncPageDelay`, `SyncRetentionDays`, `RepairChunkSize` | 0, 30, 100 | The comparison with the SML: the pause between two pages, how long its reports are kept (0 = for ever), and how many participants a repair sends in one call. |
+| `Smp:Directory:RequestTimeout`, `Parallelism` | 30 s, 4 | The time limit of a call to the Peppol Directory, and how many a node sends at a time. |
+| `Smp:DnsCheck:Servers`, `Parallelism` | empty, 8 | The DNS servers (IP addresses; empty: those of the system) of the DNS check, and how many lookups run at a time. |
+| `Smp:Settings:*` | | The values of the runtime settings until they are saved for the first time: `SmlEnabled` (`false`), `SmlInfoId`, `SmlRequired`, `DirectoryIntegrationEnabled` (`true`), `DirectoryIntegrationAutoUpdate` (`true`), `DirectoryHostName` (`https://directory.peppol.eu`), `RestWritableApiDisabled` (`false`). |
 | `Smp:OpenTelemetry:Enabled` | `false` | Send traces, metrics and logs to an OpenTelemetry collector, see [OpenTelemetry](#opentelemetry). |
 | `Smp:OpenTelemetry:ServiceName` | `xena-smp` | The service name, the same on all nodes. |
 | `Smp:OpenTelemetry:Endpoint` | `http://localhost:4317` | The address of the collector (OTLP over gRPC). |
@@ -121,6 +127,14 @@ HTTPS is required, as the Peppol SMP specification requires since 1.4.0. A reque
 *   The server has the certificate itself: `Kestrel:Endpoints:Https:Url` = `https://*:443`, `Kestrel:Endpoints:Https:Certificate:Path` and `Password` (or `KeyPath` for PEM files). TLS 1.2 and 1.3 are offered.
 *   HTTPS ends at a reverse proxy that sends `X-Forwarded-Proto: https` (or `Forwarded: proto=https`). The proxy must be on the same machine or in `Smp:TrustedProxies`; the header of anyone else is ignored. What it says counts even when the proxy itself connects by HTTPS: in a chain of proxies the last one must pass on how the client connected, not how the proxy before it did.
 
+### SML and Peppol Directory
+
+Both are called with the certificate of the keystore as the TLS client certificate, so it must be the SMP certificate of the network.
+
+*   **SML.** With `SmlEnabled`, a new service group is registered in the selected SML before it is stored, and removed from it before it is deleted; when the database refuses the change, the call is taken back. `SmlInfoId` is the ID of a predefined SML (`peppolprod`, `peppoltest`…) or of one of your own. The SMP itself must be registered there under `Smp:Sml:SmpId` first.
+*   **Peppol Directory.** It is **on by default and points to the production Directory**, as in phoss-SMP. For a test system set `DirectoryHostName` to `https://test-directory.peppol.eu`, or switch it off. The Directory is told in the background when a business card or the service information of a participant with one changes; a failure is logged and does not fail the change. `POST /businesscard/{participant}/push` tells it again.
+*   **Migration** of a participant to another SMP: `PUT /migration/outbound/start/{participant}` gives the migration key to pass on; once the other SMP has taken the participant, `PUT /migration/outbound/finalize/{participant}` deletes the service group here (the SML is not told: it has the new SMP already). `cancel` ends it. The other direction is `PUT /migration/inbound/{participant}/{key}`, or `PUT /migration/inbound` with `<migration><participantID>…</participantID><migrationKey>…</migrationKey></migration>`, which registers the participant with this SMP and creates an empty service group.
+
 ### PgBouncer
 
 The server connects to PostgreSQL through [PgBouncer](https://www.pgbouncer.org/) in the transaction mode (`pool_mode = transaction`). It uses nothing that lives longer than a transaction: the locks between the nodes are transaction locks. Create the database before the first start; the tables are made by the server. An import, an export or a bulk change holds one connection of the pool for its lock beside the one it works with, so leave `idle_transaction_timeout` of PgBouncer and `idle_in_transaction_session_timeout` of PostgreSQL off, or longer than an import takes.
@@ -130,7 +144,7 @@ The server connects to PostgreSQL through [PgBouncer](https://www.pgbouncer.org/
 With `Smp:OpenTelemetry:Enabled` a node sends traces, metrics and logs by OTLP over gRPC to a collector, by default on the same machine. A setting that is empty comes from the standard `OTEL_*` variable (`OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_METRIC_EXPORT_INTERVAL`), else it has its default. Without a collector the server works as usual; only an `Endpoint` or `MetricsInterval` that is no valid value stops it at the start, as any wrong setting does.
 
 - **Metrics**: `http.server.request.duration`, `http.server.request.count` and `http.server.active_requests` with the names, attributes and buckets of the fork of phoss-SMP; `smp.cache.invalidations`, `smp.cache.garnet.connected`, and those of FusionCache (hits and misses) and of the .NET runtime. `http.route` is a template such as `/{ServiceGroupId}/services/{DocumentTypeId}`, `not-found` for every 404 and `other` for an unknown path or a request refused because it came by HTTP.
-- **Traces**: each request except `/ping` and `/smp-ready`, continuing the trace of the caller (`traceparent`), with the calls to PostgreSQL and the cache, signing, export, import and bulk changes. The spans have the path, so the identifier of the participant too, and the SQL without the values of its parameters.
+- **Traces**: each request except `/ping` and `/smp-ready`, continuing the trace of the caller (`traceparent`), with the calls to PostgreSQL and the cache, the SML and the Peppol Directory, signing, export, import and bulk changes. The spans have the path, so the identifier of the participant too, and the SQL without the values of its parameters.
 - **Logs** as the `Logging` section selects them, linked to their trace.
 - `service.instance.id` is `host:process id`, which tells the nodes apart.
 
@@ -166,6 +180,10 @@ The REST API of phoss-SMP: the same paths, bodies and answers. A call that chang
 | `PUT /{participant}/services/{document type}/{process}` (one endpoint), `DELETE` (the process) | the owner |
 | `GET`, `PUT`, `DELETE /{participant}/customproperties[/{name}]`, `PUT /{participant}/customproperties/{public or private}/{name}` | anyone reads the public ones; the owner |
 | `PUT`, `DELETE /businesscard/{participant}` | the owner, when the Peppol Directory integration is on |
+| `POST /businesscard/{participant}/push` (tell the Peppol Directory again) | the owner |
+| `GET /migration/outbound`, `/migration/inbound` (`?state=inprogress`, `migrated` or `cancelled`) | the owner sees those of own participants; administrators all |
+| `PUT /migration/outbound/{start, cancel, finalize}/{participant}` (`start?renew=true` makes a new key) | the owner; administrators |
+| `PUT /migration/inbound/{participant}/{key}`, `PUT /migration/inbound` (XML) | any user, who becomes the owner; for a participant that is here already its owner; administrators |
 | `GET /list/{user}` | the user |
 | `GET /servicegroupids/all` | any user |
 | `GET /accesspoint/list`, `GET`, `PUT`, `DELETE /accesspoint/name/{name}`, `POST /accesspoint/name/{name}/use-for-matching-endpoints` | administrators |
@@ -186,6 +204,9 @@ As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity 
 *   Endpoints and a redirect of one document type replace each other (phoss-SMP keeps both and keeps answering the redirect).
 *   An export, an import and a bulk change run once at a time in the whole cluster (a PostgreSQL advisory lock), not only on one node; a second bulk change is answered 503 while one runs.
 *   A write that conflicts with a concurrent one is answered 409.
+*   A migration is seen, started, cancelled and finished only by the owner of the participant and by administrators; one call at a time for a participant in the whole cluster, another one is answered 503. The migration key is left out of the logs and traces.
+*   The TLS certificate and the host name of the SML and of the Peppol Directory are always checked.
+*   A repair of differences to the SML leaves out those that are gone since the comparison, and refuses a comparison with another SML or another SMP ID. The DNS check tells a participant that is not registered from a lookup that failed.
 
 ### Several nodes
 

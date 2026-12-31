@@ -56,6 +56,21 @@ public sealed class SmpServerOptions
     /// <summary>The distributed cache.</summary>
     public SmpCacheOptions Cache { get; set; } = new();
 
+    /// <summary>The SML.</summary>
+    public SmpSmlOptions Sml { get; set; } = new();
+
+    /// <summary>The Peppol Directory.</summary>
+    public SmpDirectoryOptions Directory { get; set; } = new();
+
+    /// <summary>The check of the participants in the DNS.</summary>
+    public SmpDnsCheckOptions DnsCheck { get; set; } = new();
+
+    /// <summary>
+    /// The runtime settings as long as they were never saved, e.g. <c>Smp:Settings:SmlEnabled</c> (the <c>sml.*</c> and
+    /// <c>smp.directory.*</c> properties with which phoss-SMP makes its first settings).
+    /// </summary>
+    public Domain.SmpSettings Settings { get; set; } = new();
+
     /// <summary>Traces, metrics and logs for an OpenTelemetry collector.</summary>
     public SmpOpenTelemetryOptions OpenTelemetry { get; set; } = new();
 
@@ -253,6 +268,52 @@ public sealed class SmpCacheOptions
 
     /// <summary>How long a call to Garnet may take before the database is used instead.</summary>
     public TimeSpan GarnetTimeout { get; set; } = TimeSpan.FromMilliseconds(500);
+}
+
+/// <summary>The SML. Which SML is used, and whether, is a runtime setting.</summary>
+public sealed class SmpSmlOptions
+{
+    /// <summary>The ID of this SMP in the SML (<c>sml.smpid</c>).</summary>
+    public string? SmpId { get; set; }
+
+    /// <summary>The URL under which this SMP is registered in the SML; empty = the public URL (<c>sml.smp.hostname</c>).</summary>
+    public string? LogicalAddress { get; set; }
+
+    /// <summary>How long a call may take; zero = no limit (<c>sml.request.timeout</c>).</summary>
+    public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>The pause between two pages of participants (<c>sml.sync.page.delay</c>).</summary>
+    public TimeSpan SyncPageDelay { get; set; }
+
+    /// <summary>For how many days the reports of comparisons are kept; zero = for ever (<c>sml.sync.retention.days</c>).</summary>
+    public int SyncRetentionDays { get; set; } = 30;
+
+    /// <summary>How many participants a repair sends in one call (<c>sml.repair.chunk.size</c>).</summary>
+    public int RepairChunkSize { get; set; } = 100;
+}
+
+/// <summary>The Peppol Directory. Its address, and whether it is used, are runtime settings.</summary>
+public sealed class SmpDirectoryOptions
+{
+    /// <summary>How long a call may take; zero = no limit.</summary>
+    public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How many calls a node sends at a time.</summary>
+    public int Parallelism { get; set; } = 4;
+}
+
+/// <summary>The check of the participants in the DNS.</summary>
+public sealed class SmpDnsCheckOptions
+{
+    /// <summary>The IP addresses of the DNS servers; empty = those of the system.</summary>
+    public IList<string> Servers { get; } = [];
+
+    /// <summary>How many lookups run at a time (<c>smp.dnscheck.threads</c>).</summary>
+    public int Parallelism { get; set; } = 8;
+
+    /// <summary>The DNS servers as addresses.</summary>
+    public IReadOnlyList<System.Net.IPAddress> GetServers() => [.. Servers.Select(s =>
+        System.Net.IPAddress.TryParse(s, out var address) ? address : throw new InvalidOperationException($"Smp:DnsCheck:Servers '{s}' is no IP address"))];
 }
 
 /// <summary>The first administrator, created when the database has no user.</summary>

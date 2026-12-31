@@ -85,9 +85,9 @@ public sealed class TransportTests : ManagementApiTestBase
     }
 
     [TestMethod]
-    public async Task PublicUrl_MustBeHttps()
+    public async Task WrongSettings_StopTheStart()
     {
-        foreach (var settings in new[] { ("Smp:PublicUrl", "http://smp.example.org"), ("Smp:TrustedProxies:0", "proxy") })
+        foreach (var settings in new[] { ("Smp:PublicUrl", "http://smp.example.org"), ("Smp:TrustedProxies:0", "proxy"), ("Smp:Sml:LogicalAddress", "smp"), ("Smp:Sml:RepairChunkSize", "0"), ("Smp:DnsCheck:Servers:0", "dns.example.org") })
         {
             await Assert.ThrowsExactlyAsync<OptionsValidationException>(
                 () => SmpTestHost.StartAsync(Db.ConnectionString, new Dictionary<string, string?> { [settings.Item1] = settings.Item2 }));

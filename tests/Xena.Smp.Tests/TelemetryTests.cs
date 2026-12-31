@@ -204,6 +204,36 @@ public sealed class TelemetryTests : ManagementApiTestBase
         }
     }
 
+    /// <summary>The calls to the SML are spans of the request that needed them; what they carry as a secret is in none.</summary>
+    [TestMethod]
+    public async Task CallsToTheSml_AreSpans_WithoutTheMigrationKey()
+    {
+        const string key = "SeCrEt12$%SeCrEt12$%SeCr";
+        var network = new FakePeppolNetwork();
+        network.MigrationKeys[Participant.UriEncoded] = key;
+        await using (var db = await Db.OpenAsync())
+        {
+            db.SmlInfos.Add(new() { Id = "fake", DisplayName = "Fake", DnsZone = "x.", ServiceUrl = FakePeppolNetwork.Sml.ManagementServiceUrl, ManageSmp = FakePeppolNetwork.Sml.UrlSuffixManageSmp, ManageParticipant = FakePeppolNetwork.Sml.UrlSuffixManageParticipant });
+            await db.SaveChangesAsync();
+        }
+
+        await StartNodeAsync(
+            new() { ["Smp:Sml:SmpId"] = FakePeppolNetwork.SmpId, ["Smp:Settings:SmlEnabled"] = "true", ["Smp:Settings:SmlInfoId"] = "fake" },
+            s => s.AddSingleton(p => new SmpOutboundHttp(p.GetRequiredService<SmpSigningKey>(), network)));
+        var path = $"/migration/inbound/{Uri.EscapeDataString(Participant.UriEncoded)}/{Uri.EscapeDataString(key)}";
+        await AssertStatusAsync(HttpStatusCode.OK, await SendAsync(HttpMethod.Put, path, Basic(UserName), host: _node));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await SendAsync(HttpMethod.Put, path, Basic(UserName), host: _node));
+
+        Flush();
+        var span = Spans().Single(a => a.DisplayName == "smp.sml participant.migrateIn");
+        Assert.AreEqual(ActivityKind.Client, span.Kind);
+        Assert.AreEqual("sml.test", span.GetTagItem(SmpTelemetry.ServerAddressTag));
+        Assert.IsTrue(Spans().Any(a => a.Kind == ActivityKind.Server && a.TraceId == span.TraceId));
+        var text = string.Join('\n', Spans().SelectMany(a => a.TagObjects.Select(t => $"{t.Key}={t.Value}").Append(a.DisplayName))
+            .Concat(_logs.ToArray().Select(l => l.FormattedMessage + l.Exception + string.Join(' ', l.Attributes ?? []))));
+        Assert.IsFalse(text.Contains(key, StringComparison.Ordinal) || text.Contains(Uri.EscapeDataString(key), StringComparison.Ordinal), text);
+    }
+
     [TestMethod]
     public async Task CacheMetrics_TellInvalidationsAndGarnet()
     {

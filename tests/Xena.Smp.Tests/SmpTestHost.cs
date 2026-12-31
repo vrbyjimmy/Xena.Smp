@@ -7,8 +7,10 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Xena.Smp.Server;
+using Xena.Smp.Server.Sml;
 
 namespace Xena.Smp.Tests;
 
@@ -56,6 +58,10 @@ internal sealed class SmpTestHost : IAsyncDisposable
 
         builder.Configuration.AddInMemoryCollection(values);
         services?.Invoke(builder.Services);
+
+        // no test may reach a real SML or Peppol Directory: every call goes to the fake of the test, else it fails
+        builder.Services.TryAddSingleton(p => new SmpOutboundHttp(p.GetRequiredService<SmpSigningKey>(), new FakePeppolNetwork { IsReachable = false }));
+        builder.Services.TryAddSingleton<INaptrResolver, FakeNaptrResolver>();
         builder.Services.AddSmpServer(builder.Configuration);
         var app = builder.Build();
         if (pathBase.Length > 0)

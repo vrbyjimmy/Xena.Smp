@@ -33,11 +33,19 @@ public abstract class ManagementApiTestBase
 
     internal string UserId { get; private set; } = null!;
 
+    /// <summary>The configuration of <see cref="Host"/>.</summary>
+    internal virtual Dictionary<string, string?>? HostSettings => null;
+
+    /// <summary>Registers services of <see cref="Host"/>.</summary>
+    internal virtual void ConfigureHost(IServiceCollection services)
+    {
+    }
+
     [TestInitialize]
     public async Task CreateDatabaseAsync()
     {
         Db = await TestDatabase.CreateAsync();
-        Host = await StartAsync();
+        Host = await StartAsync(HostSettings, services: ConfigureHost);
         AdminId = await CreateUserAsync(Host, AdminName, admin: true);
         UserId = await CreateUserAsync(Host, UserName);
     }
@@ -53,9 +61,9 @@ public abstract class ManagementApiTestBase
         await Db.DisposeAsync();
     }
 
-    internal async Task<SmpTestHost> StartAsync(Dictionary<string, string?>? settings = null, TestDatabase? database = null)
+    internal async Task<SmpTestHost> StartAsync(Dictionary<string, string?>? settings = null, TestDatabase? database = null, Action<IServiceCollection>? services = null)
     {
-        var host = await SmpTestHost.StartAsync((database ?? Db).ConnectionString, settings);
+        var host = await SmpTestHost.StartAsync((database ?? Db).ConnectionString, settings, services);
         _hosts.Add(host);
         await host.Services.InitializeSmpAsync();
         return host;

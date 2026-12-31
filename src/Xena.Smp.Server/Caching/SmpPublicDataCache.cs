@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Xena.Smp.Domain;
 using Xena.Smp.Identifiers;
+using Xena.Smp.Server.Sml;
 using Xena.Smp.Publishing;
 using Xena.Smp.Server.Telemetry;
 using ZiggyCreatures.Caching.Fusion;
@@ -39,6 +40,7 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
 {
     private const int StripeCount = 4096;
     private const string ParticipantKind = "p:";
+    private const string SmlRegistrationKind = "sml-registration:";
     private const string SettingsKind = "settings";
 
     private readonly ISmpPublicDataSource _source;
@@ -134,6 +136,13 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
     /// <summary>The runtime settings.</summary>
     public async Task<SmpSettings> GetSettingsAsync(CancellationToken cancellationToken = default)
         => (await GetOrLoadAsync<SmpSettings>(SettingsKind, async ct => await _source.LoadSettingsAsync(ct), cancellationToken))!;
+
+    /// <summary>The registration of this SMP in an SML, asked at most once per <see cref="SmpCacheOptions.Duration"/> in the cluster.</summary>
+    internal Task<SmlRegistration?> GetSmlRegistrationAsync(string name, Func<CancellationToken, Task<SmlRegistration?>> load, CancellationToken cancellationToken)
+        => GetOrLoadAsync(SmlRegistrationKind + name, load, cancellationToken);
+
+    /// <summary>Drops the registration of this SMP on all nodes.</summary>
+    internal Task InvalidateSmlRegistrationAsync(string name) => InvalidateAsync(SmlRegistrationKind + name, "sml-registration");
 
     /// <summary>Drops the participant on all nodes.</summary>
     public Task InvalidateParticipantAsync(ParticipantIdentifier participantId)

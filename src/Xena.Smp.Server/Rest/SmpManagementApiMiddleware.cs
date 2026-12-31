@@ -6,6 +6,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Xena.Smp.Domain;
 using Xena.Smp.Server.Security;
 using Xena.Smp.Server.Telemetry;
 
@@ -14,7 +15,7 @@ namespace Xena.Smp.Server.Rest;
 /// <summary>
 /// The REST API beyond the public reads (the other routes of <c>SMPRestFilter</c> of phoss-SMP and of its fork):
 /// writes of service groups, service metadata, endpoints, custom properties and business cards, the lists of a user,
-/// the bulk changes of endpoints, the Access Points, and the export and import. Writes need a Bearer API token or
+/// the bulk changes of endpoints, the Access Points, the migration of participants, and the export and import. Writes need a Bearer API token or
 /// Basic authentication. In read-only mode only the public reads of custom properties are answered. Any other request goes
 /// on to the next middleware.
 /// </summary>
@@ -25,13 +26,14 @@ public sealed partial class SmpManagementApiMiddleware(
     SmpAccessPointApi accessPoints,
     SmpBulkChangeApi bulkChanges,
     SmpExchangeApi exchange,
+    SmpMigrationApi migrations,
     IOptions<SmpServerOptions> options,
     ILogger<SmpManagementApiMiddleware> logger)
 {
     /// <summary>The first segments of the management paths: never a service group.</summary>
     private static readonly IReadOnlySet<string> ManagementSegments = new HashSet<string>(StringComparer.Ordinal)
     {
-        "list", "servicegroupids", "businesscard", "endpoints", "accesspoint", "exchange",
+        "list", "servicegroupids", "businesscard", "endpoints", "accesspoint", "exchange", "migration",
     };
 
     private readonly SmpServerOptions _options = options.Value;
@@ -61,7 +63,10 @@ public sealed partial class SmpManagementApiMiddleware(
         catch (SmpServerException ex)
         {
             var status = SmpPublicApiMiddleware.GetStatusCode(ex, context.Request.Method, _options.Rest.DeleteNotFoundOk);
-            LogFailed(context.Request.Method, SmpPublicApiMiddleware.LogEscape(context.Request.Path.Value), status, SmpPublicApiMiddleware.LogEscape(ex.Message));
+            
+            // the path of an inbound migration has the migration key, which may still be valid
+            var path = segments![0] == "migration" ? route.Template : SmpPublicApiMiddleware.LogEscape(context.Request.Path.Value);
+            LogFailed(context.Request.Method, path, status, SmpPublicApiMiddleware.LogEscape(ex.Message));
             if (context.Response.HasStarted)
             {
                 throw;
@@ -101,6 +106,14 @@ public sealed partial class SmpManagementApiMiddleware(
                     await serviceGroups.DeleteBusinessCardAsync(s[1], u, c.RequestAborted);
                     SmpRestIo.WriteStatus(c, StatusCodes.Status200OK);
                 });
+            case "businesscard" when s.Count == 3 && post && s[2] == "push":
+                return Read("pushBusinessCard", "/businesscard/{ServiceGroupId}/push", async (c, u) =>
+                {
+                    await serviceGroups.PushBusinessCardAsync(s[1], u, c.RequestAborted);
+                    SmpRestIo.WriteStatus(c, StatusCodes.Status200OK);
+                });
+            case "migration" when MatchMigration(get, put, s) is { } migrationRoute:
+                return migrationRoute;
             case "endpoints" when post && s.Count == 3 && SmpBulkChangeApi.Kinds.Contains(s[1]) && s[2] == "bulk-change":
                 return Admin("The bulk endpoint change", "/endpoints/" + s[1] + "/bulk-change", true, async (c, u) =>
                     await bulkChanges.ExecuteAsync(c, s[1], await SmpRestIo.ReadJsonObjectAsync(c, _options.Rest.MaxRequestBodySize), u));
@@ -218,6 +231,33 @@ public sealed partial class SmpManagementApiMiddleware(
                 await SmpRestIo.WriteXmlAsync(
                     c,
                     await accessPoints.UseForMatchingEndpointsAsync(name, SmpRestIo.GetBoolParameter(c, SmpAccessPointApi.ParamRequireSameUrl, true), u, c.RequestAborted))),
+            _ => null,
+        };
+    }
+
+    private Route? MatchMigration(bool get, bool put, IReadOnlyList<string> s)
+    {
+        var state = SmpMigrationApi.ParamState;
+        return (s.Count, s.Count > 1 ? s[1] : null) switch
+        {
+            (2, "outbound" or "inbound") when get => Read("migrationList", "/migration/" + s[1], async (c, u) => await SmpRestIo.WriteXmlAsync(
+                c, await migrations.GetListAsync(s[1] == "inbound" ? ParticipantMigrationDirection.Inbound : ParticipantMigrationDirection.Outbound, c.Request.Query[state], u, c.RequestAborted))),
+            (4, "outbound") when put && s[2] == "start" => Write("migrationOutboundStart", "/migration/outbound/start/{ServiceGroupId}", async (c, u) =>
+                await SmpRestIo.WriteXmlAsync(c, await migrations.StartOutboundAsync(s[3], SmpRestIo.GetBoolParameter(c, SmpMigrationApi.ParamRenew, false), u, c.RequestAborted))),
+            (4, "outbound") when put && s[2] == "cancel" => Write("migrationOutboundCancel", "/migration/outbound/cancel/{ServiceGroupId}", async (c, u) =>
+            {
+                await migrations.CancelOutboundAsync(s[3], u, c.RequestAborted);
+                SmpRestIo.WriteStatus(c, StatusCodes.Status200OK);
+            }),
+            (4, "outbound") when put && s[2] == "finalize" => Write("migrationOutboundFinalize", "/migration/outbound/finalize/{ServiceGroupId}", async (c, u) =>
+            {
+                await migrations.FinalizeOutboundAsync(s[3], u, c.RequestAborted);
+                SmpRestIo.WriteStatus(c, StatusCodes.Status200OK);
+            }),
+            (2, "inbound") when put => Write("migrationInbound", "/migration/inbound", async (c, u) =>
+                await SmpRestIo.WriteXmlAsync(c, await migrations.MigrateInboundAsync(await SmpRestIo.ReadXmlAsync(c, _options.Rest.MaxRequestBodySize), u, c.RequestAborted))),
+            (4, "inbound") when put => Write("migrationInbound", "/migration/inbound/{ServiceGroupId}/{MigrationKey}", async (c, u) =>
+                await SmpRestIo.WriteXmlAsync(c, await migrations.MigrateInboundAsync(s[2], s[3], u, c.RequestAborted))),
             _ => null,
         };
     }
