@@ -164,6 +164,14 @@ public sealed class ApiAuthenticationTests : ManagementApiTestBase
 
         host = await StartAsync(settings, empty);
         await AssertStatusAsync(HttpStatusCode.OK, await SendAsync(HttpMethod.Get, "/accesspoint/list", Basic("first@example.org"), host: host));
+
+        // never a user of another password or beside others
+        await using var other = await TestDatabase.CreateAsync();
+        host = await StartAsync(database: other);
+        await CreateUserAsync(host, "first@example.org");
+        await CreateUserAsync(host, "second@example.org");
+        host = await StartAsync(settings, other);
+        await AssertStatusAsync(HttpStatusCode.Forbidden, await SendAsync(HttpMethod.Get, "/accesspoint/list", Basic("first@example.org"), host: host));
     }
 
     [TestMethod]

@@ -290,8 +290,10 @@ public sealed class SmpServiceGroupApi(
         var pathId = ParseServiceGroupId(pathServiceGroupId);
         var documentTypeId = ParseDocumentTypeId(pathDocumentTypeId);
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
-        if (!await serviceInformation.DeleteAsync(pathId, documentTypeId, cancellationToken)
-            && !await redirects.DeleteAsync(pathId, documentTypeId, cancellationToken))
+        // both, should older data hold both kinds
+        var deletedServiceInformation = await serviceInformation.DeleteAsync(pathId, documentTypeId, cancellationToken);
+        var deletedRedirect = await redirects.DeleteAsync(pathId, documentTypeId, cancellationToken);
+        if (!deletedServiceInformation && !deletedRedirect)
         {
             throw new SmpNotFoundException($"Service Group '{pathServiceGroupId}' has no Document Type '{pathDocumentTypeId}'");
         }

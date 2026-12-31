@@ -249,6 +249,30 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task Exchange_ImportKeepsOneKindPerDocumentType()
+    {
+        var file = $"""
+            <smp-data version="1.0">
+              <servicegroup ownerid="x">
+                <participant scheme="{Participant.Scheme}" value="{Participant.Value}"/>
+                <serviceinfo>
+                  <doctypeidentifier scheme="{Invoice.Scheme}" value="{Invoice.Value}"/>
+                  <process><processidentifier scheme="{Billing.Scheme}" value="{Billing.Value}"/>
+                    <endpoint transportprofile="peppol-transport-as4-v2_0" endpointref="https://ap.example.org/as4"><certificate>{Certificate}</certificate></endpoint>
+                  </process>
+                </serviceinfo>
+                <redirect targethref="https://other-smp.example.org/x"><doctypeidentifier scheme="{Invoice.Scheme}" value="{Invoice.Value}"/></redirect>
+              </servicegroup>
+            </smp-data>
+            """;
+        await AssertStatusAsync(HttpStatusCode.OK, await AsAdminAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName, file));
+        Assert.IsNull(await Host.Get<ServiceInformationManager>().GetAsync(Participant, Invoice));
+        Assert.IsNotNull(await Host.Get<RedirectManager>().GetAsync(Participant, Invoice));
+        await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Delete, Path(Participant, Invoice)));
+        await AssertStatusAsync(HttpStatusCode.NotFound, await Host.Client.GetAsync(Path(Participant, Invoice)));
+    }
+
+    [TestMethod]
     public async Task Exchange_ImportRefusesWhatIsInvalid()
     {
         await AssertStatusAsync(HttpStatusCode.Forbidden, await AsUserAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName, "<smp-data version=\"1.0\"/>"));

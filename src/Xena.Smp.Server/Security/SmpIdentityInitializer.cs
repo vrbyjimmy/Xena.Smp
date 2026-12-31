@@ -46,10 +46,15 @@ public sealed partial class SmpIdentityInitializer(
             return;
         }
 
-        // the configured user without the role is the remains of a start that failed in between
+        // the configured user without the role, as the only user and with the configured password, is the remains of a
+        // start that failed in between; any other user is never promoted
         if (await users.FindByNameAsync(admin.UserName.Trim()) is { } existing)
         {
-            Check(await users.AddToRoleAsync(existing, SmpRoles.Administrator), "make the first user an administrator");
+            if (await users.Users.CountAsync(cancellationToken) == 1 && await users.CheckPasswordAsync(existing, admin.Password))
+            {
+                Check(await users.AddToRoleAsync(existing, SmpRoles.Administrator), "make the first user an administrator");
+            }
+
             return;
         }
 

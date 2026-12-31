@@ -375,7 +375,7 @@ public sealed partial class SmpExchangeApi(
             {
                 try
                 {
-                    await serviceInformation.MergeAsync(info, ct);
+                    await serviceInformation.MergeAsync(info, replaceRedirect: true, ct);
                     report.Success(id, "Successfully created Service Information", "create-serviceinfo");
                 }
                 catch (SmpServerException ex)
@@ -388,7 +388,7 @@ public sealed partial class SmpExchangeApi(
             {
                 try
                 {
-                    await redirects.CreateOrUpdateAsync(redirect, ct);
+                    await redirects.CreateOrUpdateAsync(redirect, replaceServiceInformation: true, ct);
                     report.Success(id, "Successfully created Redirect", "create-redirect");
                 }
                 catch (SmpServerException ex)
