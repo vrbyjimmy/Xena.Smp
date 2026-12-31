@@ -30,7 +30,7 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
     private IConnectionMultiplexer? _connection;
     private ITimer? _poll;
     private Task? _started;
-    private volatile bool _subscribed;
+    private int _subscribed;
     private volatile bool _ready;
     private long _lastStart;
 
@@ -57,14 +57,23 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
     public Task StartAsync()
     {
         var started = _started;
-        if (started is null || (!_ready && started.IsCompleted && Environment.TickCount64 - Interlocked.Read(ref _lastStart) > 5000))
+        if (started is not null && (_ready || !started.IsCompleted))
         {
-            // the first time, and again every few seconds while Garnet could not be reached
-            Interlocked.Exchange(ref _lastStart, Environment.TickCount64);
-            started = _started = StartCoreAsync();
+            return started;
         }
 
-        return started;
+        // one start at a time: the first time, and again every few seconds while Garnet could not be reached
+        lock (_gate)
+        {
+            started = _started;
+            if (started is null || (!_ready && started.IsCompleted && Environment.TickCount64 - Interlocked.Read(ref _lastStart) > 5000))
+            {
+                Interlocked.Exchange(ref _lastStart, Environment.TickCount64);
+                started = _started = StartCoreAsync();
+            }
+
+            return started;
+        }
     }
 
     /// <summary>Starts a new epoch on all nodes.</summary>
@@ -183,19 +192,27 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
 
     private async Task SubscribeAsync()
     {
-        if (_subscribed)
+        // once, also when a start and a reconnect come at the same time
+        if (Interlocked.Exchange(ref _subscribed, 1) == 1)
         {
             return;
         }
 
-        await _connection!.GetSubscriber().SubscribeAsync(_channel, (_, value) =>
+        try
         {
-            if (long.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var epoch))
+            await _connection!.GetSubscriber().SubscribeAsync(_channel, (_, value) =>
             {
-                SetShared(epoch);
-            }
-        });
-        _subscribed = true;
+                if (long.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var epoch))
+                {
+                    SetShared(epoch);
+                }
+            });
+        }
+        catch
+        {
+            Volatile.Write(ref _subscribed, 0);
+            throw;
+        }
     }
 
     /// <summary>

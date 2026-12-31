@@ -231,6 +231,24 @@ public sealed class CacheTests
     }
 
     [TestMethod]
+    public async Task Epoch_ConcurrentStartsAreOneStart()
+    {
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        var epoch = a.Get<SmpCacheEpoch>();
+        using var go = new ManualResetEventSlim();
+        var callers = Enumerable.Range(0, 16).Select(_ => Task.Factory.StartNew(() =>
+        {
+            go.Wait();
+            return epoch.StartAsync();
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToList();
+        go.Set();
+        var starts = await Task.WhenAll(callers);
+        await Task.WhenAll(starts);
+        Assert.HasCount(1, starts.Distinct());
+    }
+
+    [TestMethod]
     public async Task GarnetUnreachable_ServesFromTheDatabase()
     {
         var (host, _) = await StartNodeAsync("127.0.0.1:" + TestGarnet.GetFreePort());
