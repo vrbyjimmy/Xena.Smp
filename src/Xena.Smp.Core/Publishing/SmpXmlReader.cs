@@ -693,8 +693,9 @@ public static partial class SmpXmlReader
             }
 
             // as each process stores it
-            sharedSize += processElements.Count * ((ToJson(extensions)?.Length ?? 0) + endpoints.Sum(e => (long)(e.Extension?.Length ?? 0)
-                + (e.EndpointReference?.Length ?? 0) + (e.Certificate?.Length ?? 0) + (e.ServiceDescription?.Length ?? 0) + (e.TechnicalContactUrl?.Length ?? 0)));
+            sharedSize += processElements.Count * (GetExtensionSize(ToJson(extensions)) + endpoints.Sum(e => GetExtensionSize(e.Extension)
+                + (e.TransportProfile?.Length ?? 0) + (e.EndpointReference?.Length ?? 0) + (e.Certificate?.Length ?? 0)
+                + (e.ServiceDescription?.Length ?? 0) + (e.TechnicalContactUrl?.Length ?? 0)));
             if (sharedSize > MaxBdxr2SharedSize)
             {
                 throw new SmpBadRequestException("Save Service Metadata was called with too large Endpoints or extensions of a ProcessMetadata with many processes");
@@ -742,6 +743,10 @@ public static partial class SmpXmlReader
             Extension = Bdxr2Extensions(e),
         };
     }
+
+    // each process gets elements and attributes of its own: as objects they take more than their text
+    private static long GetExtensionSize(string? json)
+        => json is null ? 0 : json.Length + (32L * json.AsSpan().Count('<')) + (32L * json.AsSpan().Count('='));
 
     private static SmpExtensionList Join(SmpExtensionList first, SmpExtensionList second)
     {

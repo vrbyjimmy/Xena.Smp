@@ -296,6 +296,40 @@ public sealed class SmpXmlTests
     }
 
     [TestMethod]
+    [DataRow("profile")]
+    [DataRow("elements")]
+    [DataRow("escaped")]
+    public void Bdxr2_WhatManyProcessesShareIsLimited(string what)
+    {
+        var cac = SmpNamespaces.Bdxr2Aggregate;
+        var ext = SmpNamespaces.Bdxr2Extension;
+        Assert.IsTrue(SmpXmlReader.ReadServiceMetadata(SmpRestType.Bdxr2, Create(2)).Processes.Count > 1);
+        StringAssert.Contains(Assert.ThrowsExactly<SmpBadRequestException>(() => SmpXmlReader.ReadServiceMetadata(SmpRestType.Bdxr2, Create(300))).Message, "too large");
+
+        XDocument Create(int processes)
+        {
+            var document = SmpXmlWriter.ServiceMetadata(SmpRestType.Bdxr2, CreateParticipant(), Invoice)!;
+            var metadata = document.Descendants(cac + "ProcessMetadata").First();
+            if (what == "profile")
+            {
+                metadata.Descendants(SmpNamespaces.Bdxr2Basic + "TransportProfileID").First().Value = new string('p', 200_000);
+            }
+            else
+            {
+                var any = new XElement(XName.Get("any", "urn:example"), what == "elements"
+                    ? Enumerable.Range(0, 10_000).Select(_ => new XElement("a"))
+                    : new string('\u3000', 40_000));
+                metadata.Elements(ext + "SMPExtensions").Remove();
+                metadata.AddFirst(new XElement(ext + "SMPExtensions", new XElement(ext + "SMPExtension", new XElement(ext + "ExtensionContent", any))));
+            }
+
+            var process = metadata.Element(cac + "Process")!;
+            process.AddAfterSelf(Enumerable.Range(1, processes - 1).Select(_ => new XElement(process)));
+            return document;
+        }
+    }
+
+    [TestMethod]
     public void Bdxr2_ProcessMetadataWithoutProcessOrWithARedirectIsRefused()
     {
         var cac = SmpNamespaces.Bdxr2Aggregate;
