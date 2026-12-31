@@ -62,12 +62,23 @@ public sealed partial class SmpManagerServices(
     /// does this before it changes a row, so that such changes wait for each other and never deadlock. Returns whether
     /// the service group exists.
     /// </summary>
+    /// <exception cref="SmpUnauthorizedException">It is not of the owner of <see cref="SmpOwnerGuard"/>.</exception>
     public async Task<bool> LockServiceGroupAsync(SmpDbContext db, ParticipantIdentifier participantId, CancellationToken cancellationToken)
-        => (await db.Database.SqlQuery<int>(
+    {
+        var exists = (await db.Database.SqlQuery<int>(
             $"""
             SELECT 1 AS "Value" FROM smp_service_group
             WHERE businessidentifierscheme = {participantId.Scheme} AND businessidentifier = {participantId.Value} FOR UPDATE
             """).ToListAsync(cancellationToken)).Count > 0;
+        if (exists && SmpOwnerGuard.RequiredOwnerId is { } owner
+            && !await db.Ownerships.AnyAsync(
+                x => x.ParticipantScheme == participantId.Scheme && x.ParticipantValue == participantId.Value && x.UserName == owner, cancellationToken))
+        {
+            throw new SmpUnauthorizedException($"The service group '{participantId.UriEncoded}' is owned by another user");
+        }
+
+        return exists;
+    }
 
     /// <summary>
     /// Locks out <see cref="LockSharedEndpointDataAsync"/> until the end of the transaction. For what saves endpoints;

@@ -6,6 +6,7 @@
 using System.Globalization;
 using System.Xml.Linq;
 using Microsoft.Extensions.Options;
+using Xena.Smp.Data;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Domain;
 using Xena.Smp.Identifiers;
@@ -132,9 +133,10 @@ public sealed class SmpServiceGroupApi(
         if (await serviceGroups.ContainsAsync(pathId, cancellationToken))
         {
             await VerifyOwnershipAsync(pathId, user, cancellationToken);
+            using var ownerGuard = SmpOwnerGuard.Require(user.Id);
 
             // the custom properties are not part of the payload: they are kept
-            await serviceGroups.UpdateAsync(pathId, user.Id, payload.Extension, null, true, requiredOwnerId: user.Id, cancellationToken);
+            await serviceGroups.UpdateAsync(pathId, user.Id, payload.Extension, null, true, cancellationToken);
         }
         else
         {
@@ -147,6 +149,7 @@ public sealed class SmpServiceGroupApi(
     {
         var pathId = ParseServiceGroupId(pathServiceGroupId);
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
+        using var ownerGuard = SmpOwnerGuard.Require(user.Id);
         await serviceGroups.DeleteAsync(pathId, deleteInSml, cancellationToken);
     }
 
@@ -158,7 +161,9 @@ public sealed class SmpServiceGroupApi(
         var pathId = ParseServiceGroupId(pathServiceGroupId);
         var pathDocumentTypeIdentifier = ParseDocumentTypeId(pathDocumentTypeId);
         var payload = SmpXmlReader.ReadServiceMetadata(_restType, body);
-        if (payload.HasServiceInformation)
+
+        // a redirect of Peppol and OASIS BDXR SMP 1 has no IDs, one of OASIS BDXR SMP 2 has
+        if (payload.HasServiceInformation || payload.ParticipantId is not null || payload.DocumentTypeId is not null)
         {
             var payloadId = Create(payload.ParticipantId, _identifiers.CreateParticipantIdentifier);
             if (payloadId != pathId)
@@ -180,6 +185,7 @@ public sealed class SmpServiceGroupApi(
         }
 
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
+        using var ownerGuard = SmpOwnerGuard.Require(user.Id);
         if (payload.Redirect is { } redirect)
         {
             if (string.IsNullOrWhiteSpace(redirect.Href))
@@ -253,7 +259,19 @@ public sealed class SmpServiceGroupApi(
             throw new SmpBadRequestException("Save Endpoint was called without a Transport Profile");
         }
 
+        // the schemas of Peppol and OASIS BDXR SMP 1 can not validate an endpoint alone
+        if (string.IsNullOrWhiteSpace(payload.EndpointReference))
+        {
+            throw new SmpBadRequestException("Save Endpoint was called without an endpoint reference URL");
+        }
+
+        if (string.IsNullOrWhiteSpace(payload.Certificate) && SmpAccessPointHelper.GetAccessPointNameFromRestReference(payload.EndpointReference) is null)
+        {
+            throw new SmpBadRequestException("Save Endpoint was called without a certificate");
+        }
+
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
+        using var ownerGuard = SmpOwnerGuard.Require(user.Id);
         var endpoint = await CreateEndpointAsync(payload, cancellationToken);
         await serviceInformation.UpdateAsync(
             pathId,
@@ -290,6 +308,7 @@ public sealed class SmpServiceGroupApi(
         var pathId = ParseServiceGroupId(pathServiceGroupId);
         var documentTypeId = ParseDocumentTypeId(pathDocumentTypeId);
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
+        using var ownerGuard = SmpOwnerGuard.Require(user.Id);
         // both, should older data hold both kinds
         var deletedServiceInformation = await serviceInformation.DeleteAsync(pathId, documentTypeId, cancellationToken);
         var deletedRedirect = await redirects.DeleteAsync(pathId, documentTypeId, cancellationToken);
@@ -304,6 +323,7 @@ public sealed class SmpServiceGroupApi(
     {
         var pathId = ParseServiceGroupId(pathServiceGroupId);
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
+        using var ownerGuard = SmpOwnerGuard.Require(user.Id);
         await serviceInformation.DeleteAllOfServiceGroupAsync(pathId, cancellationToken);
         await redirects.DeleteAllOfServiceGroupAsync(pathId, cancellationToken);
     }
@@ -315,6 +335,7 @@ public sealed class SmpServiceGroupApi(
         var documentTypeId = ParseDocumentTypeId(pathDocumentTypeId);
         var processId = ParseProcessId(pathProcessId);
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
+        using var ownerGuard = SmpOwnerGuard.Require(user.Id);
         if (!await serviceInformation.DeleteProcessAsync(pathId, documentTypeId, processId, cancellationToken))
         {
             throw new SmpNotFoundException(
@@ -365,6 +386,7 @@ public sealed class SmpServiceGroupApi(
         }
 
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
+        using var ownerGuard = SmpOwnerGuard.Require(user.Id);
         await serviceGroups.UpdateCustomPropertiesAsync(pathId, _ => properties, cancellationToken);
     }
 
@@ -390,6 +412,7 @@ public sealed class SmpServiceGroupApi(
 
         var pathId = ParseServiceGroupId(pathServiceGroupId);
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
+        using var ownerGuard = SmpOwnerGuard.Require(user.Id);
         await serviceGroups.UpdateCustomPropertiesAsync(
             pathId,
             current =>
@@ -406,6 +429,7 @@ public sealed class SmpServiceGroupApi(
     {
         var pathId = ParseServiceGroupId(pathServiceGroupId);
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
+        using var ownerGuard = SmpOwnerGuard.Require(user.Id);
         var deleted = 0;
         await serviceGroups.UpdateCustomPropertiesAsync(
             pathId,
@@ -428,6 +452,7 @@ public sealed class SmpServiceGroupApi(
         }
 
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
+        using var ownerGuard = SmpOwnerGuard.Require(user.Id);
         await serviceGroups.UpdateCustomPropertiesAsync(
             pathId,
             current => current.Remove(name) ? current : throw new SmpNotFoundException($"Custom property '{name}' not found in Service Group '{pathServiceGroupId}'"),
@@ -493,6 +518,7 @@ public sealed class SmpServiceGroupApi(
         }
 
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
+        using var ownerGuard = SmpOwnerGuard.Require(user.Id);
         await businessCards.CreateOrUpdateAsync(new SmpBusinessCard(pathId, payload.Entities), true, cancellationToken);
     }
 
@@ -506,6 +532,7 @@ public sealed class SmpServiceGroupApi(
 
         var pathId = ParseServiceGroupId(pathServiceGroupId);
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
+        using var ownerGuard = SmpOwnerGuard.Require(user.Id);
         if (!await businessCards.DeleteAsync(pathId, true, cancellationToken))
         {
             throw new SmpNotFoundException($"No Business Card assigned to Service Group '{pathServiceGroupId}'");

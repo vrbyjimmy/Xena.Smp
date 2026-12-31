@@ -155,6 +155,13 @@ public sealed class WriteApiTests : ManagementApiTestBase
             HttpStatusCode.BadRequest,
             await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice, Billing), EndpointXml("https://single.example.org/as4", expiration: "2020-01-01T00:00:00Z")));
 
+        // what the PUT of the whole metadata refuses by its schema
+        var noUrl = "<Endpoint xmlns=\"http://busdox.org/serviceMetadata/publishing/1.0/\" transportProfile=\"peppol-transport-as4-v2_0\"/>";
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice, new("cenbii-procid-ubl", "urn:example:bad")), noUrl));
+        await AssertStatusAsync(
+            HttpStatusCode.BadRequest,
+            await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice, new("cenbii-procid-ubl", "urn:example:bad")), EndpointXml(certificate: string.Empty)));
+
         // a new process of an existing document type
         var other = new ProcessIdentifier("cenbii-procid-ubl", "urn:example:other");
         await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice, other), EndpointXml()));
@@ -231,6 +238,10 @@ public sealed class WriteApiTests : ManagementApiTestBase
             HttpStatusCode.NoContent,
             await AsUserAsync(HttpMethod.Put, path, "<customproperties><customproperty type=\"public\" name=\"a\" value=\"1\"/></customproperties>"));
         Assert.AreEqual(1, XDocument.Parse(await (await AsUserAsync(HttpMethod.Get, path)).Content.ReadAsStringAsync()).Root!.Elements().Count());
+
+        // a character XML can not hold would break every later answer with the property
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await AsUserAsync(HttpMethod.Put, path + "/public/x", "a\u0001b"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await AsUserAsync(HttpMethod.Put, path + "/public/x", "a\uFFFEb"));
 
         // another root is refused, it does not delete the properties
         await AssertStatusAsync(HttpStatusCode.BadRequest, await AsUserAsync(HttpMethod.Put, path, "<properties/>"));
@@ -312,6 +323,35 @@ public sealed class WriteApiTests : ManagementApiTestBase
         public bool IsReadOnly => false;
 
         public long? MaxRequestBodySize { get; set; } = 30_000_000;
+    }
+
+    [TestMethod]
+    public async Task DeeplyNestedXml_IsRefused()
+    {
+        const int depth = 50_000;
+        var body = ServiceGroupXml(Participant).Replace(
+            "</ServiceGroup>",
+            "<Extension>" + string.Concat(Enumerable.Repeat("<a>", depth)) + string.Concat(Enumerable.Repeat("</a>", depth)) + "</Extension></ServiceGroup>",
+            StringComparison.Ordinal);
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await AsUserAsync(HttpMethod.Put, Path(Participant), body));
+    }
+
+    [TestMethod]
+    public async Task Bdxr2_RedirectOfAnotherDocumentTypeIsRefused()
+    {
+        await CreateByApiAsync(Participant);
+        var host = await StartAsync(new() { ["Smp:RestType"] = "bdxr2" });
+        string Body(DocumentTypeIdentifier documentType) => $"""
+            <ServiceMetadata xmlns="{SmpNamespaces.Bdxr2ServiceMetadata}" xmlns:a="{SmpNamespaces.Bdxr2Aggregate}" xmlns:b="{SmpNamespaces.Bdxr2Basic}">
+              <b:SMPVersionID>2.0</b:SMPVersionID>
+              <b:ID schemeID="{documentType.Scheme}">{documentType.Value}</b:ID>
+              <b:ParticipantID schemeID="{Participant.Scheme}">{Participant.Value}</b:ParticipantID>
+              <a:ProcessMetadata><a:Redirect><b:PublisherURI>https://other-smp.example.org/x</b:PublisherURI></a:Redirect></a:ProcessMetadata>
+            </ServiceMetadata>
+            """;
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await SendAsync(HttpMethod.Put, Path(Participant, Invoice), Basic(UserName), Body(SmpXmlTests.Redirected), host: host));
+        Assert.IsNotNull(await Host.Get<ServiceInformationManager>().GetAsync(Participant, Invoice));
+        await AssertStatusAsync(HttpStatusCode.OK, await SendAsync(HttpMethod.Put, Path(Participant, Invoice), Basic(UserName), Body(Invoice), host: host));
     }
 
     [TestMethod]

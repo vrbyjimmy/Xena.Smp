@@ -279,6 +279,23 @@ public sealed partial class SmpExchangeApi(
                 toDelete.Add(id);
             }
 
+            // found now, not after the old data is deleted
+            foreach (var info in imported.ServiceInformation)
+            {
+                if (await serviceInformation.FindErrorAsync(info, ct) is { } error)
+                {
+                    report.Error(id, $"The Service Information of '{info.DocumentTypeId.UriEncoded}' can not be saved: {error}");
+                }
+            }
+
+            foreach (var redirect in imported.Redirects)
+            {
+                if (await redirects.FindErrorAsync(redirect, ct) is { } error)
+                {
+                    report.Error(id, $"The Redirect of '{redirect.DocumentTypeId.UriEncoded}' can not be saved: {error}");
+                }
+            }
+
             report.Success(id, contained ? "Will overwrite Service Group - all existing Service Information, Redirects, the Business Card and participant migrations of it will be deleted" : "Will import Service Group");
             report.Info(id, $"Read {imported.ServiceInformation.Count} Service Information and {imported.Redirects.Count} Redirect element(s) of Service Group");
         }
@@ -305,6 +322,11 @@ public sealed partial class SmpExchangeApi(
                 {
                     report.Warning(card.Id, $"Ignoring already existing Business Card '{card.Id}'");
                     continue;
+                }
+
+                if (await businessCards.FindErrorAsync(card, ct) is { } error)
+                {
+                    report.Error(card.Id, "The Business Card can not be saved: " + error);
                 }
 
                 if (cardsToImport.ContainsKey(card.Id))
@@ -356,9 +378,9 @@ public sealed partial class SmpExchangeApi(
                     await serviceGroups.DeleteAsync(sg.ParticipantId, false, ct);
                     report.Success(id, "Successfully deleted Service Group", "delete-servicegroup");
                 }
-                catch (SmpServerException ex)
+                catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    report.Error(id, "Failed to delete Service Group: " + ex.Message, "delete-servicegroup");
+                    report.Error(id, "Failed to delete Service Group: " + Reason(ex), "delete-servicegroup");
                 }
             }
 
@@ -367,9 +389,9 @@ public sealed partial class SmpExchangeApi(
                 await serviceGroups.CreateAsync(sg.OwnerId, sg.ParticipantId, sg.Extensions.ToJsonString(), sg.CustomProperties, !toDelete.Contains(id), ct);
                 report.Success(id, "Successfully created Service Group", "create-servicegroup");
             }
-            catch (SmpServerException ex)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                report.Error(id, "Error creating the new Service Group: " + ex.Message, "create-servicegroup");
+                report.Error(id, "Error creating the new Service Group: " + Reason(ex), "create-servicegroup");
                 cardsToImport.Remove(id);
                 continue;
             }
@@ -381,9 +403,9 @@ public sealed partial class SmpExchangeApi(
                     await serviceInformation.MergeAsync(info, replaceRedirect: true, ct);
                     report.Success(id, "Successfully created Service Information", "create-serviceinfo");
                 }
-                catch (SmpServerException ex)
+                catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    report.Error(id, "Error creating the new Service Information: " + ex.Message, "create-serviceinfo");
+                    report.Error(id, "Error creating the new Service Information: " + Reason(ex), "create-serviceinfo");
                 }
             }
 
@@ -394,9 +416,9 @@ public sealed partial class SmpExchangeApi(
                     await redirects.CreateOrUpdateAsync(redirect, replaceServiceInformation: true, ct);
                     report.Success(id, "Successfully created Redirect", "create-redirect");
                 }
-                catch (SmpServerException ex)
+                catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    report.Error(id, "Error creating the new Redirect: " + ex.Message, "create-redirect");
+                    report.Error(id, "Error creating the new Redirect: " + Reason(ex), "create-redirect");
                 }
             }
         }
@@ -420,9 +442,9 @@ public sealed partial class SmpExchangeApi(
                     report.Error(id, "Failed to delete Business Card", "delete-business-card");
                 }
             }
-            catch (SmpServerException ex)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                report.Error(id, "Failed to delete Business Card: " + ex.Message, "delete-business-card");
+                report.Error(id, "Failed to delete Business Card: " + Reason(ex), "delete-business-card");
             }
         }
 
@@ -433,11 +455,23 @@ public sealed partial class SmpExchangeApi(
                 await businessCards.CreateOrUpdateAsync(card, true, ct);
                 report.Success(id, "Successfully created Business Card", "create-business-card");
             }
-            catch (SmpServerException ex)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                report.Error(id, "Failed to create Business Card: " + ex.Message, "create-business-card");
+                report.Error(id, "Failed to create Business Card: " + Reason(ex), "create-business-card");
             }
         }
+    }
+
+    /// <summary>What the report says: the reason of an unexpected failure is only in the log.</summary>
+    private string Reason(Exception ex)
+    {
+        if (ex is SmpServerException)
+        {
+            return ex.Message;
+        }
+
+        LogStepFailed(ex);
+        return "an internal error, see the log";
     }
 
     private async Task<string> ResolveOwnerAsync(string? storedOwnerId, SmpUser defaultOwner, Dictionary<string, string> cache, ImportReport report)
@@ -476,6 +510,9 @@ public sealed partial class SmpExchangeApi(
             throw new SmpUnauthorizedException($"User '{user.UserName}' is not an administrator and therefore not allowed to {action}");
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "[REST API] A step of the import failed")]
+    private partial void LogStepFailed(Exception exception);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "[REST API] Failed to resolve the participant '{ParticipantId}' of a migration to a Service Group")]
     private partial void LogMigrationWithoutServiceGroup(string participantId);

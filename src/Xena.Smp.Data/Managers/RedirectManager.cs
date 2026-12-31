@@ -46,20 +46,11 @@ public sealed class RedirectManager(SmpManagerServices services)
             created = row is null;
             if (row is null)
             {
-                row = new RedirectRow
-                {
-                    ParticipantScheme = redirect.ParticipantId.Scheme,
-                    ParticipantValue = redirect.ParticipantId.Value,
-                    DocumentTypeScheme = redirect.DocumentTypeId.Scheme,
-                    DocumentTypeValue = redirect.DocumentTypeId.Value,
-                };
+                row = NewRow(redirect);
                 db.Redirects.Add(row);
             }
 
-            row.RedirectionUrl = redirect.TargetHref;
-            row.CertificateUid = redirect.SubjectUniqueIdentifier;
-            row.Certificate = redirect.Certificate;
-            row.Extension = redirect.Extensions.ToJsonString();
+            Fill(row, redirect);
             await db.SaveChangesAsync(cancellationToken);
             if (replaceServiceInformation)
             {
@@ -100,6 +91,32 @@ public sealed class RedirectManager(SmpManagerServices services)
         }
 
         return created;
+    }
+
+    /// <summary>Why the redirect can not be saved (a value too long), or <c>null</c>; nothing is saved.</summary>
+    public async Task<string?> FindErrorAsync(SmpRedirect redirect, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(redirect);
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        var row = NewRow(redirect);
+        Fill(row, redirect);
+        return SmpRowChecker.FindError(db, row);
+    }
+
+    private static RedirectRow NewRow(SmpRedirect redirect) => new()
+    {
+        ParticipantScheme = redirect.ParticipantId.Scheme,
+        ParticipantValue = redirect.ParticipantId.Value,
+        DocumentTypeScheme = redirect.DocumentTypeId.Scheme,
+        DocumentTypeValue = redirect.DocumentTypeId.Value,
+    };
+
+    private static void Fill(RedirectRow row, SmpRedirect redirect)
+    {
+        row.RedirectionUrl = redirect.TargetHref;
+        row.CertificateUid = redirect.SubjectUniqueIdentifier;
+        row.Certificate = redirect.Certificate;
+        row.Extension = redirect.Extensions.ToJsonString();
     }
 
     /// <summary>Deletes a redirect. Returns whether it was there.</summary>

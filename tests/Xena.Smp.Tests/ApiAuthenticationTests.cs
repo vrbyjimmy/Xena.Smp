@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using Xena.Smp.Data;
 using Xena.Smp.Data.Entities;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Server;
@@ -179,9 +180,22 @@ public sealed class ApiAuthenticationTests : ManagementApiTestBase
     {
         await CreateByApiAsync(Participant);
         var manager = Host.Get<ServiceGroupManager>();
-        await Assert.ThrowsExactlyAsync<SmpUnauthorizedException>(() => manager.UpdateAsync(Participant, AdminId, null, null, true, requiredOwnerId: AdminId));
+        using (SmpOwnerGuard.Require(AdminId))
+        {
+            await Assert.ThrowsExactlyAsync<SmpUnauthorizedException>(() => manager.UpdateAsync(Participant, AdminId, null, null, true));
+            await Assert.ThrowsExactlyAsync<SmpUnauthorizedException>(() => manager.DeleteAsync(Participant));
+            await Assert.ThrowsExactlyAsync<SmpUnauthorizedException>(() => manager.UpdateCustomPropertiesAsync(Participant, p => p));
+            await Assert.ThrowsExactlyAsync<SmpUnauthorizedException>(() => Host.Get<ServiceInformationManager>().DeleteAsync(Participant, Invoice));
+            await Assert.ThrowsExactlyAsync<SmpUnauthorizedException>(() => Host.Get<ServiceInformationManager>().DeleteAllOfServiceGroupAsync(Participant));
+            await Assert.ThrowsExactlyAsync<SmpUnauthorizedException>(() => Host.Get<BusinessCardManager>().DeleteAsync(Participant));
+        }
+
         Assert.AreEqual(UserId, (await manager.GetAsync(Participant))!.OwnerId);
-        await manager.UpdateAsync(Participant, UserId, null, null, true, requiredOwnerId: UserId);
+        using (SmpOwnerGuard.Require(UserId))
+        {
+            await manager.UpdateAsync(Participant, UserId, null, null, true);
+        }
+
         Assert.AreEqual(UserId, (await manager.GetAsync(Participant))!.OwnerId);
     }
 

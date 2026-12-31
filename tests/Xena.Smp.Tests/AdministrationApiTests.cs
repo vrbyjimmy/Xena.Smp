@@ -269,6 +269,36 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task Exchange_ImportFindsUnsavableDataBeforeItDeletes()
+    {
+        await CreateByApiAsync(Participant);
+        await SetSettingsAsync(s => s with { DirectoryIntegrationAutoUpdate = false });
+        string File(string url, string country) => $"""
+            <smp-data version="1.0">
+              <servicegroup ownerid="{UserId}">
+                <participant scheme="{Participant.Scheme}" value="{Participant.Value}"/>
+                <serviceinfo>
+                  <doctypeidentifier scheme="{Invoice.Scheme}" value="{Invoice.Value}"/>
+                  <process><processidentifier scheme="{Billing.Scheme}" value="{Billing.Value}"/>
+                    <endpoint transportprofile="peppol-transport-as4-v2_0" endpointref="{url}"><certificate>{Certificate}</certificate></endpoint>
+                  </process>
+                </serviceinfo>
+              </servicegroup>
+              <businesscard servicegroupid="{Participant.UriEncoded}"><entity country="{country}"><name name="Example"/></entity></businesscard>
+            </smp-data>
+            """;
+        foreach (var file in new[] { File("https://ap.example.org/" + new string('x', 300), "CZ"), File("https://new.example.org", string.Empty) })
+        {
+            var result = await AsAdminAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName + "?overwrite-existing=true", file);
+            StringAssert.Contains(await result.Content.ReadAsStringAsync(), "can not be saved");
+            StringAssert.Contains(await Host.Client.GetStringAsync(Path(Participant, Invoice)), "https://ap.example.org/as4");
+        }
+
+        await AsAdminAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName + "?overwrite-existing=true", File("https://new.example.org", "CZ"));
+        StringAssert.Contains(await Host.Client.GetStringAsync(Path(Participant, Invoice)), "https://new.example.org");
+    }
+
+    [TestMethod]
     public async Task Exchange_ImportKeepsOneKindPerDocumentType()
     {
         var file = $"""

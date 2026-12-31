@@ -569,6 +569,14 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         }
     }
 
+    /// <summary>Why the service information can not be saved (a value too long), or <c>null</c>; nothing is saved.</summary>
+    public async Task<string?> FindErrorAsync(SmpServiceInformation serviceInformation, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(serviceInformation);
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        return SmpRowChecker.FindError(db, ToRow(serviceInformation));
+    }
+
     private static ServiceMetadataRow ToRow(SmpServiceInformation info) => new()
     {
         ParticipantScheme = info.ParticipantId.Scheme,

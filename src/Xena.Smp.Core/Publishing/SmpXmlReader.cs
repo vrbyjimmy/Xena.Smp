@@ -111,13 +111,29 @@ public static class SmpXmlReader
         IgnoreComments = true,
     };
 
+    /// <summary>How deep the elements of a payload may be nested.</summary>
+    public const int MaxDepth = 100;
+
     /// <summary>Parses XML securely (no DTD, nothing resolved).</summary>
     /// <exception cref="SmpBadRequestException">It is not well-formed XML.</exception>
     public static XDocument Parse(ReadOnlyMemory<byte> bytes)
     {
         try
         {
-            using var stream = new MemoryStream(bytes.ToArray(), false);
+            // the validation recurses once per level: a deep document would end the process with a stack overflow
+            var array = bytes.ToArray();
+            using (var depthReader = XmlReader.Create(new MemoryStream(array, false), Settings))
+            {
+                while (depthReader.Read())
+                {
+                    if (depthReader.Depth > MaxDepth)
+                    {
+                        throw new SmpBadRequestException($"The provided payload is nested deeper than {MaxDepth} levels");
+                    }
+                }
+            }
+
+            using var stream = new MemoryStream(array, false);
             using var reader = XmlReader.Create(stream, Settings);
             return XDocument.Load(reader, LoadOptions.PreserveWhitespace);
         }

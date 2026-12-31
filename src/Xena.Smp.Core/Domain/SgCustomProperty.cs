@@ -80,7 +80,7 @@ public sealed partial record SgCustomProperty
     public static bool IsCharacterForbiddenInValue(char c) => c is '\r' or '\n' or '\0';
 
     /// <summary>Whether a value is valid: at most 256 characters, none of them forbidden; empty is fine.</summary>
-    public static bool IsValidValue(string? value) => value is not null && value.Length <= ValueMaxLength && !value.Any(IsCharacterForbiddenInValue);
+    public static bool IsValidValue(string? value) => value is not null && value.Length <= ValueMaxLength && !value.Any(IsCharacterForbiddenInValue) && SmpXmlText.IsValid(value);
 
     /// <summary>A private property.</summary>
     public static SgCustomProperty CreatePrivate(string name, string value) => new(SgCustomPropertyType.Private, name, value);

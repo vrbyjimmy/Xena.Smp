@@ -27,15 +27,9 @@ public sealed class BusinessCardManager(SmpManagerServices services)
     public async Task<bool> CreateOrUpdateAsync(SmpBusinessCard businessCard, bool syncToDirectory = true, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(businessCard);
-        if (businessCard.Entities.Count == 0)
+        if (FindIncomplete(businessCard) is { } error)
         {
-            // the entities are the rows: a card of none could not be told from no card
-            throw new SmpBadRequestException("A business card needs at least one business entity");
-        }
-
-        if (businessCard.Entities.Exists(e => e.Names.Count == 0 || string.IsNullOrEmpty(e.CountryCode)))
-        {
-            throw new SmpBadRequestException("Every business entity needs a name and a country code");
+            throw new SmpBadRequestException(error);
         }
 
         bool created;
@@ -77,6 +71,40 @@ public sealed class BusinessCardManager(SmpManagerServices services)
             : services.Auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.BusinessCard, "set-all", businessCard.Id, businessCard.Entities.Count));
         await services.NotifyAsync(l => l.BusinessCardSavedAsync(businessCard, syncToDirectory));
         return created;
+    }
+
+    /// <summary>Why the business card can not be saved (incomplete, a value too long), or <c>null</c>; nothing is saved.</summary>
+    public async Task<string?> FindErrorAsync(SmpBusinessCard businessCard, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(businessCard);
+        if (FindIncomplete(businessCard) is { } error)
+        {
+            return error;
+        }
+
+        foreach (var entity in businessCard.Entities)
+        {
+            await using var db = await services.CreateContextAsync(cancellationToken);
+            if (SmpRowChecker.FindError(db, ToRow(businessCard.Id, entity)) is { } invalid)
+            {
+                return invalid;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? FindIncomplete(SmpBusinessCard businessCard)
+    {
+        if (businessCard.Entities.Count == 0)
+        {
+            // the entities are the rows: a card of none could not be told from no card
+            return "A business card needs at least one business entity";
+        }
+
+        return businessCard.Entities.Exists(e => e.Names.Count == 0 || string.IsNullOrEmpty(e.CountryCode))
+            ? "Every business entity needs a name and a country code"
+            : null;
     }
 
     /// <summary>Deletes the business card of a participant. Returns whether it was there.</summary>

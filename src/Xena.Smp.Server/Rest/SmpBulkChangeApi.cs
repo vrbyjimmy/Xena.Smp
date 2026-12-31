@@ -121,7 +121,7 @@ public sealed partial class SmpBulkChangeApi(
         }
 
         var newUrl = SmpRestIo.GetString(body, "newURL") ?? throw new SmpBadRequestException("Field 'newURL' is required");
-        CheckLength(newUrl);
+        CheckNewUrl(newUrl);
         if (!IsValidUrl(newUrl))
         {
             throw new SmpBadRequestException("The new URL is invalid");
@@ -140,7 +140,7 @@ public sealed partial class SmpBulkChangeApi(
     {
         var oldUrl = SmpRestIo.GetString(body, "oldURL") ?? throw new SmpBadRequestException("Field 'oldURL' is required");
         var newUrl = SmpRestIo.GetString(body, "newURL") ?? throw new SmpBadRequestException("Field 'newURL' is required");
-        CheckLength(newUrl);
+        CheckNewUrl(newUrl);
         if (newUrl == oldUrl)
         {
             throw new SmpBadRequestException("The new technical contact URL is identical to the old technical contact URL");
@@ -199,11 +199,16 @@ public sealed partial class SmpBulkChangeApi(
     }
 
     /// <summary>Checked before the answer: a failure in the background would only be in the log.</summary>
-    private static void CheckLength(string url)
+    private static void CheckNewUrl(string url)
     {
         if (url.Length > ServiceInformationManager.EndpointReferenceMaxLength)
         {
             throw new SmpBadRequestException($"The new URL may have at most {ServiceInformationManager.EndpointReferenceMaxLength} characters");
+        }
+
+        if (!SmpXmlText.IsValid(url))
+        {
+            throw new SmpBadRequestException("The new URL has a character that XML can not hold");
         }
     }
 

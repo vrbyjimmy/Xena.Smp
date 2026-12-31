@@ -1,7 +1,9 @@
 // Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace Xena.Smp.Data;
 
@@ -45,7 +47,7 @@ public sealed class SmpClusterLock : IAsyncDisposable
     public static async Task<SmpClusterLock?> TryAcquireAsync(IDbContextFactory<SmpDbContext> contextFactory, long key, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(contextFactory);
-        var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var db = await CreateContextAsync(contextFactory, cancellationToken);
         try
         {
             // the connection stays open as long as the lock is held
@@ -70,7 +72,7 @@ public sealed class SmpClusterLock : IAsyncDisposable
     public static async Task<SmpClusterLock> AcquireAsync(IDbContextFactory<SmpDbContext> contextFactory, long key, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(contextFactory);
-        var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var db = await CreateContextAsync(contextFactory, cancellationToken);
         try
         {
             await db.Database.OpenConnectionAsync(cancellationToken);
@@ -87,26 +89,31 @@ public sealed class SmpClusterLock : IAsyncDisposable
         }
     }
 
-    /// <summary>Gives the lock back.</summary>
+    /// <summary>Gives the lock back. Never throws for a connection that was lost: the end of its session gave the lock back.</summary>
     public async ValueTask DisposeAsync()
     {
-        var unlocked = false;
         try
         {
             await _db.Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock({_key})");
-            unlocked = true;
+        }
+        catch (Exception ex) when (ex is DbException or InvalidOperationException or IOException)
+        {
+            // the result of the work under the lock must not be lost; the session ends below
         }
         finally
         {
-            var connection = _db.Database.GetDbConnection();
-            await _db.Database.CloseConnectionAsync();
-            if (!unlocked && connection is Npgsql.NpgsqlConnection npgsql)
-            {
-                // a pooled session would keep the lock: only the end of the session gives it back
-                Npgsql.NpgsqlConnection.ClearPool(npgsql);
-            }
-
             await _db.DisposeAsync();
         }
+    }
+
+    /// <summary>
+    /// A context with a session of its own: not pooled, so that its end gives the lock back, and kept alive, so that
+    /// nothing between the node and the database cuts it while the work runs elsewhere.
+    /// </summary>
+    private static async Task<SmpDbContext> CreateContextAsync(IDbContextFactory<SmpDbContext> contextFactory, CancellationToken cancellationToken)
+    {
+        var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        db.Database.SetConnectionString(new NpgsqlConnectionStringBuilder(db.Database.GetConnectionString()) { Pooling = false, KeepAlive = 30 }.ConnectionString);
+        return db;
     }
 }
