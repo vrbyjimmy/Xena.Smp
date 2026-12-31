@@ -3,6 +3,7 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Xena.Smp.Audit;
 using Xena.Smp.Data.Entities;
 using Xena.Smp.Domain;
@@ -234,6 +235,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         }
 
         await using var db = await services.CreateContextAsync(cancellationToken);
+        await using var transaction = await BeginReadAsync(db, cancellationToken);
         var row = await Load(WithEndpoints(db.ServiceMetadata).Of(participantId).Of(documentTypeId)).SingleOrDefaultAsync(cancellationToken);
         return row is null ? null : ToDomain(row);
     }
@@ -242,6 +244,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     public async Task<IReadOnlyList<SmpServiceInformation>> GetAllOfServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
+        await using var transaction = await BeginReadAsync(db, cancellationToken);
         var rows = await Load(WithEndpoints(db.ServiceMetadata).Of(participantId)).OrderBy(x => x.DocumentTypeScheme).ThenBy(x => x.DocumentTypeValue).ToListAsync(cancellationToken);
         return rows.ConvertAll(ToDomain);
     }
@@ -254,7 +257,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
-        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, cancellationToken);
+        await using var transaction = await BeginReadAsync(db, cancellationToken);
         var serviceGroup = await db.ServiceGroups.AsNoTracking().Of(participantId).Include(x => x.Ownerships).SingleOrDefaultAsync(cancellationToken);
         if (serviceGroup is null)
         {
@@ -278,6 +281,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     public async Task<PagedResult<SmpServiceInformation>> GetPageAsync(PagingSpec paging, string? searchText = null, CancellationToken cancellationToken = default)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
+        await using var transaction = await BeginReadAsync(db, cancellationToken);
         var query = WithEndpoints(db.ServiceMetadata);
         if (QueryHelper.ContainsPattern(searchText) is { } pattern)
         {
@@ -578,9 +582,13 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     private static IQueryable<ServiceMetadataRow> WithEndpoints(IQueryable<ServiceMetadataRow> query)
         => query.Where(x => x.Processes.Any(p => p.Endpoints.Any()));
 
-    // one statement: several would see the changes made between them
+    // a query for each level: one alone would repeat the extensions on the row of every endpoint. All of them see the same
+    // state only in a transaction of BeginReadAsync, or with the locks of a save
     private static IQueryable<ServiceMetadataRow> Load(IQueryable<ServiceMetadataRow> query)
-        => query.AsNoTracking().Include(x => x.Processes).ThenInclude(p => p.Endpoints).ThenInclude(e => e.AccessPoint).AsSingleQuery();
+        => query.AsNoTracking().Include(x => x.Processes).ThenInclude(p => p.Endpoints).ThenInclude(e => e.AccessPoint).AsSplitQuery();
+
+    private static Task<IDbContextTransaction> BeginReadAsync(DbContext db, CancellationToken cancellationToken)
+        => db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, cancellationToken);
 
     private static void CheckUrl(string url)
     {
