@@ -32,6 +32,13 @@ public sealed class SmpPublicUrl
             SmpPublicUrlMode.ForwardedHeader => GetForwardedServer(request) + contextPath,
             _ => GetFullServerName(request.Scheme, request.Host.Host, request.Host.Port ?? -1) + contextPath,
         };
+
+        // only HTTPS is answered, also when a header of the proxy tells otherwise
+        if (_base.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            _base = string.Concat("https://", _base.AsSpan("http://".Length));
+        }
+
         _prefix = options.GetRestType().GetQueryPathPrefix();
     }
 
@@ -69,6 +76,19 @@ public sealed class SmpPublicUrl
         }
 
         return builder.ToString();
+    }
+
+    /// <summary>The scheme that the proxy next to this server tells, in lower case, or <c>null</c>.</summary>
+    public static string? GetForwardedScheme(HttpRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (Nearest(request, "X-Forwarded-Proto") is { } scheme)
+        {
+            return scheme.ToLowerInvariant();
+        }
+
+        var hops = ParseForwarded(string.Join(',', request.Headers["Forwarded"].Where(v => !string.IsNullOrWhiteSpace(v))));
+        return hops.Count > 0 ? hops[^1].GetValueOrDefault("proto")?.ToLowerInvariant() : null;
     }
 
     private static string? Nearest(HttpRequest request, string header)

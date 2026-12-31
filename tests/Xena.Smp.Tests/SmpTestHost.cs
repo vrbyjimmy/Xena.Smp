@@ -21,6 +21,7 @@ internal sealed class SmpTestHost : IAsyncDisposable
     {
         _app = app;
         Client = app.GetTestClient();
+        Client.BaseAddress = new Uri("https://localhost/");
     }
 
     public HttpClient Client { get; }

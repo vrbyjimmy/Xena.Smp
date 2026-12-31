@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.ResponseCompression;
 using Xena.Smp.Data;
 using Xena.Smp.Data.Entities;
 using Xena.Smp.Data.Managers;
@@ -43,7 +44,7 @@ public static class SmpServerServiceCollectionExtensions
                     o.Cache.Garnet = configuration.GetConnectionString("Garnet");
                 }
             })
-            .Validate(o => AreOptionsValid(o), "Smp:IdentifierType, Smp:RestType or Smp:PublicUrlMode is unknown")
+            .Validate(o => AreOptionsValid(o), "Smp:IdentifierType, Smp:RestType, Smp:PublicUrlMode or Smp:TrustedProxies is invalid, or Smp:PublicUrl is no https URL")
             .ValidateOnStart();
 
         services.TryAddSingleton(TimeProvider.System);
@@ -75,9 +76,19 @@ public static class SmpServerServiceCollectionExtensions
         services.TryAddSingleton<SmpApiAuthenticator>();
         services.TryAddSingleton<SmpServiceGroupApi>();
         services.TryAddSingleton<SmpAccessPointApi>();
+        services.TryAddSingleton<SmpBackgroundWork>();
+        services.AddHostedService(p => p.GetRequiredService<SmpBackgroundWork>());
         services.TryAddSingleton<SmpBulkChangeApi>();
         services.TryAddSingleton<SmpExchangeApi>();
         services.TryAddSingleton<SmpHealthEndpoints>();
+
+        // the order is the preference when a client takes several: zstd, and gzip for the clients without it
+        services.AddResponseCompression(o =>
+        {
+            o.EnableForHttps = true;
+            o.Providers.Add<ZstandardCompressionProvider>();
+            o.Providers.Add<GzipCompressionProvider>();
+        });
         services.AddDataProtection()
             .SetApplicationName(DataProtectionApplicationName)
             .PersistKeysToDbContext<SmpDbContext>();
@@ -96,12 +107,14 @@ public static class SmpServerServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Answers <c>/ping</c>, <c>/smp-status/</c>, <c>/smp-ready</c>, the management REST API and the public read REST
+    /// Requires HTTPS, compresses the responses and answers <c>/ping</c>, <c>/smp-status/</c>, <c>/smp-ready</c>, the management REST API and the public read REST
     /// API; any other request goes on to the next middleware.
     /// </summary>
     public static IApplicationBuilder UseSmpServer(this IApplicationBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
+        app.UseMiddleware<SmpHttpsMiddleware>();
+        app.UseResponseCompression();
         var health = app.ApplicationServices.GetRequiredService<SmpHealthEndpoints>();
         app.Use(async (context, next) =>
         {
@@ -148,8 +161,9 @@ public static class SmpServerServiceCollectionExtensions
             _ = options.GetIdentifierType();
             _ = options.GetRestType();
             _ = options.GetPublicUrlMode();
+            _ = options.GetTrustedProxies();
             return options.GetPublicUrlMode() != SmpPublicUrlMode.Default || string.IsNullOrWhiteSpace(options.PublicUrl)
-                || Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out _);
+                || (Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps);
         }
         catch (InvalidOperationException)
         {

@@ -57,17 +57,11 @@ public sealed class SmpDatabaseInitializer(IDbContextFactory<SmpDbContext> conte
             }
         }
 
-        // the lock of the migrations of EF Core ends with the transaction of each migration: a session lock keeps
-        // other instances out until all migrations are applied
-        await db.Database.OpenConnectionAsync(cancellationToken);
-        await db.Database.ExecuteSqlRawAsync($"SELECT pg_advisory_lock({MigrationLockKey})", cancellationToken);
-        try
+        // the lock of the migrations of EF Core ends with the transaction of each migration: this one keeps other
+        // instances out until all migrations are applied
+        await using (await SmpClusterLock.AcquireAsync(contextFactory, MigrationLockKey, cancellationToken))
         {
             await db.Database.MigrateAsync(cancellationToken);
-        }
-        finally
-        {
-            await db.Database.ExecuteSqlRawAsync($"SELECT pg_advisory_unlock({MigrationLockKey})", CancellationToken.None);
         }
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);

@@ -19,7 +19,9 @@ using Xena.Smp.Data.Entities;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Domain;
 using Xena.Smp.Exchange;
+using Xena.Smp.Extensions;
 using Xena.Smp.Paging;
+using Xena.Smp.Publishing;
 using Xena.Smp.Server.Security;
 
 namespace Xena.Smp.Server.Rest;
@@ -52,6 +54,8 @@ public sealed partial class SmpExchangeApi(
     /// <summary>The version written into exports.</summary>
     public static readonly string SmpVersion = typeof(SmpExchangeApi).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 
+    private const int MaxExtensionDepth = SmpXmlReader.MaxDepth - 10;
+
     private enum Level
     {
         Info,
@@ -74,7 +78,7 @@ public sealed partial class SmpExchangeApi(
     {
         ArgumentNullException.ThrowIfNull(user);
         string ownerId;
-        if (user.UserName == pathUserName)
+        if (string.Equals(user.UserName, pathUserName, StringComparison.OrdinalIgnoreCase))
         {
             ownerId = user.Id;
         }
@@ -154,15 +158,20 @@ public sealed partial class SmpExchangeApi(
         var includeBusinessCards = SmpRestIo.GetBoolParameter(context, ParamIncludeBusinessCards, await serviceGroupApi.IsDirectoryIntegrationEnabledAsync(ct));
         var sorted = selected.OrderBy(sg => sg.Id, StringComparer.Ordinal).ToList();
         var root = SmpExchangeXml.CreateRoot(SmpVersion);
+        var exported = new List<SmpServiceGroup>();
         foreach (var serviceGroup in sorted)
         {
-            var (information, itsRedirects) = await serviceInformation.GetAllWithRedirectsAsync(serviceGroup.ParticipantId, ct);
-            root.Add(SmpExchangeXml.WriteServiceGroup(serviceGroup, information, itsRedirects));
+            // null: deleted since the list was read
+            if (await serviceInformation.GetCompleteAsync(serviceGroup.ParticipantId, ct) is var (current, information, itsRedirects))
+            {
+                exported.Add(current);
+                root.Add(SmpExchangeXml.WriteServiceGroup(current, information, itsRedirects));
+            }
         }
 
         if (includeBusinessCards)
         {
-            foreach (var serviceGroup in sorted)
+            foreach (var serviceGroup in exported)
             {
                 if (await businessCards.GetAsync(serviceGroup.ParticipantId, ct) is { } card)
                 {
@@ -287,17 +296,28 @@ public sealed partial class SmpExchangeApi(
             }
 
             // found now, not after the old data is deleted
+            if (FindExtensionError(imported.ServiceGroup.Extensions) is { } extensionError)
+            {
+                report.Error(id, "The Service Group can not be saved: " + extensionError);
+            }
+
             foreach (var info in imported.ServiceInformation)
             {
                 if ((FindEndpointError(info) ?? await serviceInformation.FindErrorAsync(info, ct)) is { } error)
                 {
                     report.Error(id, $"The Service Information of '{info.DocumentTypeId.UriEncoded}' can not be saved: {error}");
                 }
+
+                if (HasOverlappingEndpoints(info))
+                {
+                    report.Warning(id, $"The Service Information of '{info.DocumentTypeId.UriEncoded}' has several endpoints of one process and transport profile that are valid at the same time");
+                }
             }
 
             foreach (var redirect in imported.Redirects)
             {
-                if (await redirects.FindErrorAsync(redirect, ct) is { } error)
+                if ((SmpServiceGroupApi.FindRedirectError(redirect.TargetHref, redirect.Certificate) ?? FindExtensionError(redirect.Extensions)
+                    ?? await redirects.FindErrorAsync(redirect, ct)) is { } error)
                 {
                     report.Error(id, $"The Redirect of '{redirect.DocumentTypeId.UriEncoded}' can not be saved: {error}");
                 }
@@ -457,8 +477,18 @@ public sealed partial class SmpExchangeApi(
     /// <summary>The checks of an endpoint by the PUT of the REST API: senders could not deliver to any other.</summary>
     private static string? FindEndpointError(SmpServiceInformation info)
     {
+        if ((FindExtensionError(info.Extensions) ?? info.Processes.Select(p => FindExtensionError(p.Extensions)).FirstOrDefault(e => e is not null)) is { } extensionError)
+        {
+            return extensionError;
+        }
+
         foreach (var endpoint in info.Processes.SelectMany(p => p.Endpoints))
         {
+            if (FindExtensionError(endpoint.Extensions) is { } endpointExtensionError)
+            {
+                return endpointExtensionError;
+            }
+
             if (!SmpBulkChangeApi.IsValidUrl(endpoint.EndpointReference))
             {
                 return $"the endpoint reference URL '{endpoint.EndpointReference}' is missing or invalid";
@@ -477,6 +507,17 @@ public sealed partial class SmpExchangeApi(
 
         return null;
     }
+
+    // deeper XML could be saved, but the answer with it not be signed
+    private static string? FindExtensionError(SmpExtensionList extensions)
+        => extensions.Depth > MaxExtensionDepth ? $"an extension is nested deeper than {MaxExtensionDepth} levels" : null;
+
+    private static bool HasOverlappingEndpoints(SmpServiceInformation info)
+        => info.Processes.SelectMany(p => p.Endpoints.GroupBy(e => e.TransportProfile)).Any(g =>
+        {
+            var list = g.ToList();
+            return list.Where((a, i) => list.Skip(i + 1).Any(b => SmpServiceGroupApi.Overlaps(a, b))).Any();
+        });
 
     /// <summary>What the report says: the reason of an unexpected failure is only in the log.</summary>
     private string Reason(Exception ex)

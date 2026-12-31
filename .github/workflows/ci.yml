@@ -34,7 +34,17 @@ jobs:
       - name: Build
         run: dotnet build --configuration Release
 
+      # the tests connect as deployed: through PgBouncer in the transaction mode
+      - name: Start PgBouncer
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q pgbouncer
+          sudo systemctl stop pgbouncer
+          cd tests/pgbouncer
+          pgbouncer -d pgbouncer.ini
+
       - name: Test
         env:
           XENA_SMP_TEST_POSTGRES: Host=localhost;Port=5432;Username=postgres;Password=postgres
+          XENA_SMP_TEST_PGBOUNCER: Host=localhost;Port=6432;Username=postgres;Password=postgres
         run: dotnet test --configuration Release --no-build

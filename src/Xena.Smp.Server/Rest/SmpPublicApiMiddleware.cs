@@ -375,11 +375,13 @@ public sealed partial class SmpPublicApiMiddleware
                 break;
         }
 
+        headers.Append(HeaderNames.Vary, HeaderNames.AcceptEncoding);
         var ifNoneMatch = context.Request.Headers.IfNoneMatch.FirstOrDefault();
         var notModified = false;
         if (rest.HttpCacheETag && bytes is not null)
         {
-            var etag = "\"" + Convert.ToHexStringLower(SHA256.HashData(bytes)) + "\"";
+            // weak: the same for the compressed and the plain body
+            var etag = "W/\"" + Convert.ToHexStringLower(SHA256.HashData(bytes)) + "\"";
             headers.ETag = etag;
             notModified = IsIfNoneMatch(ifNoneMatch, etag);
         }
@@ -416,22 +418,10 @@ public sealed partial class SmpPublicApiMiddleware
             return true;
         }
 
-        foreach (var part in value.Split(','))
-        {
-            var candidate = part.Trim();
-            if (candidate.StartsWith("W/", StringComparison.Ordinal))
-            {
-                candidate = candidate[2..];
-            }
-
-            if (candidate == etag)
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return value.Split(',').Any(part => StripWeak(part.Trim()) == StripWeak(etag));
     }
+
+    private static string StripWeak(string etag) => etag.StartsWith("W/", StringComparison.Ordinal) ? etag[2..] : etag;
 
     /// <summary>Whether an <c>If-Modified-Since</c> header (IMF-fixdate) is not older than the last change.</summary>
     public static bool IsNotModifiedSince(string? ifModifiedSince, DateTimeOffset lastModified)

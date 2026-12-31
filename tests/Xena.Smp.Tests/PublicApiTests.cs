@@ -67,7 +67,7 @@ public sealed class PublicApiTests
         SmpXmlTests.Validate(xml);
         var hrefs = xml.Descendants(Smp + "ServiceMetadataReference").Select(x => x.Attribute("href")!.Value).ToList();
         CollectionAssert.AreEqual(
-            new[] { "http://localhost" + Path(Participant, Invoice), "http://localhost" + Path(Participant, Redirected) },
+            new[] { "https://localhost" + Path(Participant, Invoice), "https://localhost" + Path(Participant, Redirected) },
             hrefs);
     }
 
@@ -366,9 +366,9 @@ public sealed class PublicApiTests
         var withBase = await StartAsync(new() { ["Smp:PublicUrl"] = "https://smp.example.org/smp/" }, pathBase: "/smp");
         Assert.AreEqual("https://smp.example.org/smp" + Path(Participant, Invoice), await GetFirstHrefAsync(withBase, null, "/smp"));
         var requestBase = await StartAsync(new() { ["Smp:PublicUrlMode"] = "request" }, pathBase: "/smp");
-        Assert.AreEqual("http://localhost/smp" + Path(Participant, Invoice), await GetFirstHrefAsync(requestBase, null, "/smp"));
+        Assert.AreEqual("https://localhost/smp" + Path(Participant, Invoice), await GetFirstHrefAsync(requestBase, null, "/smp"));
         var forceRoot = await StartAsync(new() { ["Smp:PublicUrlMode"] = "request", ["Smp:ForceRoot"] = "true" }, pathBase: "/smp");
-        Assert.AreEqual("http://localhost" + Path(Participant, Invoice), await GetFirstHrefAsync(forceRoot, null, "/smp"));
+        Assert.AreEqual("https://localhost" + Path(Participant, Invoice), await GetFirstHrefAsync(forceRoot, null, "/smp"));
     }
 
     [TestMethod]

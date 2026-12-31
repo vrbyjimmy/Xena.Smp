@@ -348,6 +348,78 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task Exchange_ImportChecksRedirectsExtensionsOverlapsAndNames()
+    {
+        await SetSettingsAsync(s => s with { DirectoryIntegrationAutoUpdate = false });
+        var deep = string.Concat(Enumerable.Repeat("<a>", 60)) + string.Concat(Enumerable.Repeat("</a>", 60));
+        string File(string content, string card = "") => $"""
+            <smp-data version="1.0">
+              <servicegroup ownerid="{UserId}"><participant scheme="{Participant.Scheme}" value="{Participant.Value}"/>{content}</servicegroup>{card}
+            </smp-data>
+            """;
+        var documentType = $"<doctypeidentifier scheme=\"{Invoice.Scheme}\" value=\"{Invoice.Value}\"/>";
+        var url = "/exchange/import/xml/v1/" + UserName;
+        foreach (var (file, error) in new[]
+        {
+            (File($"<redirect targethref=\"foo\">{documentType}</redirect>"), "invalid target URL"),
+            (File($"<redirect targethref=\"https://other.example.org\">{documentType}<extension>{System.Security.SecurityElement.Escape(deep)}</extension></redirect>"), "nested deeper"),
+            (File(string.Empty, $"<businesscard servicegroupid=\"{Participant.UriEncoded}\"><entity country=\"CZ\"><name/></entity></businesscard>"), "needs a name"),
+        })
+        {
+            var text = await (await AsAdminAsync(HttpMethod.Put, url, file)).Content.ReadAsStringAsync();
+            StringAssert.Contains(text, error);
+            Assert.IsNull(await Host.Get<ServiceGroupManager>().GetAsync(Participant), text);
+        }
+
+        var endpoint = $"<endpoint transportprofile=\"peppol-transport-as4-v2_0\" endpointref=\"https://ap.example.org\"><certificate>{Certificate}</certificate></endpoint>";
+        var process = $"<process><processidentifier scheme=\"{Billing.Scheme}\" value=\"{Billing.Value}\"/>{endpoint}{endpoint}</process>";
+        var overlapping = await AsAdminAsync(HttpMethod.Put, url, File($"<serviceinfo>{documentType}{process}</serviceinfo>"));
+        StringAssert.Contains(await overlapping.Content.ReadAsStringAsync(), "valid at the same time");
+        Assert.IsNotNull(await Host.Get<ServiceInformationManager>().GetAsync(Participant, Invoice));
+    }
+
+    [TestMethod]
+    public async Task Redirect_NeedsAUrl()
+    {
+        await CreateByApiAsync(Participant);
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice), RedirectXml("foo")));
+        StringAssert.Contains(await Host.Client.GetStringAsync(Path(Participant, Invoice)), "https://ap.example.org/as4");
+    }
+
+    [TestMethod]
+    public async Task UserNameOfThePath_IgnoresCase()
+    {
+        await CreateByApiAsync(Participant);
+        var name = UserName.ToUpperInvariant();
+        await AssertStatusAsync(HttpStatusCode.OK, await SendAsync(HttpMethod.Get, "/list/" + name, Basic(name)));
+        await AssertStatusAsync(HttpStatusCode.OK, await SendAsync(HttpMethod.Get, "/exchange/export/byowner/" + name + "/xml/v1", Basic(name)));
+    }
+
+    [TestMethod]
+    public async Task Extension_AsDeepAsAllowedCanBeSigned()
+    {
+        await CreateByApiAsync(Participant);
+        async Task<HttpResponseMessage> PutAsync(int levels)
+        {
+            var extension = "<Extension>" + string.Concat(Enumerable.Repeat("<a xmlns=\"urn:x\">", levels)) + string.Concat(Enumerable.Repeat("</a>", levels)) + "</Extension></Endpoint>";
+            return await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice), ServiceMetadataXml(Participant, Invoice, EndpointXml().Replace("</Endpoint>", extension, StringComparison.Ordinal)));
+        }
+
+        var deepest = 0;
+        for (var levels = 60; levels > 0; levels--)
+        {
+            if ((await PutAsync(levels)).IsSuccessStatusCode)
+            {
+                deepest = levels;
+                break;
+            }
+        }
+
+        Assert.IsTrue(deepest > 30, deepest.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        await AssertStatusAsync(HttpStatusCode.OK, await Host.Client.GetAsync(Path(Participant, Invoice)));
+    }
+
+    [TestMethod]
     public async Task CreateCompleteServiceGroup_FailureLeavesNothing()
     {
         var groups = Host.Get<ServiceGroupManager>();

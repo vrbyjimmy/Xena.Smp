@@ -111,8 +111,14 @@ public static class SmpXmlReader
         IgnoreComments = true,
     };
 
-    /// <summary>How deep the elements of a payload may be nested.</summary>
-    public const int MaxDepth = 100;
+    /// <summary>
+    /// How deep the elements of a payload may be nested: with what the answers put around it, less than the 65 levels
+    /// that <c>SignedXml</c> signs.
+    /// </summary>
+    public const int MaxDepth = 50;
+
+    // OASIS BDXR SMP 2 gives each process of a group all endpoints of the group: a small document could make millions
+    private const int MaxBdxr2Endpoints = 10_000;
 
     /// <summary>Parses XML securely (no DTD, nothing resolved).</summary>
     /// <exception cref="SmpBadRequestException">It is not well-formed XML.</exception>
@@ -496,6 +502,7 @@ public static class SmpXmlReader
         SmpRedirectPayload? redirect = null;
         var processes = new List<SmpProcessPayload>();
         var hasEndpoints = false;
+        var endpointCount = 0L;
         foreach (var metadata in root.Elements(cac + "ProcessMetadata"))
         {
             var endpoints = metadata.Elements(cac + "Endpoint").Select(Bdxr2Endpoint).ToList();
@@ -507,11 +514,16 @@ public static class SmpXmlReader
                     throw new SmpBadRequestException("Save Service Metadata was called with more than one Redirect: only one per document type can be stored");
                 }
 
+                if (r.Elements(cac + "Certificate").Count() > 1)
+                {
+                    throw new SmpBadRequestException("A Redirect has more than one Certificate: only one can be stored");
+                }
+
                 redirect = new SmpRedirectPayload(
                     Text(r.Element(cbc + "PublisherURI")),
                     null,
                     Base64(r.Element(cac + "Certificate")?.Element(cbc + "ContentBinaryObject")),
-                    Bdxr2Extensions(r));
+                    Bdxr2Extensions(r) ?? Bdxr2Extensions(root));
                 continue;
             }
 
@@ -524,6 +536,12 @@ public static class SmpXmlReader
             if (processElements.Count == 0)
             {
                 throw new SmpBadRequestException("Save Service Metadata was called with a ProcessMetadata without a Process");
+            }
+
+            endpointCount += (long)processElements.Count * endpoints.Count;
+            if (endpointCount > MaxBdxr2Endpoints)
+            {
+                throw new SmpBadRequestException($"Save Service Metadata was called with more than {MaxBdxr2Endpoints} Endpoints of all processes");
             }
 
             foreach (var process in processElements)

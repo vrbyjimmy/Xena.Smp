@@ -94,6 +94,8 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             if (content is not null)
             {
+                // the import is no interactive call: it waits for a bulk change as long as that takes
+                db.Database.SetCommandTimeout(0);
                 await services.LockForSavingEndpointsAsync(db, cancellationToken);
             }
 
@@ -315,6 +317,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
         {
             await using var db = await services.CreateContextAsync(cancellationToken);
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            db.Database.SetCommandTimeout(0);
             await services.LockForSavingEndpointsAsync(db, cancellationToken);
             await services.LockServiceGroupAsync(db, participantId, cancellationToken);
             var row = await db.ServiceGroups.Of(participantId).SingleOrDefaultAsync(cancellationToken) ?? throw NotFound(participantId);
@@ -519,7 +522,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
     private static readonly string OutboundId = ParticipantMigrationDirection.Outbound.GetId();
     private static readonly string InProgressId = ParticipantMigrationState.InProgress.GetId();
 
-    private static SmpServiceGroup ToDomain(ServiceGroupRow row) => new(
+    internal static SmpServiceGroup ToDomain(ServiceGroupRow row) => new(
         // a service group without an owner is nobody's; phoss-SMP would hide it
         row.Ownerships.Count > 0 ? row.Ownerships[0].UserName : SmpDbAuditor.SystemUserId,
         new ParticipantIdentifier(row.ParticipantScheme, row.ParticipantValue),

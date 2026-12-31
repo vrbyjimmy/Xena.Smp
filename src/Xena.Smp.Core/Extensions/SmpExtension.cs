@@ -182,6 +182,9 @@ public sealed class SmpExtension : IEquatable<SmpExtension>
 /// </summary>
 public sealed class SmpExtensionList : IEquatable<SmpExtensionList>
 {
+    /// <summary>The deepest nesting of the XML of the extensions; 0 without any.</summary>
+    public int Depth => Extensions.Max(e => e.Any is null ? (int?)null : GetDepth(e.Any)) ?? 0;
+
     /// <summary>The extensions, in order.</summary>
     public List<SmpExtension> Extensions { get; } = [];
 
@@ -267,4 +270,21 @@ public sealed class SmpExtensionList : IEquatable<SmpExtensionList>
 
     /// <inheritdoc/>
     public override int GetHashCode() => Extensions.Count == 0 ? 0 : Extensions[0].GetHashCode();
+
+    // not recursive: the XML may be as deep as it likes
+    private static int GetDepth(XElement root)
+    {
+        var deepest = 0;
+        var open = new Stack<(XElement Element, int Depth)>([(root, 1)]);
+        while (open.TryPop(out var next))
+        {
+            deepest = Math.Max(deepest, next.Depth);
+            foreach (var child in next.Element.Elements())
+            {
+                open.Push((child, next.Depth + 1));
+            }
+        }
+
+        return deepest;
+    }
 }

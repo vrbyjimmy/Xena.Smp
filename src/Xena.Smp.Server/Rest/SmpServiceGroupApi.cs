@@ -83,6 +83,12 @@ public sealed class SmpServiceGroupApi(
         return serviceGroup;
     }
 
+    /// <summary>Why senders could not follow a redirect, or <c>null</c>.</summary>
+    public static string? FindRedirectError(string href, string? certificate)
+        => !SmpBulkChangeApi.IsValidUrl(href) ? $"an invalid target URL '{href}'"
+            : !string.IsNullOrWhiteSpace(certificate) && SmpBulkChangeApi.GetCertificateError(certificate) is { } error ? "an invalid certificate: " + error
+            : null;
+
     /// <summary>The error of an unknown service group.</summary>
     public static SmpNotFoundException UnknownServiceGroup(string serviceGroupId) => new($"Service Group '{serviceGroupId}' is not registered on this SMP");
 
@@ -93,7 +99,7 @@ public sealed class SmpServiceGroupApi(
     {
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(url);
-        if (user.UserName != pathUserName)
+        if (!string.Equals(user.UserName, pathUserName, StringComparison.OrdinalIgnoreCase))
         {
             throw new SmpUnauthorizedException($"URL user name '{pathUserName}' does not match the user name '{user.UserName}' derived from the credentials");
         }
@@ -191,6 +197,11 @@ public sealed class SmpServiceGroupApi(
             if (string.IsNullOrWhiteSpace(redirect.Href))
             {
                 throw new SmpBadRequestException("Save Service Metadata was called with a Redirect without a target URL");
+            }
+
+            if (FindRedirectError(redirect.Href.Trim(), redirect.Certificate) is { } redirectError)
+            {
+                throw new SmpBadRequestException("Save Service Metadata was called with a Redirect with " + redirectError);
             }
 
             // a document type has either endpoints or a redirect: the one saved replaces the other in one transaction

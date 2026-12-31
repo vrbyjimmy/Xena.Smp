@@ -8,8 +8,10 @@ using Npgsql;
 namespace Xena.Smp.Data;
 
 /// <summary>
-/// A lock held by one node of the cluster at a time (a PostgreSQL session advisory lock): the counterpart of the
-/// in-process <c>SingleRunLock</c>s of phoss-SMP, which only work with one node.
+/// A lock held by one node of the cluster at a time: the counterpart of the in-process <c>SingleRunLock</c>s of
+/// phoss-SMP, which only work with one node. It is an advisory lock of a transaction that stays open as long as the
+/// lock is held: a lock of the session would not work through PgBouncer, which may give each transaction of a
+/// connection another session.
 /// </summary>
 public sealed class SmpClusterLock : IAsyncDisposable
 {
@@ -35,12 +37,10 @@ public sealed class SmpClusterLock : IAsyncDisposable
     public const long InitialAdministrator = 0x58534D5008;
 
     private readonly SmpDbContext _db;
-    private readonly long _key;
 
-    private SmpClusterLock(SmpDbContext db, long key)
+    private SmpClusterLock(SmpDbContext db)
     {
         _db = db;
-        _key = key;
     }
 
     /// <summary>Takes the lock if no node holds it; <c>null</c> when another holds it.</summary>
@@ -50,12 +50,11 @@ public sealed class SmpClusterLock : IAsyncDisposable
         var db = await CreateContextAsync(contextFactory, cancellationToken);
         try
         {
-            // the connection stays open as long as the lock is held
-            await db.Database.OpenConnectionAsync(cancellationToken);
-            var taken = await db.Database.SqlQuery<bool>($"""SELECT pg_try_advisory_lock({key}) AS "Value" """).SingleAsync(cancellationToken);
+            await db.Database.BeginTransactionAsync(cancellationToken);
+            var taken = await db.Database.SqlQuery<bool>($"""SELECT pg_try_advisory_xact_lock({key}) AS "Value" """).SingleAsync(cancellationToken);
             if (taken)
             {
-                return new SmpClusterLock(db, key);
+                return new SmpClusterLock(db);
             }
         }
         catch
@@ -75,12 +74,12 @@ public sealed class SmpClusterLock : IAsyncDisposable
         var db = await CreateContextAsync(contextFactory, cancellationToken);
         try
         {
-            await db.Database.OpenConnectionAsync(cancellationToken);
+            await db.Database.BeginTransactionAsync(cancellationToken);
 
             // waits as long as the other holder needs (an import can take minutes), not the default command timeout
             db.Database.SetCommandTimeout(0);
-            await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_lock({key})", cancellationToken);
-            return new SmpClusterLock(db, key);
+            await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({key})", cancellationToken);
+            return new SmpClusterLock(db);
         }
         catch
         {
@@ -89,16 +88,16 @@ public sealed class SmpClusterLock : IAsyncDisposable
         }
     }
 
-    /// <summary>Gives the lock back. Never throws for a connection that was lost: the end of its session gave the lock back.</summary>
+    /// <summary>Gives the lock back. Never throws for a connection that was lost: the end of its transaction gave the lock back.</summary>
     public async ValueTask DisposeAsync()
     {
         try
         {
-            await _db.Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock({_key})");
+            await _db.Database.RollbackTransactionAsync();
         }
         catch (Exception ex) when (ex is DbException or InvalidOperationException or IOException)
         {
-            // the result of the work under the lock must not be lost; the session ends below
+            // the result of the work under the lock must not be lost; the connection ends below
         }
         finally
         {
@@ -107,7 +106,7 @@ public sealed class SmpClusterLock : IAsyncDisposable
     }
 
     /// <summary>
-    /// A context with a session of its own: not pooled, so that its end gives the lock back, and kept alive, so that
+    /// A context with a connection of its own: not pooled, so that its end gives the lock back, and kept alive, so that
     /// nothing between the node and the database cuts it while the work runs elsewhere.
     /// </summary>
     private static async Task<SmpDbContext> CreateContextAsync(IDbContextFactory<SmpDbContext> contextFactory, CancellationToken cancellationToken)

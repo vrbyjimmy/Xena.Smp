@@ -30,6 +30,12 @@ public sealed class SmpServerOptions
     public string? PublicUrl { get; set; }
 
     /// <summary>
+    /// The addresses or networks (<c>10.0.0.5</c>, <c>10.0.0.0/8</c>) of the reverse proxies where HTTPS ends; only they
+    /// may say by a header that a request came by HTTPS. A proxy on the same machine needs no entry.
+    /// </summary>
+    public IList<string> TrustedProxies { get; } = [];
+
+    /// <summary>
     /// How the URL of the responses is found: <c>default</c> (<see cref="PublicUrl"/>, else the request),
     /// <c>request</c>, <c>x-forwarded-header</c> or <c>forwarded-header</c> (<c>smp.publicurl.mode</c>).
     /// </summary>
@@ -80,6 +86,12 @@ public sealed class SmpServerOptions
     /// <summary>The REST API as a value.</summary>
     public SmpRestType GetRestType()
         => SmpRestTypes.FromId(RestType) ?? throw new InvalidOperationException($"Unknown Smp:RestType '{RestType}'");
+
+    /// <summary>The trusted proxies as networks.</summary>
+    public IReadOnlyList<System.Net.IPNetwork> GetTrustedProxies() => [.. TrustedProxies.Select(p =>
+        System.Net.IPNetwork.TryParse(p, out var network) ? network
+        : System.Net.IPAddress.TryParse(p, out var address) ? new System.Net.IPNetwork(address, address.GetAddressBytes().Length * 8)
+        : throw new InvalidOperationException($"Smp:TrustedProxies '{p}' is no address and no network"))];
 
     /// <summary>The URL mode as a value.</summary>
     public SmpPublicUrlMode GetPublicUrlMode() => PublicUrlMode?.Trim().ToLowerInvariant() switch

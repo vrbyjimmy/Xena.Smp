@@ -29,7 +29,7 @@ public sealed partial class SmpBulkChangeApi(
     SmpServiceGroupApi serviceGroupApi,
     ServiceGroupManager serviceGroups,
     IDbContextFactory<SmpDbContext> contextFactory,
-    IHostApplicationLifetime lifetime,
+    SmpBackgroundWork backgroundWork,
     ILogger<SmpBulkChangeApi> logger)
 {
     /// <summary>The query parameter that waits for the result.</summary>
@@ -73,9 +73,8 @@ public sealed partial class SmpBulkChangeApi(
             return;
         }
 
-        var stopping = lifetime.ApplicationStopping;
-        _ = Task.Run(
-            async () =>
+        backgroundWork.Run(
+            async stopping =>
             {
                 // the request and its user are gone by the time of the audit
                 SmpHttpCurrentUserProvider.SetBackgroundUser(user.Id);
@@ -93,8 +92,7 @@ public sealed partial class SmpBulkChangeApi(
                 {
                     LogFailed(ex, description);
                 }
-            },
-            CancellationToken.None);
+            });
         LogStarted(description);
         await SmpRestIo.WriteJsonAsync(context, new JsonObject { ["status"] = "accepted" }, StatusCodes.Status202Accepted);
     }

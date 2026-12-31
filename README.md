@@ -87,18 +87,18 @@ await services.GetRequiredService<ServiceInformationManager>()
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `ConnectionStrings:Smp` | | The PostgreSQL database. |
+| `ConnectionStrings:Smp` | | The PostgreSQL database, through PgBouncer, e.g. `Host=pgbouncer;Port=6432;Database=smp;...`; see [PgBouncer](#pgbouncer). |
 | `ConnectionStrings:Garnet` or `Smp:Cache:Garnet` | empty | Garnet (or Redis), e.g. `garnet:6379`. Empty: each node caches in its memory alone. |
 | `Smp:IdentifierType` | `peppol` | `peppol`, `peppol-lax`, `simple`, `bdxr1`, `bdxr2` or `dbnalliance`. |
 | `Smp:RestType` | `peppol` | `peppol`, `bdxr` (OASIS BDXR SMP 1) or `bdxr2`. |
-| `Smp:PublicUrl`, `Smp:PublicUrlMode` | empty, `default` | The URL in the responses: the configured one with the path of the application (`https://smp.example.org/smp`), or built by `request`, `x-forwarded-header`, `forwarded-header`. |
+| `Smp:PublicUrl`, `Smp:PublicUrlMode` | empty, `default` | The URL in the responses, always `https`: the configured one with the path of the application (`https://smp.example.org/smp`), or built by `request`, `x-forwarded-header`, `forwarded-header`. |
+| `Smp:TrustedProxies` | empty | Addresses or networks (`["10.0.0.0/8"]`) of the reverse proxies where HTTPS ends, see [HTTPS](#https). |
 | `Smp:ForceRoot` | `false` | Leave the path of the application out of the URLs built from the request (behind a proxy that strips it). |
 | `Smp:Keystore:Path`, `Password`, `KeyAlias` | | The PKCS#12 file with the signing key; the alias is the name of the entry (or the common name of its certificate). A PEM certificate with `PrivateKeyPath` works too. |
 | `Smp:Rest:HttpCacheMaxAge`, `HttpCacheETag`, `HttpCacheLastModified` | off | HTTP caching of the responses. |
 | `Smp:Rest:PayloadOnError` | `true` | Tell the reason of an error in the body. |
 | `Smp:Cache:Duration`, `MemoryDuration` | 30 min, 1 min | How long a value stays in Garnet and in the memory of a node. |
 | `Smp:Cache:MissDuration`, `MaxMemoryEntries` | 10 s, 100 000 | How long a node remembers an unknown participant (in memory only), and how many values a node keeps. |
-
 | `Smp:Rest:AuthErrorDetails` | `false` | Tell why a login of the REST API failed; else only "Username and/or password are invalid!". |
 | `Smp:Rest:BasicAuthEnabled` | `true` | Accept `Authorization: Basic` (user name and password) beside API tokens. |
 | `Smp:Rest:DeleteNotFoundOk` | `false` | Answer a DELETE of something that does not exist with 204 instead of 404. |
@@ -107,6 +107,21 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:StatusEnabled` | `false` | Answer `/smp-status/` with the versions and the configuration. |
 | `Smp:ReadyTimeout` | 2 s | The time limit of the database check of `/smp-ready`. |
 | `Smp:InitialAdministrator:UserName`, `Password` | empty | In an empty database, the first user, with the role `Administrator`. Remove the password once the server has started. |
+
+### HTTPS
+
+HTTPS is required, as the Peppol SMP specification requires since 1.4.0. A request by HTTP is refused with 403 and not redirected (the specification advises against redirects); only the probes `/ping` and `/smp-ready` answer by HTTP too. There are two ways:
+
+*   The server has the certificate itself: `Kestrel:Endpoints:Https:Url` = `https://*:443`, `Kestrel:Endpoints:Https:Certificate:Path` and `Password` (or `KeyPath` for PEM files). TLS 1.2 and 1.3 are offered.
+*   HTTPS ends at a reverse proxy that sends `X-Forwarded-Proto: https` (or `Forwarded: proto=https`). The proxy must be on the same machine or in `Smp:TrustedProxies`; the header of anyone else is ignored.
+
+### PgBouncer
+
+The server connects to PostgreSQL through [PgBouncer](https://www.pgbouncer.org/) in the transaction mode (`pool_mode = transaction`). It uses nothing that lives longer than a transaction: the locks between the nodes are transaction locks. Create the database before the first start; the tables are made by the server. An import, an export or a bulk change holds one connection of the pool for its lock beside the one it works with, so leave `idle_transaction_timeout` of PgBouncer and `idle_in_transaction_session_timeout` of PostgreSQL off, or longer than an import takes.
+
+### Compression
+
+Responses are compressed when the client accepts it: by `zstd` when it is in `Accept-Encoding`, else by `gzip`.
 
 ### The writing REST API
 
@@ -146,11 +161,13 @@ Run any number of nodes on one database and one Garnet behind a load balancer. E
 
 ## Building and testing
 
-You need the .NET 11 SDK and a PostgreSQL. The tests start their own Garnet. They make a database for each test and drop it again; by default they connect to `localhost:5432` as `postgres` with the password `postgres`. Another server is given in `XENA_SMP_TEST_POSTGRES`:
+You need the .NET 11 SDK, a PostgreSQL and a PgBouncer in front of it (`tests/pgbouncer` has its configuration). The tests start their own Garnet. They make a database for each test and drop it again; by default they connect as `postgres` with the password `postgres` to PostgreSQL on `localhost:5432` (to make the databases) and to PgBouncer on `localhost:6432` (everything else). Others are given in `XENA_SMP_TEST_POSTGRES` and `XENA_SMP_TEST_PGBOUNCER`:
 
 ```bash
 docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:18
+(cd tests/pgbouncer && pgbouncer -d pgbouncer.ini)
 export XENA_SMP_TEST_POSTGRES="Host=localhost;Port=5432;Username=postgres;Password=postgres"
+export XENA_SMP_TEST_PGBOUNCER="Host=localhost;Port=6432;Username=postgres;Password=postgres"
 dotnet test
 ```
 

@@ -196,6 +196,16 @@ public sealed class SmpXmlTests
 
         XElement Redirect() => new(cac + "ProcessMetadata", new XElement(cac + "Redirect", new XElement(SmpNamespaces.Bdxr2Basic + "PublisherURI", "https://other.example.org")));
         Refused(d => d.Descendants(cac + "ProcessMetadata").First().Elements(cac + "Endpoint").Remove());
+
+        // every process gets every endpoint: 200 x 200
+        Refused(d =>
+        {
+            var metadata = d.Descendants(cac + "ProcessMetadata").First();
+            var process = metadata.Element(cac + "Process")!;
+            var endpoint = metadata.Element(cac + "Endpoint")!;
+            process.AddAfterSelf(Enumerable.Range(0, 199).Select(_ => new XElement(process)));
+            endpoint.AddAfterSelf(Enumerable.Range(0, 199).Select(_ => new XElement(endpoint)));
+        });
         Refused(d => d.Descendants(cac + "Endpoint").First().Add(new XElement(d.Descendants(cac + "Certificate").First())));
         Refused(d =>
         {

@@ -247,17 +247,23 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     }
 
     /// <summary>
-    /// The service information and the redirects of a service group at one moment: a document type that changes from one
-    /// to the other meanwhile is in exactly one of them.
+    /// A service group with its service information and redirects at one moment, <c>null</c> when it does not exist: a
+    /// document type that changes from one to the other meanwhile is in exactly one of them.
     /// </summary>
-    public async Task<(IReadOnlyList<SmpServiceInformation> ServiceInformation, IReadOnlyList<SmpRedirect> Redirects)> GetAllWithRedirectsAsync(
+    public async Task<(SmpServiceGroup ServiceGroup, IReadOnlyList<SmpServiceInformation> ServiceInformation, IReadOnlyList<SmpRedirect> Redirects)?> GetCompleteAsync(
         ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, cancellationToken);
+        var serviceGroup = await db.ServiceGroups.AsNoTracking().Of(participantId).Include(x => x.Ownerships).SingleOrDefaultAsync(cancellationToken);
+        if (serviceGroup is null)
+        {
+            return null;
+        }
+
         var information = await Load(WithEndpoints(db.ServiceMetadata).Of(participantId)).OrderBy(x => x.DocumentTypeScheme).ThenBy(x => x.DocumentTypeValue).ToListAsync(cancellationToken);
         var redirects = await db.Redirects.AsNoTracking().Of(participantId).OrderBy(x => x.DocumentTypeScheme).ThenBy(x => x.DocumentTypeValue).ToListAsync(cancellationToken);
-        return (information.ConvertAll(ToDomain), redirects.ConvertAll(RedirectManager.ToDomain));
+        return (ServiceGroupManager.ToDomain(serviceGroup), information.ConvertAll(ToDomain), redirects.ConvertAll(RedirectManager.ToDomain));
     }
 
     /// <summary>All document types of a service group that have service information.</summary>

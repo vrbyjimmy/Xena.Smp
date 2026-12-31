@@ -311,13 +311,16 @@ public static class SmpExchangeXml
             if (e.Attribute("name")?.Value is { } oldName)
             {
                 // the single name of old versions
-                entity.Names.Add(new SmpBusinessCardName(oldName, null));
+                if (!string.IsNullOrWhiteSpace(oldName))
+                {
+                    entity.Names.Add(new SmpBusinessCardName(oldName, null));
+                }
             }
             else
             {
-                foreach (var name in e.Elements("name"))
+                foreach (var name in e.Elements("name").Where(n => !string.IsNullOrWhiteSpace(n.Attribute("name")?.Value)))
                 {
-                    entity.Names.Add(new SmpBusinessCardName(name.Attribute("name")?.Value ?? string.Empty, name.Attribute("language")?.Value));
+                    entity.Names.Add(new SmpBusinessCardName(name.Attribute("name")!.Value, name.Attribute("language")?.Value));
                 }
             }
 
