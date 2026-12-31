@@ -34,6 +34,22 @@ public sealed class SmpXmlTests
     }
 
     [TestMethod]
+    public void Extension_DeclaresTheDefaultNamespaceOnce()
+    {
+        var document = XDocument.Parse($"""
+            <s:ServiceGroup xmlns:s="http://busdox.org/serviceMetadata/publishing/1.0/" xmlns:id="http://busdox.org/transport/identifiers/1.0/" xmlns="urn:default" xmlns:x="urn:x">
+              <id:ParticipantIdentifier scheme="{Participant.Scheme}">{Participant.Value}</id:ParticipantIdentifier>
+              <s:ServiceMetadataReferenceCollection/>
+              <s:Extension><x:r><e/><e/><f xmlns=""/><e/></x:r></s:Extension>
+            </s:ServiceGroup>
+            """);
+        var extension = SmpXmlReader.ReadServiceGroup(SmpRestType.Peppol, document).Extension!;
+        Assert.AreEqual(1, System.Text.RegularExpressions.Regex.Count(extension, "urn:default"));
+        var element = Xena.Smp.Extensions.SmpExtensionList.Of(extension).Extensions.Single().Any!;
+        CollectionAssert.AreEqual(new[] { "urn:default", "urn:default", "", "urn:default" }, element.Elements().Select(e => e.Name.NamespaceName).ToArray());
+    }
+
+    [TestMethod]
     [DataRow(SmpRestType.Bdxr1)]
     [DataRow(SmpRestType.Bdxr2)]
     public void Extensions_ManySmallOnesDoNotBecomeLarge(SmpRestType type)

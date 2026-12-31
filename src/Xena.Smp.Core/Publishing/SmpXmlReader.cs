@@ -485,9 +485,9 @@ public static partial class SmpXmlReader
     {
         var copy = new XElement(element);
 
-        // the nearest declaration of each prefix; Parse limits their number
+        // the nearest declaration of each prefix and of the default (xmlns); Parse limits their number
         var declared = new Dictionary<string, XAttribute>(StringComparer.Ordinal);
-        foreach (var declaration in element.Ancestors().SelectMany(a => a.Attributes()).Where(a => a.IsNamespaceDeclaration && a.Name.Namespace == XNamespace.Xmlns))
+        foreach (var declaration in element.Ancestors().SelectMany(a => a.Attributes()).Where(a => a.IsNamespaceDeclaration))
         {
             declared.TryAdd(declaration.Name.LocalName, declaration);
         }
@@ -517,10 +517,11 @@ public static partial class SmpXmlReader
             }
         }
 
-        // one of each namespace of the names too: a prefix the writer makes up could be one of the values
+        // one of each namespace of the names too: a prefix the writer makes up could be one of the values, and it would
+        // declare the namespace again on every element
         var declarations = declared.Values
             .Where(d => copy.Attribute(d.Name) is null)
-            .Where(d => used.Contains(d.Name.LocalName) || namespaces.Remove(d.Value))
+            .Where(d => d.Name.LocalName == "xmlns" ? namespaces.Contains(d.Value) : used.Contains(d.Name.LocalName) || namespaces.Remove(d.Value))
             .Select(d => new XAttribute(d))
             .ToList();
         var added = GetAddedDeclarations(element);
@@ -653,7 +654,8 @@ public static partial class SmpXmlReader
         {
             var addedBefore = GetAddedDeclarations(metadata).Length;
             var endpoints = metadata.Elements(cac + "Endpoint").Select(Bdxr2Endpoint).ToList();
-            var addedToEndpoints = GetAddedDeclarations(metadata).Length - addedBefore;
+            var extensions = Bdxr2ExtensionList(metadata);
+            var added = GetAddedDeclarations(metadata).Length - addedBefore;
             hasEndpoints |= endpoints.Count > 0;
             if (metadata.Element(cac + "Redirect") is { } r)
             {
@@ -692,9 +694,7 @@ public static partial class SmpXmlReader
                 throw new SmpBadRequestException($"Save Service Metadata was called with more than {MaxBdxr2Endpoints} Endpoints of all processes");
             }
 
-            // what is added to the extensions of the metadata counts below, for each process anew
-            sharedSize += processElements.Count
-                * (addedToEndpoints + metadata.Elements().Where(e => e.Name != cac + "Process").Sum(e => (long)e.ToString(SaveOptions.DisableFormatting).Length));
+            sharedSize += processElements.Count * (added + metadata.Elements().Where(e => e.Name != cac + "Process").Sum(GetSize));
             if (sharedSize > MaxBdxr2SharedSize)
             {
                 throw new SmpBadRequestException("Save Service Metadata was called with too large Endpoints or extensions of a ProcessMetadata with many processes");
@@ -702,7 +702,7 @@ public static partial class SmpXmlReader
 
             foreach (var process in processElements)
             {
-                processes.Add(new SmpProcessPayload(Id(process.Element(cbc + "ID"), "schemeID"), endpoints, Bdxr2Extensions(metadata, process)));
+                processes.Add(new SmpProcessPayload(Id(process.Element(cbc + "ID"), "schemeID"), endpoints, ToJson(Join(extensions, Bdxr2ExtensionList(process)))));
             }
         }
 
@@ -743,7 +743,26 @@ public static partial class SmpXmlReader
         };
     }
 
-    private static string? Bdxr2Extensions(params XElement[] parents)
+    private static SmpExtensionList Join(SmpExtensionList first, SmpExtensionList second)
+    {
+        var joined = new SmpExtensionList();
+        joined.Extensions.AddRange(first.Extensions);
+        joined.Extensions.AddRange(second.Extensions);
+        return joined;
+    }
+
+    // about the characters of the element, without writing it: a writer repeats namespaces declared above
+    private static long GetSize(XElement element)
+        => element.DescendantNodesAndSelf().Sum(n => n switch
+        {
+            XText text => text.Value.Length,
+            XElement e => (2L * e.Name.LocalName.Length) + 5 + e.Attributes().Sum(a => (long)a.Name.LocalName.Length + a.Value.Length + 4),
+            _ => 0,
+        });
+
+    private static string? Bdxr2Extensions(params XElement[] parents) => ToJson(Bdxr2ExtensionList(parents));
+
+    private static SmpExtensionList Bdxr2ExtensionList(params XElement[] parents)
     {
         var ext = SmpNamespaces.Bdxr2Extension;
         var list = new SmpExtensionList();
@@ -764,6 +783,6 @@ public static partial class SmpXmlReader
             });
         }
 
-        return ToJson(list);
+        return list;
     }
 }
