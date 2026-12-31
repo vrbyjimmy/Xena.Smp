@@ -129,6 +129,8 @@ public static partial class SmpXmlReader
 
     // no real document comes near; each extension looks through those above it
     private const int MaxAttributesPerElement = 100;
+    private const int MaxPrefixLength = 100;
+    private const int MaxNamespaceLength = 1000;
 
     /// <summary>Parses XML securely (no DTD, nothing resolved).</summary>
     /// <exception cref="SmpBadRequestException">It is not well-formed XML.</exception>
@@ -151,6 +153,8 @@ public static partial class SmpXmlReader
                     {
                         throw new SmpBadRequestException($"An element of the provided payload has more than {MaxAttributesPerElement} attributes");
                     }
+
+                    CheckDeclarations(depthReader);
                 }
             }
 
@@ -162,6 +166,25 @@ public static partial class SmpXmlReader
         {
             throw new SmpBadRequestException("Failed to parse provided payload as XML", ex);
         }
+    }
+
+    // each extension gets those it uses: long ones would make many small extensions large
+    private static void CheckDeclarations(XmlReader reader)
+    {
+        if (reader.NodeType != XmlNodeType.Element)
+        {
+            return;
+        }
+
+        while (reader.MoveToNextAttribute())
+        {
+            if (reader.NamespaceURI == XNamespace.Xmlns.NamespaceName && (reader.LocalName.Length > MaxPrefixLength || reader.Value.Length > MaxNamespaceLength))
+            {
+                throw new SmpBadRequestException($"A namespace of the provided payload has a prefix of more than {MaxPrefixLength} or a URI of more than {MaxNamespaceLength} characters");
+            }
+        }
+
+        reader.MoveToElement();
     }
 
     /// <summary>Reads a service group of the REST type.</summary>
@@ -492,8 +515,8 @@ public static partial class SmpXmlReader
 
         // one of each namespace of the names too: a prefix the writer makes up could be one of the values
         var declarations = declared.Values
-            .Where(d => used.Contains(d.Name.LocalName) || namespaces.Remove(d.Value))
             .Where(d => copy.Attribute(d.Name) is null)
+            .Where(d => used.Contains(d.Name.LocalName) || namespaces.Remove(d.Value))
             .Select(d => new XAttribute(d))
             .ToList();
         if (declarations.Count > 0)
@@ -510,7 +533,7 @@ public static partial class SmpXmlReader
             {
                 // in an expression like a-xs:integer(b) the prefix may start inside the run; longer ones are not looked for
                 var run = value.AsSpan(match.Index, match.Length - 1);
-                for (var i = Math.Max(0, run.Length - 100); i < run.Length; i++)
+                for (var i = Math.Max(0, run.Length - MaxPrefixLength); i < run.Length; i++)
                 {
                     if ((i == 0 || run[i - 1] is '-' or '.' || char.IsDigit(run[i - 1])) && lookup.TryGetValue(run[i..], out var prefix, out _))
                     {
@@ -639,7 +662,9 @@ public static partial class SmpXmlReader
                 throw new SmpBadRequestException($"Save Service Metadata was called with more than {MaxBdxr2Endpoints} Endpoints of all processes");
             }
 
-            sharedSize += processElements.Count * metadata.Elements().Where(e => e.Name != cac + "Process").Sum(e => (long)e.ToString(SaveOptions.DisableFormatting).Length);
+            // the extensions also as they are stored, with the namespaces declared above them
+            sharedSize += processElements.Count * (metadata.Elements().Where(e => e.Name != cac + "Process").Sum(e => (long)e.ToString(SaveOptions.DisableFormatting).Length)
+                + (Bdxr2Extensions(metadata)?.Length ?? 0) + endpoints.Sum(e => (long)(e.Extension?.Length ?? 0)));
             if (sharedSize > MaxBdxr2SharedSize)
             {
                 throw new SmpBadRequestException("Save Service Metadata was called with too large Endpoints or extensions of a ProcessMetadata with many processes");

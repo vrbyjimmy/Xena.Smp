@@ -39,6 +39,10 @@ public sealed class SmpXmlTests
         static byte[] Create(int count) => System.Text.Encoding.UTF8.GetBytes("<a " + string.Join(' ', Enumerable.Range(0, count).Select(i => $"xmlns:p{i}=\"u\"")) + "/>");
         Assert.IsNotNull(SmpXmlReader.Parse(Create(100)));
         Assert.ThrowsExactly<Xena.Smp.SmpBadRequestException>(() => SmpXmlReader.Parse(Create(101)));
+        foreach (var declaration in new[] { "xmlns:" + new string('p', 101) + "=\"u\"", "xmlns:p=\"" + new string('u', 1001) + "\"", "xmlns=\"" + new string('u', 1001) + "\"" })
+        {
+            Assert.ThrowsExactly<Xena.Smp.SmpBadRequestException>(() => SmpXmlReader.Parse(System.Text.Encoding.UTF8.GetBytes($"<a {declaration}/>")));
+        }
     }
 
     [TestMethod]
@@ -81,12 +85,18 @@ public sealed class SmpXmlTests
         Assert.AreEqual("http://www.w3.org/2001/XMLSchema", element.Elements().Single().GetNamespaceOfPrefix("xs")?.NamespaceName);
         Assert.IsNull(element.GetNamespaceOfPrefix("unused"));
 
+        // of two prefixes of a namespace the one the extension does not declare anew
+        var twice = XDocument.Parse(document.ToString(SaveOptions.DisableFormatting).Replace("xmlns:unused=\"urn:unused\"", "xmlns:b=\"urn:x\"", StringComparison.Ordinal)
+            .Replace("<x:e><x:v xsi:type=\"xs:string\">a</x:v></x:e>", "<e xmlns=\"urn:e\" xmlns:x=\"urn:y\" b:c=\"1\"/>", StringComparison.Ordinal));
+        var kept = Xena.Smp.Extensions.SmpExtensionList.Of(SmpXmlReader.ReadServiceGroup(SmpRestType.Peppol, twice).Extension!).Extensions.Single().Any!;
+        Assert.AreEqual("urn:x", kept.GetNamespaceOfPrefix("b")?.NamespaceName);
+
         // inside an expression
-        var expression = XDocument.Parse(document.ToString().Replace("xsi:type=\"xs:string\"", "test=\"count(//a)-xs:integer(@b)\"", StringComparison.Ordinal));
+        var expression = XDocument.Parse(document.ToString(SaveOptions.DisableFormatting).Replace("xsi:type=\"xs:string\"", "test=\"count(//a)-xs:integer(@b)\"", StringComparison.Ordinal));
         StringAssert.Contains(SmpXmlReader.ReadServiceGroup(SmpRestType.Peppol, expression).Extension, "http://www.w3.org/2001/XMLSchema");
 
         // a prefix the writer would make up itself
-        var made = XDocument.Parse(document.ToString().Replace("xs:", "p1:", StringComparison.Ordinal).Replace("xmlns:xs=", "xmlns:p1=", StringComparison.Ordinal)
+        var made = XDocument.Parse(document.ToString(SaveOptions.DisableFormatting).Replace("xs:", "p1:", StringComparison.Ordinal).Replace("xmlns:xs=", "xmlns:p1=", StringComparison.Ordinal)
             .Replace("<x:e><x:v xsi:type=\"p1:string\">a</x:v></x:e>", "<e xmlns=\"urn:x\" xsi:type=\"p1:string\"/>", StringComparison.Ordinal));
         StringAssert.Contains(SmpXmlReader.ReadServiceGroup(SmpRestType.Peppol, made).Extension, "p1:string");
     }
