@@ -1,0 +1,192 @@
+// Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
+// Ports the JDBC managers of phoss-smp-backend-sql, Copyright Philip Helger and contributors.
+// Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+using Microsoft.EntityFrameworkCore;
+using Xena.Smp.Audit;
+using Xena.Smp.Data.Entities;
+using Xena.Smp.Domain;
+using Xena.Smp.Identifiers;
+using Xena.Smp.Paging;
+
+namespace Xena.Smp.Data.Managers;
+
+/// <summary>Reads and changes redirects to other SMPs.</summary>
+public sealed class RedirectManager(SmpManagerServices services)
+{
+    /// <summary>Sort column: the service group (the default).</summary>
+    public const string ColumnServiceGroup = "servicegroup";
+
+    /// <summary>Sort column: the document type.</summary>
+    public const string ColumnDocumentType = "doctypeid";
+
+    /// <summary>Sort column: the target URL.</summary>
+    public const string ColumnTargetUrl = "targeturl";
+
+    /// <summary>Creates the redirect of a service group and document type, or changes the existing one. Returns whether it is new.</summary>
+    /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
+    public async Task<bool> CreateOrUpdateAsync(SmpRedirect redirect, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(redirect);
+        bool created;
+        try
+        {
+            await using var db = await services.CreateContextAsync(cancellationToken);
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await services.TouchExistingServiceGroupAsync(db, redirect.ParticipantId, cancellationToken);
+            var row = await db.Redirects.Of(redirect.ParticipantId).Of(redirect.DocumentTypeId).SingleOrDefaultAsync(cancellationToken);
+            created = row is null;
+            if (row is null)
+            {
+                row = new RedirectRow
+                {
+                    ParticipantScheme = redirect.ParticipantId.Scheme,
+                    ParticipantValue = redirect.ParticipantId.Value,
+                    DocumentTypeScheme = redirect.DocumentTypeId.Scheme,
+                    DocumentTypeValue = redirect.DocumentTypeId.Value,
+                };
+                db.Redirects.Add(row);
+            }
+
+            row.RedirectionUrl = redirect.TargetHref;
+            row.CertificateUid = redirect.SubjectUniqueIdentifier;
+            row.Certificate = redirect.Certificate;
+            row.Extension = redirect.Extensions.ToJsonString();
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            await services.Auditor.AuditAsync(AuditActionType.Modify, false, AuditObjectTypes.Redirect, "set-all", redirect.Id);
+            if (ex is SmpServerException or OperationCanceledException)
+            {
+                throw;
+            }
+
+            if (ex.IsInvalidValue())
+            {
+                throw new SmpBadRequestException("A value of the redirect is too long or has an invalid character", ex);
+            }
+
+            throw new SmpInternalErrorException($"Failed to save the redirect '{redirect.Id}'", ex);
+        }
+
+        object?[] details =
+        [
+            redirect.Id, redirect.ServiceGroupId, redirect.DocumentTypeId.UriEncoded, redirect.TargetHref,
+            redirect.SubjectUniqueIdentifier, redirect.Certificate, redirect.Extensions.ToJsonString(),
+        ];
+        await (created
+            ? services.Auditor.AuditAsync(AuditActionType.Create, true, AuditObjectTypes.Redirect, details)
+            : services.Auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.Redirect, ["set-all", .. details]));
+        await services.NotifyAsync(l => l.RedirectSavedAsync(redirect, created));
+        return created;
+    }
+
+    /// <summary>Deletes a redirect. Returns whether it was there.</summary>
+    public async Task<bool> DeleteAsync(ParticipantIdentifier participantId, DocumentTypeIdentifier documentTypeId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await services.LockServiceGroupAsync(db, participantId, cancellationToken);
+        var deleted = await db.Redirects.Of(participantId).Of(documentTypeId).ExecuteDeleteAsync(cancellationToken) > 0;
+        if (deleted)
+        {
+            await services.TouchServiceGroupAsync(db, participantId, cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        var id = participantId.UriEncoded + "-" + documentTypeId.UriEncoded;
+        await (deleted
+            ? services.Auditor.AuditAsync(AuditActionType.Delete, true, AuditObjectTypes.Redirect, id)
+            : services.Auditor.AuditAsync(AuditActionType.Delete, false, AuditObjectTypes.Redirect, "no-such-id", id));
+        if (deleted)
+        {
+            await services.NotifyAsync(l => l.RedirectDeletedAsync(participantId, documentTypeId));
+        }
+
+        return deleted;
+    }
+
+    /// <summary>Deletes all redirects of a service group. Returns how many there were.</summary>
+    public async Task<int> DeleteAllOfServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
+    {
+        var count = 0;
+        foreach (var redirect in await GetAllOfServiceGroupAsync(participantId, cancellationToken))
+        {
+            count += await DeleteAsync(participantId, redirect.DocumentTypeId, cancellationToken) ? 1 : 0;
+        }
+
+        return count;
+    }
+
+    /// <summary>The redirect of a service group and document type, or <c>null</c>.</summary>
+    public async Task<SmpRedirect?> GetAsync(ParticipantIdentifier? participantId, DocumentTypeIdentifier? documentTypeId, CancellationToken cancellationToken = default)
+    {
+        if (participantId is null || documentTypeId is null)
+        {
+            return null;
+        }
+
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        var row = await db.Redirects.AsNoTracking().Of(participantId).Of(documentTypeId).SingleOrDefaultAsync(cancellationToken);
+        return row is null ? null : ToDomain(row);
+    }
+
+    /// <summary>All redirects of a service group, by document type.</summary>
+    public async Task<IReadOnlyList<SmpRedirect>> GetAllOfServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        var rows = await db.Redirects.AsNoTracking().Of(participantId).OrderBy(x => x.DocumentTypeScheme).ThenBy(x => x.DocumentTypeValue).ToListAsync(cancellationToken);
+        return rows.ConvertAll(ToDomain);
+    }
+
+    /// <summary>One page of the redirects whose service group, document type or target contains the search text (ignoring case).</summary>
+    public async Task<PagedResult<SmpRedirect>> GetPageAsync(PagingSpec paging, string? searchText = null, CancellationToken cancellationToken = default)
+    {
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        var query = db.Redirects.AsNoTracking();
+        if (QueryHelper.ContainsPattern(searchText) is { } pattern)
+        {
+            query = query.Where(x =>
+                EF.Functions.ILike(x.ParticipantScheme + SmpIdentifierHelper.UrlSchemeValueSeparator + x.ParticipantValue, pattern, QueryHelper.Escape) ||
+                EF.Functions.ILike(x.DocumentTypeScheme + SmpIdentifierHelper.UrlSchemeValueSeparator + x.DocumentTypeValue, pattern, QueryHelper.Escape) ||
+                EF.Functions.ILike(x.RedirectionUrl, pattern, QueryHelper.Escape));
+        }
+
+        var total = await query.LongCountAsync(cancellationToken);
+        if (paging.IsEmptyPage || total == 0)
+        {
+            return new PagedResult<SmpRedirect>([], total);
+        }
+
+        var ordered = (paging.SortColumn, paging.Descending) switch
+        {
+            (ColumnTargetUrl, false) => query.OrderBy(x => x.RedirectionUrl),
+            (ColumnTargetUrl, true) => query.OrderByDescending(x => x.RedirectionUrl),
+            (ColumnDocumentType, false) => query.OrderBy(x => x.DocumentTypeScheme).ThenBy(x => x.DocumentTypeValue),
+            (ColumnDocumentType, true) => query.OrderByDescending(x => x.DocumentTypeScheme).ThenByDescending(x => x.DocumentTypeValue),
+            (_, true) => query.OrderByDescending(x => x.ParticipantScheme).ThenByDescending(x => x.ParticipantValue),
+            _ => query.OrderBy(x => x.ParticipantScheme).ThenBy(x => x.ParticipantValue),
+        };
+        var rows = await ordered
+            .ThenBy(x => x.ParticipantScheme).ThenBy(x => x.ParticipantValue).ThenBy(x => x.DocumentTypeScheme).ThenBy(x => x.DocumentTypeValue)
+            .Skip(paging.Skip).Take(paging.Take).ToListAsync(cancellationToken);
+        return new PagedResult<SmpRedirect>(rows.ConvertAll(ToDomain), total);
+    }
+
+    /// <summary>The number of redirects.</summary>
+    public async Task<long> GetCountAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        return await db.Redirects.LongCountAsync(cancellationToken);
+    }
+
+    private static SmpRedirect ToDomain(RedirectRow row) => new(
+        new ParticipantIdentifier(row.ParticipantScheme, row.ParticipantValue),
+        new DocumentTypeIdentifier(row.DocumentTypeScheme, row.DocumentTypeValue),
+        row.RedirectionUrl,
+        row.CertificateUid,
+        row.Certificate,
+        row.Extension);
+}

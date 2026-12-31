@@ -1,0 +1,171 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Xena.Smp.Data;
+using Xena.Smp.Domain;
+using Xena.Smp.Hooks;
+using Xena.Smp.Identifiers;
+
+namespace Xena.Smp.Tests;
+
+/// <summary>A database of its own on the PostgreSQL of XENA_SMP_TEST_POSTGRES, dropped at the end.</summary>
+internal sealed class TestDatabase : IAsyncDisposable
+{
+    private readonly string _server;
+    private readonly string _name = "xena_smp_test_" + Guid.NewGuid().ToString("N");
+
+    private TestDatabase()
+    {
+        _server = Environment.GetEnvironmentVariable("XENA_SMP_TEST_POSTGRES") is { Length: > 0 } value
+            ? value
+            : "Host=localhost;Port=5432;Username=postgres;Password=postgres";
+        ConnectionString = new NpgsqlConnectionStringBuilder(_server) { Database = _name }.ConnectionString;
+        Services = new ServiceCollection()
+            .AddSingleton<TimeProvider>(Clock)
+            .AddSingleton<IRegistrationHook>(Hook)
+            .AddSingleton<ISmpChangeListener>(Listener)
+            .AddSmpData(ConnectionString)
+            .BuildServiceProvider();
+    }
+
+    public string ConnectionString { get; }
+
+    public TestClock Clock { get; } = new();
+
+    public TestHook Hook { get; } = new();
+
+    public TestListener Listener { get; } = new();
+
+    public ServiceProvider Services { get; }
+
+    public static async Task<TestDatabase> CreateAsync(bool initialize = true)
+    {
+        var database = new TestDatabase();
+        await database.ExecuteOnServerAsync($"CREATE DATABASE {database._name}");
+        if (initialize)
+        {
+            await database.Get<SmpDatabaseInitializer>().InitializeAsync();
+        }
+
+        return database;
+    }
+
+    public T Get<T>()
+        where T : notnull
+        => Services.GetRequiredService<T>();
+
+    public Task<SmpDbContext> OpenAsync() => Get<IDbContextFactory<SmpDbContext>>().CreateDbContextAsync();
+
+    /// <summary>The actions of the audit trail in order, a failed one with a leading "!".</summary>
+    public async Task<List<string>> GetAuditAsync()
+    {
+        await using var db = await OpenAsync();
+        return await db.AuditItems.OrderBy(x => x.Id).Select(x => (x.Success ? "" : "!") + x.ActionType + " " + x.Action).ToListAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Services.DisposeAsync();
+        await using (var connection = new NpgsqlConnection(ConnectionString))
+        {
+            NpgsqlConnection.ClearPool(connection);
+        }
+
+        await ExecuteOnServerAsync($"DROP DATABASE IF EXISTS {_name} WITH (FORCE)");
+    }
+
+    private async Task ExecuteOnServerAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(_server) { Database = "postgres", Pooling = false }.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
+    }
+}
+
+/// <summary>A clock that stands until a test moves it.</summary>
+internal sealed class TestClock : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = new(2026, 7, 1, 10, 20, 30, 123, TimeSpan.Zero);
+
+    public override DateTimeOffset GetUtcNow() => Now;
+
+    public DateTimeOffset Advance()
+    {
+        Now = Now.AddMinutes(1);
+        return Now;
+    }
+}
+
+/// <summary>Records the calls to the SML and fails when told to.</summary>
+internal sealed class TestHook : IRegistrationHook
+{
+    public List<string> Calls { get; } = [];
+
+    public bool Fail { get; set; }
+
+    public Exception? UndoFailure { get; set; }
+
+    /// <summary>Runs inside the registration, e.g. to let the database fail after it.</summary>
+    public Func<Task>? DuringCall { get; set; }
+
+    public Task CreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => CallAsync("create", participantId);
+
+    public Task UndoCreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => UndoAsync("undo-create", participantId);
+
+    public Task DeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => CallAsync("delete", participantId);
+
+    public Task UndoDeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => UndoAsync("undo-delete", participantId);
+
+    private async Task CallAsync(string call, ParticipantIdentifier participantId)
+    {
+        Calls.Add(call + " " + participantId);
+        if (Fail)
+        {
+            throw new RegistrationHookException("The SML refused");
+        }
+
+        if (DuringCall is { } action)
+        {
+            await action();
+        }
+    }
+
+    private Task UndoAsync(string call, ParticipantIdentifier participantId)
+    {
+        Calls.Add(call + " " + participantId);
+        return UndoFailure is null ? Task.CompletedTask : Task.FromException(UndoFailure);
+    }
+}
+
+/// <summary>Records the notifications.</summary>
+internal sealed class TestListener : ISmpChangeListener
+{
+    public List<string> Calls { get; } = [];
+
+    public Task ServiceGroupCreatedAsync(SmpServiceGroup serviceGroup, bool createdInSml) => AddAsync($"sg-created {serviceGroup.Id} {createdInSml}");
+
+    public Task ServiceGroupUpdatedAsync(ParticipantIdentifier participantId) => AddAsync($"sg-updated {participantId}");
+
+    public Task ServiceGroupDeletedAsync(ParticipantIdentifier participantId, bool deletedInSml) => AddAsync($"sg-deleted {participantId} {deletedInSml}");
+
+    public Task ServiceInformationSavedAsync(SmpServiceInformation serviceInformation, bool created) => AddAsync($"si-saved {serviceInformation.Id} {created}");
+
+    public Task ServiceInformationDeletedAsync(ParticipantIdentifier participantId, DocumentTypeIdentifier documentTypeId) => AddAsync($"si-deleted {participantId}-{documentTypeId}");
+
+    public Task RedirectSavedAsync(SmpRedirect redirect, bool created) => AddAsync($"redirect-saved {redirect.Id} {created}");
+
+    public Task RedirectDeletedAsync(ParticipantIdentifier participantId, DocumentTypeIdentifier documentTypeId) => AddAsync($"redirect-deleted {participantId}-{documentTypeId}");
+
+    public Task BusinessCardSavedAsync(SmpBusinessCard businessCard, bool syncToDirectory) => AddAsync($"card-saved {businessCard.Id} {syncToDirectory}");
+
+    public Task BusinessCardDeletedAsync(ParticipantIdentifier participantId, bool syncToDirectory) => AddAsync($"card-deleted {participantId} {syncToDirectory}");
+
+    public Task EndpointsChangedAsync() => AddAsync("endpoints-changed");
+
+    private Task AddAsync(string call)
+    {
+        Calls.Add(call);
+        return Task.CompletedTask;
+    }
+}

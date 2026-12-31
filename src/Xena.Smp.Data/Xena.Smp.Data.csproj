@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Xena.Smp.Data</RootNamespace>
+    <Description>PostgreSQL storage of Xena.Smp on Entity Framework Core: the database schema (compatible with the PostgreSQL schema of phoss-SMP, plus Access Points and ASP.NET Core Identity) and the managers of all SMP data.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Xena.Smp.Core\Xena.Smp.Core.csproj" />
+  </ItemGroup>
+</Project>

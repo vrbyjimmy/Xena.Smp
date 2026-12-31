@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Xena.Smp</RootNamespace>
+    <Description>Domain model of Xena.Smp, a .NET port of the phoss-SMP Service Metadata Publisher (Peppol SMP 1, OASIS BDXR SMP 1 and 2): identifiers, service groups, service information, redirects, business cards, transport profiles, Access Points and participant migrations.</Description>
+  </PropertyGroup>
+</Project>
