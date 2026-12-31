@@ -34,6 +34,14 @@ public sealed class SmpXmlTests
     }
 
     [TestMethod]
+    public void Parse_LimitsTheAttributesOfAnElement()
+    {
+        static byte[] Create(int count) => System.Text.Encoding.UTF8.GetBytes("<a " + string.Join(' ', Enumerable.Range(0, count).Select(i => $"xmlns:p{i}=\"u\"")) + "/>");
+        Assert.IsNotNull(SmpXmlReader.Parse(Create(100)));
+        Assert.ThrowsExactly<Xena.Smp.SmpBadRequestException>(() => SmpXmlReader.Parse(Create(101)));
+    }
+
+    [TestMethod]
     [DataRow("2027-02-05", "2027-02-05T00:00:00Z")]
     [DataRow("2027-02-05Z", "2027-02-05T00:00:00Z")]
     [DataRow("2027-02-05+01:00", "2027-02-04T23:00:00Z")]
@@ -72,6 +80,10 @@ public sealed class SmpXmlTests
         var element = Xena.Smp.Extensions.SmpExtensionList.Of(extension).Extensions.Single().Any!;
         Assert.AreEqual("http://www.w3.org/2001/XMLSchema", element.Elements().Single().GetNamespaceOfPrefix("xs")?.NamespaceName);
         Assert.IsNull(element.GetNamespaceOfPrefix("unused"));
+
+        // inside an expression
+        var expression = XDocument.Parse(document.ToString().Replace("xsi:type=\"xs:string\"", "test=\"count(//a)-xs:integer(@b)\"", StringComparison.Ordinal));
+        StringAssert.Contains(SmpXmlReader.ReadServiceGroup(SmpRestType.Peppol, expression).Extension, "http://www.w3.org/2001/XMLSchema");
 
         // a prefix the writer would make up itself
         var made = XDocument.Parse(document.ToString().Replace("xs:", "p1:", StringComparison.Ordinal).Replace("xmlns:xs=", "xmlns:p1=", StringComparison.Ordinal)
@@ -243,13 +255,22 @@ public sealed class SmpXmlTests
         XElement Redirect() => new(cac + "ProcessMetadata", new XElement(cac + "Redirect", new XElement(SmpNamespaces.Bdxr2Basic + "PublisherURI", "https://other.example.org")));
         Refused(d => d.Descendants(cac + "ProcessMetadata").First().Elements(cac + "Endpoint").Remove());
 
-        // every process gets the extension: 200 x 200 000 characters
+        // every process gets the extension: 200 x 300 000 characters
         Refused(d =>
         {
             var metadata = d.Descendants(cac + "ProcessMetadata").First();
             var process = metadata.Element(cac + "Process")!;
             process.AddAfterSelf(Enumerable.Range(0, 199).Select(_ => new XElement(process)));
-            metadata.AddFirst(new XElement(ext + "SMPExtensions", new XElement(ext + "SMPExtension", new XElement(ext + "ExtensionContent", new XElement(XName.Get("any", "urn:example"), new string('x', 200_000))))));
+            metadata.AddFirst(new XElement(ext + "SMPExtensions", new XElement(ext + "SMPExtension", new XElement(ext + "ExtensionContent", new XElement(XName.Get("any", "urn:example"), new string('x', 300_000))))));
+        });
+
+        // the same of the endpoint
+        Refused(d =>
+        {
+            var metadata = d.Descendants(cac + "ProcessMetadata").First();
+            var process = metadata.Element(cac + "Process")!;
+            process.AddAfterSelf(Enumerable.Range(0, 199).Select(_ => new XElement(process)));
+            metadata.Element(cac + "Endpoint")!.Element(SmpNamespaces.Bdxr2Basic + "Description")!.Value = new string('x', 300_000);
         });
 
         // every process gets every endpoint: 200 x 200

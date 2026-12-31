@@ -124,8 +124,11 @@ public static partial class SmpXmlReader
     // OASIS BDXR SMP 2 gives each process of a group all endpoints of the group: a small document could make millions
     private const int MaxBdxr2Endpoints = 10_000;
 
-    // and so with the extensions of the group; in characters
-    private const int MaxBdxr2ExtensionSize = 20_000_000;
+    // and so with the size of all that the processes of a group share; in characters
+    private const int MaxBdxr2SharedSize = 50_000_000;
+
+    // no real document comes near; each extension looks through those above it
+    private const int MaxAttributesPerElement = 100;
 
     /// <summary>Parses XML securely (no DTD, nothing resolved).</summary>
     /// <exception cref="SmpBadRequestException">It is not well-formed XML.</exception>
@@ -142,6 +145,11 @@ public static partial class SmpXmlReader
                     if (depthReader.Depth > MaxDepth)
                     {
                         throw new SmpBadRequestException($"The provided payload is nested deeper than {MaxDepth} levels");
+                    }
+
+                    if (depthReader.AttributeCount > MaxAttributesPerElement && depthReader.NodeType == XmlNodeType.Element)
+                    {
+                        throw new SmpBadRequestException($"An element of the provided payload has more than {MaxAttributesPerElement} attributes");
                     }
                 }
             }
@@ -449,8 +457,22 @@ public static partial class SmpXmlReader
     private static XElement Detach(XElement element)
     {
         var copy = new XElement(element);
+
+        // the nearest declaration of each prefix; Parse limits their number
+        var declared = new Dictionary<string, XAttribute>(StringComparer.Ordinal);
+        foreach (var declaration in element.Ancestors().SelectMany(a => a.Attributes()).Where(a => a.IsNamespaceDeclaration && a.Name.Namespace == XNamespace.Xmlns))
+        {
+            declared.TryAdd(declaration.Name.LocalName, declaration);
+        }
+
+        if (declared.Count == 0)
+        {
+            return copy;
+        }
+
         var used = new HashSet<string>(StringComparer.Ordinal);
         var namespaces = new HashSet<string>(StringComparer.Ordinal);
+        var lookup = declared.GetAlternateLookup<ReadOnlySpan<char>>();
         foreach (var node in copy.DescendantNodesAndSelf())
         {
             if (node is XText text)
@@ -468,12 +490,11 @@ public static partial class SmpXmlReader
             }
         }
 
-        // those of the names too: a prefix the writer makes up could be one of the values
-        var declarations = element.Ancestors().SelectMany(a => a.Attributes())
-            .Where(a => a.IsNamespaceDeclaration && a.Name.Namespace == XNamespace.Xmlns)
-            .DistinctBy(a => a.Name.LocalName)
-            .Where(a => (used.Contains(a.Name.LocalName) || namespaces.Contains(a.Value)) && copy.Attribute(a.Name) is null)
-            .Select(a => new XAttribute(a))
+        // one of each namespace of the names too: a prefix the writer makes up could be one of the values
+        var declarations = declared.Values
+            .Where(d => used.Contains(d.Name.LocalName) || namespaces.Remove(d.Value))
+            .Where(d => copy.Attribute(d.Name) is null)
+            .Select(d => new XAttribute(d))
             .ToList();
         if (declarations.Count > 0)
         {
@@ -487,12 +508,20 @@ public static partial class SmpXmlReader
         {
             foreach (var match in PrefixRegex().EnumerateMatches(value))
             {
-                used.Add(value.Substring(match.Index, match.Length - 1));
+                // in an expression like a-xs:integer(b) the prefix may start inside the run; longer ones are not looked for
+                var run = value.AsSpan(match.Index, match.Length - 1);
+                for (var i = Math.Max(0, run.Length - 100); i < run.Length; i++)
+                {
+                    if ((i == 0 || run[i - 1] is '-' or '.' || char.IsDigit(run[i - 1])) && lookup.TryGetValue(run[i..], out var prefix, out _))
+                    {
+                        used.Add(prefix);
+                    }
+                }
             }
         }
     }
 
-    [GeneratedRegex(@"[\w.\-]+:")]
+    [GeneratedRegex(@"[\w.\-\u00B7]+:")]
     private static partial Regex PrefixRegex();
 
     private static string? ToJson(SmpExtensionList list)
@@ -568,7 +597,7 @@ public static partial class SmpXmlReader
         var processes = new List<SmpProcessPayload>();
         var hasEndpoints = false;
         var endpointCount = 0L;
-        var extensionSize = 0L;
+        var sharedSize = 0L;
         foreach (var metadata in root.Elements(cac + "ProcessMetadata"))
         {
             var endpoints = metadata.Elements(cac + "Endpoint").Select(Bdxr2Endpoint).ToList();
@@ -610,10 +639,10 @@ public static partial class SmpXmlReader
                 throw new SmpBadRequestException($"Save Service Metadata was called with more than {MaxBdxr2Endpoints} Endpoints of all processes");
             }
 
-            extensionSize += (long)processElements.Count * (Bdxr2Extensions(metadata)?.Length ?? 0);
-            if (extensionSize > MaxBdxr2ExtensionSize)
+            sharedSize += processElements.Count * metadata.Elements().Where(e => e.Name != cac + "Process").Sum(e => (long)e.ToString(SaveOptions.DisableFormatting).Length);
+            if (sharedSize > MaxBdxr2SharedSize)
             {
-                throw new SmpBadRequestException("Save Service Metadata was called with too large extensions of a ProcessMetadata with many processes");
+                throw new SmpBadRequestException("Save Service Metadata was called with too large Endpoints or extensions of a ProcessMetadata with many processes");
             }
 
             foreach (var process in processElements)
