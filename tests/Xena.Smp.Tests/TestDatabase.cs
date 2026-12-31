@@ -49,12 +49,12 @@ internal sealed class TestDatabase : IAsyncDisposable
 
     public ServiceProvider Services { get; }
 
-    public static async Task<TestDatabase> CreateAsync(bool initialize = true, bool create = true)
+    public static async Task<TestDatabase> CreateAsync(bool initialize = true, bool create = true, string? characters = null)
     {
         var database = new TestDatabase();
         if (create)
         {
-            await database.ExecuteOnServerAsync($"CREATE DATABASE {database._name}");
+            await database.ExecuteOnServerAsync($"CREATE DATABASE {database._name}" + (characters is null ? string.Empty : $" TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE '{characters}' LC_CTYPE '{characters}'"));
         }
 
         if (initialize)

@@ -51,7 +51,7 @@ public sealed class SmpLookupNormalizer : ILookupNormalizer
     public string? NormalizeEmail(string? email) => email;
 }
 
-/// <summary>The manager of ASP.NET Core Identity with the recovery codes of phoss-SMP.</summary>
+/// <summary>The manager of ASP.NET Core Identity with the recovery codes of phoss-SMP, which counts every failed login.</summary>
 public sealed class SmpUserManager(
     IUserStore<SmpUser> store,
     IOptions<IdentityOptions> optionsAccessor,
@@ -64,6 +64,22 @@ public sealed class SmpUserManager(
     ILogger<SmpUserManager> logger)
     : UserManager<SmpUser>(store, optionsAccessor, passwordHasher, userValidators, passwordValidators, keyNormalizer, errors, services, logger)
 {
+    /// <summary>Counts a failed login. The one of ASP.NET Core Identity counts failures at the same time only once.</summary>
+    public override Task<IdentityResult> AccessFailedAsync(SmpUser user) => CountLoginAsync(user, failed: true);
+
+    /// <summary>Starts the count of failed logins again.</summary>
+    public override async Task<IdentityResult> ResetAccessFailedCountAsync(SmpUser user)
+        => await GetAccessFailedCountAsync(user) == 0 ? IdentityResult.Success : await CountLoginAsync(user, failed: false);
+
+    private async Task<IdentityResult> CountLoginAsync(SmpUser user, bool failed)
+    {
+        ThrowIfDisposed();
+        var lockout = Options.Lockout;
+        return await ((SmpUserStore)Store).CountLoginAsync(user, failed, lockout.MaxFailedAccessAttempts, DateTimeOffset.UtcNow + lockout.DefaultLockoutTimeSpan, CancellationToken)
+            ? IdentityResult.Success
+            : IdentityResult.Failed(ErrorDescriber.ConcurrencyFailure());
+    }
+
     /// <inheritdoc/>
     protected override string CreateTwoFactorRecoveryCode() => SmpTotp.CreateRecoveryCode();
 }

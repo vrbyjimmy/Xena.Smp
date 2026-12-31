@@ -29,6 +29,13 @@ public sealed class SmpUserStore(SmpManagerServices services, ICurrentUserProvid
     /// <summary>As many hashes as the column can hold.</summary>
     private const int MaxRecoveryCodes = 4000 / 129;
 
+    /// <summary>Only the store itself writes them; those in memory are finer than those of PostgreSQL.</summary>
+    private static readonly string[] Bookkeeping =
+    [
+        nameof(SmpUser.CreationDateTime), nameof(SmpUser.CreationUserId), nameof(SmpUser.LastModificationDateTime),
+        nameof(SmpUser.LastModificationUserId), nameof(SmpUser.DeletionDateTime), nameof(SmpUser.DeletionUserId),
+    ];
+
     private static readonly string[] LoginStatistics =
         [nameof(SmpUser.Attributes), nameof(SmpUser.FailedLogins), nameof(SmpUser.LastLoginDateTime), nameof(SmpUser.LoginCount)];
 
@@ -95,6 +102,12 @@ public sealed class SmpUserStore(SmpManagerServices services, ICurrentUserProvid
             {
                 var entry = db.Entry(row!);
                 entry.CurrentValues.SetValues(user);
+                foreach (var name in Bookkeeping)
+                {
+                    entry.Property(name).CurrentValue = entry.Property(name).OriginalValue;
+                    entry.Property(name).IsModified = false;
+                }
+
                 passwordChanged = row!.PasswordHash != SmpPasswordHasher.Join(
                     entry.OriginalValues.GetValue<string>(nameof(SmpUser.PasswordAlgorithm)),
                     entry.OriginalValues.GetValue<string>(nameof(SmpUser.PasswordSalt)),
@@ -186,7 +199,7 @@ public sealed class SmpUserStore(SmpManagerServices services, ICurrentUserProvid
         }
 
         await using var db = await services.CreateContextAsync(cancellationToken);
-        var users = await db.Users.AsNoTracking().Where(u => u.DeletionDateTime == null && u.UserName.ToLower() == normalizedUserName.ToLower()).ToListAsync(cancellationToken);
+        var users = await db.Users.AsNoTracking().Where(u => u.DeletionDateTime == null && (u.UserName == normalizedUserName || u.UserName.ToLower() == EF.Parameter(normalizedUserName).ToLower())).ToListAsync(cancellationToken);
         return OnlyMatch(users, users.FindAll(u => u.UserName == normalizedUserName));
     }
 
@@ -199,7 +212,7 @@ public sealed class SmpUserStore(SmpManagerServices services, ICurrentUserProvid
         }
 
         await using var db = await services.CreateContextAsync(cancellationToken);
-        var users = await db.Users.AsNoTracking().Where(u => u.DeletionDateTime == null && u.Email != null && u.Email.ToLower() == normalizedEmail.ToLower()).ToListAsync(cancellationToken);
+        var users = await db.Users.AsNoTracking().Where(u => u.DeletionDateTime == null && u.Email != null && (u.Email == normalizedEmail || u.Email.ToLower() == EF.Parameter(normalizedEmail).ToLower())).ToListAsync(cancellationToken);
         return OnlyMatch(users, users.FindAll(u => u.Email == normalizedEmail));
     }
 
@@ -296,6 +309,44 @@ public sealed class SmpUserStore(SmpManagerServices services, ICurrentUserProvid
 
     /// <inheritdoc/>
     public Task<int> GetAccessFailedCountAsync(SmpUser user, CancellationToken cancellationToken) => Task.FromResult(user.FailedLogins ?? 0);
+
+    /// <summary>
+    /// Counts a failed login, or starts again at 0, at once: failed logins at the same time, on any node, all count.
+    /// Locks the user out when the count reaches the maximum. <c>false</c> when the user is deleted.
+    /// </summary>
+    public async Task<bool> CountLoginAsync(SmpUser user, bool failed, int maxFailed, DateTimeOffset lockoutEnd, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await SmpUserGroups.LockAsync(db, cancellationToken);
+        if (await db.Users.SingleOrDefaultAsync(u => u.Id == user.Id && u.DeletionDateTime == null, cancellationToken) is not { } row)
+        {
+            return false;
+        }
+
+        var isCurrent = row.ConcurrencyStamp == user.ConcurrencyStamp;
+        row.FailedLogins = failed ? (row.FailedLogins ?? 0) + 1 : 0;
+        if (failed && row.FailedLogins >= maxFailed)
+        {
+            row.FailedLogins = 0;
+            row.LockoutEnd = lockoutEnd;
+        }
+
+        row.ConcurrencyStamp = NewStamp();
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(CancellationToken.None);
+
+        // a user that was changed elsewhere stays outdated: its next save must fail
+        user.FailedLogins = row.FailedLogins;
+        user.LockoutEnd = row.LockoutEnd;
+        if (isCurrent)
+        {
+            user.ConcurrencyStamp = row.ConcurrencyStamp;
+        }
+
+        return true;
+    }
 
     /// <summary>Always <c>true</c>: every user can be locked out.</summary>
     public Task<bool> GetLockoutEnabledAsync(SmpUser user, CancellationToken cancellationToken) => Task.FromResult(true);
@@ -548,7 +599,7 @@ public sealed class SmpUserStore(SmpManagerServices services, ICurrentUserProvid
 
     /// <summary>The login name must differ, in more than case, from those of all others; also of the deleted ones, which can come back.</summary>
     private async Task<IdentityError?> FindDuplicateAsync(SmpDbContext db, SmpUser user, CancellationToken cancellationToken)
-        => await db.Users.AnyAsync(u => u.Id != user.Id && u.UserName.ToLower() == user.UserName.ToLower(), cancellationToken) ? errors.DuplicateUserName(user.UserName)
+        => await db.Users.AnyAsync(u => u.Id != user.Id && (u.UserName == user.UserName || u.UserName.ToLower() == EF.Parameter(user.UserName).ToLower()), cancellationToken) ? errors.DuplicateUserName(user.UserName)
             : null;
 
     private IdentityError? FindInvalidValue(SmpUser user)

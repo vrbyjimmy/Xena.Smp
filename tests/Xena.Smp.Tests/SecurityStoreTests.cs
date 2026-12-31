@@ -298,6 +298,87 @@ public sealed class SecurityStoreTests : DatabaseTestBase
         });
     }
 
+    [TestMethod]
+    public async Task Lockout_CountsFailedLoginsAtTheSameTime()
+    {
+        var id = await CreateUserAsync("a");
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => WithUsersAsync(async users => Success(await users.AccessFailedAsync((await users.FindByIdAsync(id))!)))));
+        await WithUsersAsync(async users =>
+        {
+            var user = (await users.FindByIdAsync(id))!;
+            Assert.AreEqual(4, await users.GetAccessFailedCountAsync(user));
+            var outdated = (await users.FindByIdAsync(id))!;
+            Success(await users.AccessFailedAsync(user));
+            Assert.IsTrue(await users.IsLockedOutAsync(user));
+            user.FirstName = "x";
+            Success(await users.UpdateAsync(user));
+            Success(await users.ResetAccessFailedCountAsync(outdated));
+            outdated.FirstName = "y";
+            Assert.IsFalse((await users.UpdateAsync(outdated)).Succeeded);
+        });
+    }
+
+    [TestMethod]
+    [DataRow("İpek", null)]
+    [DataRow("Žofie", "C")]
+    [DataRow("Žofie", "C.UTF-8")]
+    public async Task UserName_ThatTheDatabaseLowersOtherwise_IsFoundAndTakenOnce(string name, string? characters)
+    {
+        await using var database = await TestDatabase.CreateAsync(characters: characters);
+        await using var scope = database.Services.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SmpUser>>();
+        Success(await users.CreateAsync(new SmpUser { UserName = name, Email = name }, Password));
+        Assert.IsNotNull(await users.FindByNameAsync(name));
+        Assert.IsNotNull(await users.FindByEmailAsync(name));
+        Assert.IsFalse((await users.CreateAsync(new SmpUser { UserName = name }, Password)).Succeeded);
+        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<SmpRole>>();
+        Success(await roles.CreateAsync(new SmpRole(name)));
+        Assert.IsNotNull(await roles.FindByNameAsync(name));
+        Assert.IsFalse((await roles.CreateAsync(new SmpRole(name))).Succeeded);
+    }
+
+    [TestMethod]
+    public async Task User_SavedAgain_WithFinerTimes_IsNoChange()
+    {
+        Db.Clock.Now = Db.Clock.Now.AddTicks(7);
+        await WithUsersAsync(async users =>
+        {
+            var user = new SmpUser { UserName = "a" };
+            Success(await users.CreateAsync(user, Password));
+            Success(await users.AddToRoleAsync(user, SmpRoles.Config));
+        });
+        Assert.AreEqual("NULL", (await Db.QueryAsync("SELECT lastmoddt FROM smp_secuser")).Single());
+        Assert.IsFalse((await Db.GetAuditAsync()).Any(a => a.Contains("set-all", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task Role_ChangedElsewhere_IsNotOverwritten()
+    {
+        await using var scope = Db.Services.CreateAsyncScope();
+        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<SmpRole>>();
+        Success(await roles.CreateAsync(new SmpRole("r")));
+        var first = (await roles.FindByNameAsync("r"))!;
+        var second = (await roles.FindByNameAsync("R"))!;
+        first.Description = "1";
+        Success(await roles.UpdateAsync(first));
+        first.Description = "2";
+        Success(await roles.UpdateAsync(first));
+        second.Description = "3";
+        Assert.AreEqual("ConcurrencyFailure", (await roles.UpdateAsync(second)).Errors.Single().Code);
+        Assert.IsFalse((await roles.DeleteAsync(second)).Succeeded);
+        Assert.AreEqual("2", (await roles.FindByNameAsync("r"))!.Description);
+        Success(await roles.DeleteAsync(first));
+    }
+
+    [TestMethod]
+    public async Task Role_IsGivenByThePredefinedGroupFirst()
+    {
+        var id = await CreateUserAsync("a");
+        await Db.ExecuteAsync("INSERT INTO smp_secusergroup (id, name, roleids) VALUES ('100', 'x', '[\"config\"]')");
+        await WithUsersAsync(async users => Success(await users.AddToRoleAsync((await users.FindByIdAsync(id))!, SmpRoles.Config)));
+        Assert.AreEqual("ugconfig", (await Db.QueryAsync("SELECT id FROM smp_secusergroup WHERE userids IS NOT NULL")).Single());
+    }
+
     // ---- two-factor logins
 
     [TestMethod]

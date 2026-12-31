@@ -78,6 +78,7 @@ public sealed class SmpRoleStore(SmpManagerServices services, ICurrentUserProvid
             {
                 await db.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(CancellationToken.None);
+                role.ConcurrencyStamp = db.Roles.Local.Single().ConcurrencyStamp;
             }
         }
 
@@ -100,7 +101,7 @@ public sealed class SmpRoleStore(SmpManagerServices services, ICurrentUserProvid
                 return errors.InvalidRoleName(role.Name);
             }
 
-            if (await db.Roles.AnyAsync(r => r.Id != role.Id && r.DeletionDateTime == null && r.Name.ToLower() == role.Name.ToLower(), cancellationToken))
+            if (await db.Roles.AnyAsync(r => r.Id != role.Id && r.DeletionDateTime == null && (r.Name == role.Name || r.Name.ToLower() == EF.Parameter(role.Name).ToLower()), cancellationToken))
             {
                 return errors.DuplicateRoleName(role.Name);
             }
@@ -114,11 +115,13 @@ public sealed class SmpRoleStore(SmpManagerServices services, ICurrentUserProvid
             return null;
         }
 
-        if (await db.Roles.SingleOrDefaultAsync(r => r.Id == role.Id && r.DeletionDateTime == null, cancellationToken) is not { } row)
+        if (await db.Roles.SingleOrDefaultAsync(r => r.Id == role.Id && r.DeletionDateTime == null, cancellationToken) is not { } row
+            || row.ConcurrencyStamp != role.ConcurrencyStamp)
         {
             return errors.ConcurrencyFailure();
         }
 
+        row.ConcurrencyStamp = Guid.NewGuid().ToString("N");
         if (type == AuditActionType.Delete)
         {
             row.DeletionDateTime = services.UtcNow;

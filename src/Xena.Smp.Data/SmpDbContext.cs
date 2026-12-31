@@ -356,6 +356,7 @@ public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options) : DbCon
 
         builder.Entity<SmpRole>(e =>
         {
+            e.Ignore(x => x.ConcurrencyStamp);
             SecurityObject(e, "smp_secrole");
             e.Property(x => x.Name).HasColumnName("name").HasMaxLength(255);
             e.Property(x => x.Description).HasColumnName("description");

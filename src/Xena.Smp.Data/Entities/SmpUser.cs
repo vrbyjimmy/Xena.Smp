@@ -108,6 +108,13 @@ public sealed class SmpRole : SecurityRow
 
     /// <summary>A description.</summary>
     public string? Description { get; set; }
+
+    /// <summary>Changes with every change of the role; <c>null</c> for a role that was never changed here.</summary>
+    public string? ConcurrencyStamp
+    {
+        get => SmpAttributes.Get(Attributes, SmpAttributes.ConcurrencyStamp);
+        set => Attributes = SmpAttributes.Set(Attributes, SmpAttributes.ConcurrencyStamp, value);
+    }
 }
 
 /// <summary>A change of another table that belongs to a change of a user.</summary>

@@ -16,7 +16,7 @@ public static class SmpAttributes
     /// <summary>User: changes with everything that ends the logins of the user (ASP.NET Core Identity).</summary>
     public const string SecurityStamp = "xena-security-stamp";
 
-    /// <summary>User: changes with every change of the user (ASP.NET Core Identity).</summary>
+    /// <summary>User, role: changes with every change of it (ASP.NET Core Identity).</summary>
     public const string ConcurrencyStamp = "xena-concurrency-stamp";
 
     /// <summary>User: the end of its lockout.</summary>

@@ -89,7 +89,7 @@ public sealed class SmpUserGroups(SmpManagerServices services, ICurrentUserProvi
             return await db.Roles.AsNoTracking().SingleOrDefaultAsync(r => r.Id == SmpRoles.AdministratorId && r.DeletionDateTime == null, cancellationToken);
         }
 
-        var roles = await db.Roles.AsNoTracking().Where(r => r.DeletionDateTime == null && r.Name.ToLower() == name.ToLower()).OrderBy(r => r.Id).ToListAsync(cancellationToken);
+        var roles = await db.Roles.AsNoTracking().Where(r => r.DeletionDateTime == null && (r.Name == name || r.Name.ToLower() == EF.Parameter(name).ToLower())).OrderBy(r => r.Id).ToListAsync(cancellationToken);
         return roles.Find(r => r.Name == name) ?? roles.FirstOrDefault();
     }
 
@@ -108,14 +108,15 @@ public sealed class SmpUserGroups(SmpManagerServices services, ICurrentUserProvi
 
     /// <summary>
     /// Adds the user to the group that stands for the role: "Administrators" for <see cref="SmpRoles.Administrator"/>,
-    /// else a group that has this role alone, so that the user gets no other one with it. Returns whether there is one.
+    /// else a group that has this role alone, a predefined one first, so that the user gets no other one with it. Returns whether there is one.
     /// </summary>
     internal static async Task<bool> AddToRoleAsync(SmpDbContext db, string userId, SmpRole role, DateTimeOffset now, string changedBy, CancellationToken cancellationToken)
     {
         var groups = await db.UserGroups.Where(g => g.DeletionDateTime == null).OrderBy(g => g.Id).ToListAsync(cancellationToken);
         var group = role.Id == SmpRoles.AdministratorId
             ? groups.Find(g => g.Id == AdministratorsId && SmpAttributes.ParseIds(g.RoleIds).Contains(role.Id, StringComparer.Ordinal))
-            : groups.Find(g => SmpAttributes.ParseIds(g.RoleIds) is [var only] && only == role.Id);
+            : groups.Where(g => SmpAttributes.ParseIds(g.RoleIds) is [var only] && only == role.Id)
+                .OrderBy(g => PredefinedGroups.Any(p => p.Id == g.Id) ? 0 : 1).FirstOrDefault();
         if (group is null)
         {
             return false;
