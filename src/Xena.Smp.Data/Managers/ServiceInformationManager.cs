@@ -516,6 +516,8 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         int changed;
         await using (var db = await services.CreateContextAsync(cancellationToken))
         {
+            // it changes any number of rows, and may wait for another bulk change before
+            db.Database.SetCommandTimeout(0);
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             await services.LockSharedEndpointDataAsync(db, cancellationToken);
             changed = await update(db, cancellationToken);

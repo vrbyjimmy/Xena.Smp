@@ -33,13 +33,44 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
     /// </summary>
     /// <exception cref="SmpConflictException">The service group exists already.</exception>
     /// <exception cref="SmpSmlException">The SML refused the participant.</exception>
-    public async Task<SmpServiceGroup> CreateAsync(
+    public Task<SmpServiceGroup> CreateAsync(
         string ownerId,
         ParticipantIdentifier participantId,
         string? extension = null,
         SgCustomPropertyList? customProperties = null,
         bool createInSml = false,
         CancellationToken cancellationToken = default)
+        => CreateCoreAsync(ownerId, participantId, extension, customProperties, null, createInSml, cancellationToken);
+
+    /// <summary>
+    /// Creates a service group with everything below it in one transaction, as <see cref="ReplaceAsync"/> replaces one:
+    /// when anything fails, nothing of it stays, the registration in the SML included.
+    /// </summary>
+    /// <exception cref="SmpConflictException">The service group exists already.</exception>
+    /// <exception cref="SmpSmlException">The SML refused the participant.</exception>
+    /// <exception cref="SmpBadRequestException">A value can not be saved.</exception>
+    public Task<SmpServiceGroup> CreateCompleteAsync(
+        SmpServiceGroup serviceGroup,
+        IEnumerable<SmpServiceInformation> serviceInformation,
+        IEnumerable<SmpRedirect> redirects,
+        SmpBusinessCard? businessCard,
+        bool createInSml = false,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(serviceGroup);
+        var content = Content.Of(serviceGroup.ParticipantId, serviceInformation, redirects, businessCard);
+        return CreateCoreAsync(
+            serviceGroup.OwnerId, serviceGroup.ParticipantId, serviceGroup.Extensions.ToJsonString(), serviceGroup.CustomProperties, content, createInSml, cancellationToken);
+    }
+
+    private async Task<SmpServiceGroup> CreateCoreAsync(
+        string ownerId,
+        ParticipantIdentifier participantId,
+        string? extension,
+        SgCustomPropertyList? customProperties,
+        Content? content,
+        bool createInSml,
+        CancellationToken cancellationToken)
     {
         var serviceGroup = new SmpServiceGroup(ownerId, participantId, extension, customProperties) { LastModified = services.UtcNow };
         var registered = false;
@@ -60,6 +91,12 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
                 registered = true;
             }
 
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            if (content is not null)
+            {
+                await services.LockForSavingEndpointsAsync(db, cancellationToken);
+            }
+
             db.ServiceGroups.Add(new ServiceGroupRow
             {
                 ParticipantScheme = participantId.Scheme,
@@ -69,7 +106,15 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
                 LastModified = serviceGroup.LastModified,
                 Ownerships = [new OwnershipRow { UserName = ownerId }],
             });
+            content?.AddTo(db);
+            if (content?.BusinessCard is not null)
+            {
+                // a card may be left from a service group that was deleted without it
+                await db.BusinessEntities.Where(x => x.ParticipantId == participantId.UriEncoded).ExecuteDeleteAsync(cancellationToken);
+            }
+
             await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
         }
         catch (Exception ex)
         {
@@ -95,6 +140,11 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
 
         await services.Auditor.AuditAsync(AuditActionType.Create, true, AuditObjectTypes.ServiceGroup, participantId.UriEncoded, ownerId, extension, createInSml);
         await services.NotifyAsync(l => l.ServiceGroupCreatedAsync(serviceGroup, createInSml));
+        if (content?.BusinessCard is { } card)
+        {
+            await services.NotifyAsync(l => l.BusinessCardSavedAsync(card, true));
+        }
+
         return serviceGroup;
     }
 
@@ -258,32 +308,8 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(serviceGroup);
-        ArgumentNullException.ThrowIfNull(serviceInformation);
-        ArgumentNullException.ThrowIfNull(redirects);
         var participantId = serviceGroup.ParticipantId;
-        var redirectOf = new Dictionary<DocumentTypeIdentifier, SmpRedirect>();
-        foreach (var redirect in redirects)
-        {
-            redirectOf[redirect.DocumentTypeId] = redirect;
-        }
-
-        var informationOf = new Dictionary<DocumentTypeIdentifier, SmpServiceInformation>();
-        foreach (var information in serviceInformation.Where(i => !redirectOf.ContainsKey(i.DocumentTypeId)))
-        {
-            informationOf[information.DocumentTypeId] = information;
-        }
-
-        if (redirectOf.Values.Any(r => r.ParticipantId != participantId) || informationOf.Values.Any(i => i.ParticipantId != participantId)
-            || (businessCard is not null && businessCard.ParticipantId != participantId))
-        {
-            throw new ArgumentException("The data is of another service group", nameof(serviceGroup));
-        }
-
-        if (businessCard is not null && BusinessCardManager.FindIncomplete(businessCard) is { } incomplete)
-        {
-            throw new SmpBadRequestException(incomplete);
-        }
-
+        var content = Content.Of(participantId, serviceInformation, redirects, businessCard);
         var id = participantId.UriEncoded;
         try
         {
@@ -299,14 +325,12 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             row.CustomProperties = SgCustomPropertyList.ToDatabaseString(serviceGroup.CustomProperties);
             row.LastModified = services.UtcNow;
             db.Ownerships.Add(new OwnershipRow { ParticipantScheme = participantId.Scheme, ParticipantValue = participantId.Value, UserName = serviceGroup.OwnerId });
-            db.ServiceMetadata.AddRange(informationOf.Values.Select(ServiceInformationManager.ToRow));
-            db.Redirects.AddRange(redirectOf.Values.Select(RedirectManager.ToRow));
             if (businessCard is not null)
             {
                 await db.BusinessEntities.Where(x => x.ParticipantId == id).ExecuteDeleteAsync(cancellationToken);
-                db.BusinessEntities.AddRange(businessCard.Entities.Select(e => BusinessCardManager.ToRow(id, e)));
             }
 
+            content.AddTo(db);
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
@@ -327,7 +351,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
         }
 
         await services.Auditor.AuditAsync(
-            AuditActionType.Modify, true, AuditObjectTypes.ServiceGroup, "replace", id, serviceGroup.OwnerId, informationOf.Count, redirectOf.Count, businessCard is not null);
+            AuditActionType.Modify, true, AuditObjectTypes.ServiceGroup, "replace", id, serviceGroup.OwnerId, content.ServiceInformation.Count, content.Redirects.Count, businessCard is not null);
         await services.NotifyAsync(l => l.ServiceGroupUpdatedAsync(participantId));
         if (businessCard is not null)
         {
@@ -520,4 +544,49 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Failed to undo the SML change of {ParticipantId}; the SML and this SMP differ now")]
     private static partial void LogUndoFailed(ILogger logger, Exception exception, string participantId);
+
+    /// <summary>What is below a service group: per document type one redirect or one service information, and the card.</summary>
+    private sealed record Content(IReadOnlyCollection<SmpServiceInformation> ServiceInformation, IReadOnlyCollection<SmpRedirect> Redirects, SmpBusinessCard? BusinessCard)
+    {
+        public static Content Of(
+            ParticipantIdentifier participantId, IEnumerable<SmpServiceInformation> serviceInformation, IEnumerable<SmpRedirect> redirects, SmpBusinessCard? businessCard)
+        {
+            ArgumentNullException.ThrowIfNull(serviceInformation);
+            ArgumentNullException.ThrowIfNull(redirects);
+            var redirectOf = new Dictionary<DocumentTypeIdentifier, SmpRedirect>();
+            foreach (var redirect in redirects)
+            {
+                redirectOf[redirect.DocumentTypeId] = redirect;
+            }
+
+            var informationOf = new Dictionary<DocumentTypeIdentifier, SmpServiceInformation>();
+            foreach (var information in serviceInformation.Where(i => !redirectOf.ContainsKey(i.DocumentTypeId)))
+            {
+                informationOf[information.DocumentTypeId] = information;
+            }
+
+            if (redirectOf.Values.Any(r => r.ParticipantId != participantId) || informationOf.Values.Any(i => i.ParticipantId != participantId)
+                || (businessCard is not null && businessCard.ParticipantId != participantId))
+            {
+                throw new ArgumentException("The data is of another service group", nameof(participantId));
+            }
+
+            if (businessCard is not null && BusinessCardManager.FindIncomplete(businessCard) is { } incomplete)
+            {
+                throw new SmpBadRequestException(incomplete);
+            }
+
+            return new Content(informationOf.Values, redirectOf.Values, businessCard);
+        }
+
+        public void AddTo(SmpDbContext db)
+        {
+            db.ServiceMetadata.AddRange(ServiceInformation.Select(ServiceInformationManager.ToRow));
+            db.Redirects.AddRange(Redirects.Select(RedirectManager.ToRow));
+            if (BusinessCard is not null)
+            {
+                db.BusinessEntities.AddRange(BusinessCard.Entities.Select(e => BusinessCardManager.ToRow(BusinessCard.ParticipantId.UriEncoded, e)));
+            }
+        }
+    }
 }

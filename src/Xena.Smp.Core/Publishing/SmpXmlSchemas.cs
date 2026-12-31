@@ -15,10 +15,13 @@ namespace Xena.Smp.Publishing;
 public static class SmpXmlSchemas
 {
     private const string ResourcePrefix = "Xena.Smp.Schemas/";
+
+    // a name table never forgets a name: a set is thrown away after documents of so many characters
+    private const long MaxCharactersPerSet = 8 * 1024 * 1024;
     private const string BaseUri = "xena-smp-schema:///";
 
     private static readonly Lazy<XmlSchemaSet> Set = new(Load);
-    private static readonly System.Collections.Concurrent.ConcurrentBag<XmlSchemaSet> Pool = [];
+    private static readonly System.Collections.Concurrent.ConcurrentBag<PooledSet> Pool = [];
 
     /// <summary>The compiled schema set of all specifications. Do not change it.</summary>
     public static XmlSchemaSet All => Set.Value;
@@ -33,14 +36,18 @@ public static class SmpXmlSchemas
         var errors = new List<string>();
 
         // a validation adds names to the name table of its set, which is not thread-safe: one set per running validation
-        var set = Pool.TryTake(out var pooled) ? pooled : Load();
+        var pooled = Pool.TryTake(out var free) ? free : new PooledSet(Load());
         try
         {
-            document.Validate(set, (_, e) => errors.Add(e.Message), addSchemaInfo: true);
+            document.Validate(pooled.Set, (_, e) => errors.Add(e.Message), addSchemaInfo: true);
         }
         finally
         {
-            Pool.Add(set);
+            pooled.Characters += CountCharacters(document);
+            if (pooled.Characters < MaxCharactersPerSet)
+            {
+                Pool.Add(pooled);
+            }
         }
 
         if (errors.Count == 0 && document.Root?.GetSchemaInfo()?.Validity != XmlSchemaValidity.Valid)
@@ -49,6 +56,27 @@ public static class SmpXmlSchemas
         }
 
         return errors;
+    }
+
+    // each name counts once: a document repeats its namespaces, the name table does not
+    private static long CountCharacters(XDocument document)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var count = 0L;
+        foreach (var element in document.Descendants())
+        {
+            names.Add(element.Name.LocalName);
+            names.Add(element.Name.NamespaceName);
+            count += element.Nodes().OfType<XText>().Sum(t => (long)t.Value.Length);
+            foreach (var attribute in element.Attributes())
+            {
+                names.Add(attribute.Name.LocalName);
+                names.Add(attribute.Name.NamespaceName);
+                names.Add(attribute.Value);
+            }
+        }
+
+        return count + names.Sum(n => (long)n.Length);
     }
 
     private static XmlSchemaSet Load()
@@ -95,5 +123,12 @@ public static class SmpXmlSchemas
 
             throw new XmlException($"The schema '{absoluteUri}' is not embedded");
         }
+    }
+
+    private sealed class PooledSet(XmlSchemaSet set)
+    {
+        public XmlSchemaSet Set => set;
+
+        public long Characters { get; set; }
     }
 }

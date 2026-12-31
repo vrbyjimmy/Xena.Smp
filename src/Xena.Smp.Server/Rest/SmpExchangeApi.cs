@@ -291,7 +291,7 @@ public sealed partial class SmpExchangeApi(
             // found now, not after the old data is deleted
             foreach (var info in imported.ServiceInformation)
             {
-                if (await serviceInformation.FindErrorAsync(info, ct) is { } error)
+                if ((FindEndpointError(info) ?? await serviceInformation.FindErrorAsync(info, ct)) is { } error)
                 {
                     report.Error(id, $"The Service Information of '{info.DocumentTypeId.UriEncoded}' can not be saved: {error}");
                 }
@@ -388,29 +388,24 @@ public sealed partial class SmpExchangeApi(
         {
             var sg = imported.ServiceGroup;
             var overwritten = toDelete.Contains(id);
-            if (!overwritten)
-            {
-                try
-                {
-                    await serviceGroups.CreateAsync(sg.OwnerId, sg.ParticipantId, sg.Extensions.ToJsonString(), sg.CustomProperties, true, ct);
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    report.Error(id, "Error creating the new Service Group: " + Reason(ex), "create-servicegroup");
-                    cardsToImport.Remove(id);
-                    continue;
-                }
-            }
 
-            // one transaction with everything below the service group: when it fails, the old data stays
+            // one transaction with everything below the service group: when it fails, the old data stays as it was, and
+            // nothing of a new one stays, so that the import can be repeated
             cardsToImport.Remove(id, out var card);
             try
             {
-                await serviceGroups.ReplaceAsync(sg, imported.ServiceInformation, imported.Redirects, card, ct);
+                if (overwritten)
+                {
+                    await serviceGroups.ReplaceAsync(sg, imported.ServiceInformation, imported.Redirects, card, ct);
+                }
+                else
+                {
+                    await serviceGroups.CreateCompleteAsync(sg, imported.ServiceInformation, imported.Redirects, card, true, ct);
+                }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                report.Error(id, (overwritten ? "Error overwriting the Service Group, it stays as it was: " : "Error saving the data of the new Service Group: ") + Reason(ex), "create-servicegroup");
+                report.Error(id, (overwritten ? "Error overwriting the Service Group, it stays as it was: " : "Error creating the new Service Group: ") + Reason(ex), "create-servicegroup");
                 continue;
             }
 
@@ -459,6 +454,30 @@ public sealed partial class SmpExchangeApi(
 
             report.Success(id, "Successfully created Business Card", "create-business-card");
         }
+    }
+
+    /// <summary>The checks of an endpoint by the PUT of the REST API: senders could not deliver to any other.</summary>
+    private static string? FindEndpointError(SmpServiceInformation info)
+    {
+        foreach (var endpoint in info.Processes.SelectMany(p => p.Endpoints))
+        {
+            if (!SmpBulkChangeApi.IsValidUrl(endpoint.EndpointReference))
+            {
+                return $"the endpoint reference URL '{endpoint.EndpointReference}' is missing or invalid";
+            }
+
+            if (string.IsNullOrWhiteSpace(endpoint.Certificate))
+            {
+                return "an endpoint has no certificate";
+            }
+
+            if (SmpBulkChangeApi.GetCertificateError(endpoint.Certificate) is { } error)
+            {
+                return "the certificate of an endpoint is invalid: " + error;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>What the report says: the reason of an unexpected failure is only in the log.</summary>

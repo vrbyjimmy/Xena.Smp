@@ -323,6 +323,67 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task Exchange_ImportRefusesEndpointsNobodyCanDeliverTo()
+    {
+        await CreateByApiAsync(Participant);
+        foreach (var (url, certificate) in new[] { ("", Certificate), ("ftp://x", Certificate), ("https://new.example.org", ""), ("https://new.example.org", "abc") })
+        {
+            var file = $"""
+                <smp-data version="1.0">
+                  <servicegroup ownerid="{UserId}">
+                    <participant scheme="{Participant.Scheme}" value="{Participant.Value}"/>
+                    <serviceinfo>
+                      <doctypeidentifier scheme="{Invoice.Scheme}" value="{Invoice.Value}"/>
+                      <process><processidentifier scheme="{Billing.Scheme}" value="{Billing.Value}"/>
+                        <endpoint transportprofile="peppol-transport-as4-v2_0" endpointref="{url}"><certificate>{certificate}</certificate></endpoint>
+                      </process>
+                    </serviceinfo>
+                  </servicegroup>
+                </smp-data>
+                """;
+            var result = await AsAdminAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName + "?overwrite-existing=true", file);
+            StringAssert.Contains(await result.Content.ReadAsStringAsync(), "can not be saved");
+            StringAssert.Contains(await Host.Client.GetStringAsync(Path(Participant, Invoice)), "https://ap.example.org/as4");
+        }
+    }
+
+    [TestMethod]
+    public async Task CreateCompleteServiceGroup_FailureLeavesNothing()
+    {
+        var groups = Host.Get<ServiceGroupManager>();
+        var redirect = new SmpRedirect(Participant, Invoice, "https://other.example.org/\0", null, null, null);
+        await Assert.ThrowsExactlyAsync<SmpBadRequestException>(() => groups.CreateCompleteAsync(new SmpServiceGroup(UserId, Participant), [], [redirect], null, true));
+        Assert.IsNull(await groups.GetAsync(Participant));
+        redirect = new SmpRedirect(Participant, Invoice, "https://other.example.org/", null, null, null);
+        await groups.CreateCompleteAsync(new SmpServiceGroup(UserId, Participant), [], [redirect], null, true);
+        Assert.IsNotNull(await Host.Get<RedirectManager>().GetAsync(Participant, Invoice));
+    }
+
+    [TestMethod]
+    public async Task EndpointLock_BulkChangeWaitsAndAPutIsAskedToComeBack()
+    {
+        await CreateByApiAsync(Participant);
+        await using var node = await SmpTestHost.StartAsync(Db.ConnectionString + ";Command Timeout=1");
+        await using var other = new Npgsql.NpgsqlConnection(Db.ConnectionString);
+        await other.OpenAsync();
+        await using var transaction = await other.BeginTransactionAsync();
+        await using var key = new Npgsql.NpgsqlCommand("SELECT pg_advisory_xact_lock(6369618612275998769)", other, transaction);
+        await key.ExecuteNonQueryAsync();
+
+        var manager = node.Get<ServiceInformationManager>();
+        var bulk = manager.UpdateAllEndpointUrlsAsync(null, "https://ap.example.org/as4", "https://new.example.org/as4");
+        var request = new HttpRequestMessage(HttpMethod.Put, Path(Participant, Invoice))
+        {
+            Content = new StringContent(ServiceMetadataXml(Participant, Invoice), System.Text.Encoding.UTF8, "application/xml"),
+        };
+        request.Headers.Authorization = Basic(UserName);
+        await AssertStatusAsync(HttpStatusCode.ServiceUnavailable, await node.Client.SendAsync(request));
+        Assert.IsFalse(bulk.IsCompleted);
+        await transaction.CommitAsync();
+        Assert.AreEqual(1, await bulk);
+    }
+
+    [TestMethod]
     public async Task ReplaceServiceGroup_FailureKeepsTheOldData()
     {
         await CreateByApiAsync(Participant);

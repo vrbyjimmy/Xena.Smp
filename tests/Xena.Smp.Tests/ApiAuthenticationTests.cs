@@ -13,6 +13,14 @@ namespace Xena.Smp.Tests;
 public sealed class ApiAuthenticationTests : ManagementApiTestBase
 {
     [TestMethod]
+    public async Task Basic_UserNameWithNulIsRefused()
+    {
+        var request = new HttpRequestMessage(HttpMethod.Put, "/" + Participant.UriEncoded) { Content = new StringContent("<a/>") };
+        request.Headers.Authorization = new("Basic", Convert.ToBase64String("a\0b:x"u8));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, await Host.Client.SendAsync(request));
+    }
+
+    [TestMethod]
     public async Task MissingOrMalformedHeader_Is403()
     {
         await AssertStatusAsync(HttpStatusCode.Forbidden, await SendAsync(HttpMethod.Put, Path(Participant), null, ServiceGroupXml(Participant)));

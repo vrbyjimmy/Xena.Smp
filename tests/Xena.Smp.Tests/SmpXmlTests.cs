@@ -34,6 +34,21 @@ public sealed class SmpXmlTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
+    public void Schemas_NamesOfDocumentsAreForgotten()
+    {
+        // 60 MB of ever new namespaces: a set that keeps them all would hold them for good
+        var before = GC.GetTotalMemory(true);
+        for (var i = 0; i < 30; i++)
+        {
+            var document = new XDocument(new XElement(XName.Get("ServiceGroup", "urn:x"), new XAttribute(XNamespace.Xmlns + "x", i + new string('n', 1024 * 1024))));
+            Assert.IsTrue(SmpXmlSchemas.Validate(document).Count > 0);
+        }
+
+        Assert.IsTrue(GC.GetTotalMemory(true) - before < 40 * 1024 * 1024);
+    }
+
+    [TestMethod]
     [DataRow(SmpRestType.Peppol)]
     [DataRow(SmpRestType.Bdxr1)]
     [DataRow(SmpRestType.Bdxr2)]

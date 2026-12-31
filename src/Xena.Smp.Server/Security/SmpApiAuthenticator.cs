@@ -127,7 +127,9 @@ public sealed partial class SmpApiAuthenticator(
         }
 
         var colon = decoded.IndexOf(':', StringComparison.Ordinal);
-        return colon <= 0 ? null : (decoded[..colon], decoded[(colon + 1)..]);
+
+        // no user has a name with NUL, which PostgreSQL refuses as a parameter
+        return colon <= 0 || decoded.IndexOf('\0', StringComparison.Ordinal) >= 0 ? null : (decoded[..colon], decoded[(colon + 1)..]);
     }
 
     private string Details(string message) => _options.Rest.AuthErrorDetails ? message : AuthFailedMessage;
