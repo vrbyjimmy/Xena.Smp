@@ -142,13 +142,13 @@ public sealed class SmlTests : PeppolNetworkTestBase
             if (!broken)
             {
                 broken = true;
-                await RenameAsync($"ALTER TABLE smp_settings RENAME TO gone; ALTER TABLE smp_service_group RENAME TO gone_group");
+                await RenameAsync($"ALTER TABLE smp_settings RENAME TO gone; ALTER TABLE smp_ownership RENAME TO gone_owner");
             }
         };
         await AssertStatusAsync(HttpStatusCode.InternalServerError, await PutServiceGroupAsync());
         CollectionAssert.AreEqual(new[] { "manageparticipantidentifier createIn", "manageparticipantidentifier deleteIn" }, Network.CallsSnapshot.ToArray());
         Assert.IsEmpty(Network.Participants);
-        await RenameAsync($"ALTER TABLE gone RENAME TO smp_settings; ALTER TABLE gone_group RENAME TO smp_service_group");
+        await RenameAsync($"ALTER TABLE gone RENAME TO smp_settings; ALTER TABLE gone_owner RENAME TO smp_ownership");
         await AssertStatusAsync(HttpStatusCode.OK, await PutServiceGroupAsync());
     }
 
@@ -163,17 +163,45 @@ public sealed class SmlTests : PeppolNetworkTestBase
         Assert.IsEmpty(Network.Participants);
         await AssertStatusAsync(HttpStatusCode.OK, await PutServiceGroupAsync());
 
+        // a deletion is not taken back, but the way on is told
         Network.LoseNextAnswer = true;
-        await AssertStatusAsync(HttpStatusCode.InternalServerError, await AsUserAsync(HttpMethod.Delete, Path(Participant)));
-        Assert.IsTrue(await ExistsAsync());
-        Assert.IsTrue(Network.Participants.ContainsKey(Id));
-
-        // no connection at all: nobody knows, and the way out is told
-        Network.Intercept = _ => throw new HttpRequestException("no route");
         response = await AsUserAsync(HttpMethod.Delete, Path(Participant));
+        await AssertStatusAsync(HttpStatusCode.InternalServerError, response);
         StringAssert.Contains(await response.Content.ReadAsStringAsync(), "delete-in-sml=false");
-        Network.Intercept = null;
-        await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Delete, Path(Participant)));
+        Assert.IsTrue(await ExistsAsync());
+        Assert.IsEmpty(Network.Participants);
+        await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Delete, Path(Participant) + "?delete-in-sml=false"));
+
+        // no connection at all, or an SML that may still be working on it: nobody knows
+        Network.Intercept = _ => throw new HttpRequestException("no route");
+        StringAssert.Contains(await (await PutServiceGroupAsync()).Content.ReadAsStringAsync(), "create-in-sml=false");
+        Network.Intercept = call => call.EndsWith("createIn", StringComparison.Ordinal) ? new HttpResponseMessage(HttpStatusCode.GatewayTimeout) : null;
+        StringAssert.Contains(await (await PutServiceGroupAsync()).Content.ReadAsStringAsync(), "create-in-sml=false");
+    }
+
+    /// <summary>The same call again on another node while the SML is slow: it must not take back what the first one did.</summary>
+    [TestMethod]
+    public async Task ServiceGroup_TwoCallsAtOnce_OnlyOneGoesToTheSml()
+    {
+        var node = await StartAsync(HostSettings, services: ConfigureHost);
+        foreach (var (method, body) in new[] { (HttpMethod.Put, ServiceGroupXml(Participant)), (HttpMethod.Delete, null) })
+        {
+            var reached = new TaskCompletionSource();
+            var release = new TaskCompletionSource();
+            Network.Before = _ =>
+            {
+                reached.TrySetResult();
+                return release.Task;
+            };
+            var first = AsUserAsync(method, Path(Participant), body);
+            await reached.Task;
+            await AssertStatusAsync(HttpStatusCode.Conflict, await SendAsync(method, Path(Participant), Basic(UserName), body, host: node));
+            release.SetResult();
+            await AssertStatusAsync(HttpStatusCode.OK, await first);
+        }
+
+        Assert.HasCount(2, Network.CallsSnapshot);
+        Assert.IsEmpty(Network.Participants);
     }
 
     [TestMethod]

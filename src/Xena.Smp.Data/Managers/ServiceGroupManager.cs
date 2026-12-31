@@ -77,6 +77,12 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
         try
         {
             await using var db = await services.CreateContextAsync(cancellationToken);
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            if (createInSml)
+            {
+                await LockForSmlAsync(db, participantId, cancellationToken);
+            }
+
             if (await db.ServiceGroups.Of(participantId).AnyAsync(cancellationToken))
             {
                 throw AlreadyExists(participantId);
@@ -90,7 +96,6 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
                 undo = await services.RegistrationHook.CreateServiceGroupAsync(participantId, cancellationToken);
             }
 
-            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             if (content is not null)
             {
                 // the import is no interactive call: it waits for a bulk change as long as that takes
@@ -371,6 +376,11 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
         {
             await using var db = await services.CreateContextAsync(cancellationToken);
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            if (deleteInSml)
+            {
+                await LockForSmlAsync(db, participantId, cancellationToken);
+            }
+
             await services.TouchExistingServiceGroupAsync(db, participantId, cancellationToken);
             if (deleteInSml)
             {
@@ -579,6 +589,18 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
     private static SmpNotFoundException NotFound(ParticipantIdentifier id) => new($"The service group with ID {id.UriEncoded} does not exist!");
 
     private static SmpConflictException AlreadyExists(ParticipantIdentifier id) => new($"The service group with ID {id.UriEncoded} already exists!");
+
+    /// <summary>
+    /// Until the end of the transaction no other call changes the participant in the SML: one that takes its own change
+    /// back would take back that of the other.
+    /// </summary>
+    private static async Task LockForSmlAsync(SmpDbContext db, ParticipantIdentifier participantId, CancellationToken cancellationToken)
+    {
+        if (!await SmpClusterLock.TryAcquireInTransactionAsync(db, SmpClusterLock.ParticipantMigration(participantId), cancellationToken))
+        {
+            throw new SmpConflictException($"Another call is changing the participant {participantId.UriEncoded} in the SML. Please try again later");
+        }
+    }
 
     private async Task UndoAsync(Func<Task> undo, ParticipantIdentifier participantId)
     {

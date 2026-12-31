@@ -106,7 +106,10 @@ public sealed partial class SmlRegistrationHook(SmlConnector connector, ILogger<
                 SmlErrorKind.NotFound when !create => $"The business {id} was not present in the SML and hence could not be deleted.",
                 _ => message,
             };
-            var hint = ex.Kind == SmlErrorKind.Communication && !await TryTakeBackAsync(UndoAsync, create, id)
+
+            // without an answer the SML may have done it, or may still do it. A creation is taken back; a deletion is not:
+            // that could register a participant that was never there, and the call can go on without the SML
+            var hint = ex.Kind == SmlErrorKind.Communication && !(create && await TryTakeBackAsync(UndoAsync, id))
                 ? $". It is not known whether the SML did it; if it did, repeat the call with '{(create ? "create" : "delete")}-in-sml=false'"
                 : string.Empty;
             throw new RegistrationHookException(reason + " - " + ex.Message + hint, ex);
@@ -121,22 +124,20 @@ public sealed partial class SmlRegistrationHook(SmlConnector connector, ILogger<
         LogDone(create ? "Created" : "Deleted", participantId.UriEncoded);
     }
 
-    /// <summary>After a call without an answer, which the SML may have done or not. Returns whether it is undone for sure.</summary>
-    private async Task<bool> TryTakeBackAsync(Func<Task> undo, bool create, string id)
+    /// <summary>
+    /// After a creation without an answer. Returns whether it is undone for sure: when the SML does not know the
+    /// participant, it may still be working on the creation.
+    /// </summary>
+    private async Task<bool> TryTakeBackAsync(Func<Task> undo, string id)
     {
         try
         {
             await undo();
             return true;
         }
-        catch (SmlException ex) when (create ? ex.Kind == SmlErrorKind.NotFound : ex.IsAlreadyRegistered)
-        {
-            // the SML did not do it
-            return true;
-        }
         catch (SmlException ex)
         {
-            LogFailed(ex, create ? "take back the creation of" : "take back the deletion of", id);
+            LogFailed(ex, "take back the creation of", id);
             return false;
         }
     }

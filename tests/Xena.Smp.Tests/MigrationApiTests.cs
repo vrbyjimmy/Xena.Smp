@@ -211,6 +211,29 @@ public sealed class MigrationApiTests : PeppolNetworkTestBase
         Assert.IsTrue(Network.CallsSnapshot[^1].StartsWith("DELETE", StringComparison.Ordinal));
     }
 
+    /// <summary>The participant moves while its card is being sent: the entry is deleted, but not taken over once more.</summary>
+    [TestMethod]
+    public async Task Directory_ParticipantMovesWhileItsCardIsSent()
+    {
+        await PutServiceGroupAsync();
+        await StartAsync();
+        var reached = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        Network.Before = _ =>
+        {
+            reached.TrySetResult();
+            return release.Task;
+        };
+        await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Put, "/businesscard/" + Escaped, CardXml));
+        await reached.Task;
+        await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Put, "/migration/outbound/finalize/" + Escaped));
+        release.SetResult();
+        await Host.Get<Server.SmpBackgroundWork>().StopAsync(CancellationToken.None);
+        var calls = Network.CallsSnapshot.Where(c => c.Contains("/indexer/", StringComparison.Ordinal)).Select(c => c.Split(' ')[0]).ToArray();
+        Assert.AreEqual("PUT", calls[0]);
+        Assert.IsTrue(calls.Length > 1 && calls.Skip(1).All(c => c == "DELETE"), string.Join(' ', calls));
+    }
+
     [TestMethod]
     public async Task Directory_OffOrBroken_ChangesStillWork()
     {

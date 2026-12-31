@@ -50,7 +50,10 @@ public sealed class SmpClusterLock : IAsyncDisposable
         _db = db;
     }
 
-    /// <summary>The key of the migration of a participant: two calls for one participant must not mix.</summary>
+    /// <summary>
+    /// The key of the calls that change where a participant is in the SML: its migration, and the creation and deletion
+    /// of its service group. Two of them must not mix.
+    /// </summary>
     public static long ParticipantMigration(ParticipantIdentifier participantId)
     {
         ArgumentNullException.ThrowIfNull(participantId);
@@ -79,6 +82,17 @@ public sealed class SmpClusterLock : IAsyncDisposable
 
         await db.DisposeAsync();
         return null;
+    }
+
+    /// <summary>
+    /// Takes the lock for the open transaction of a context, which gives it back with its end. Returns whether it was free.
+    /// </summary>
+    public static async Task<bool> TryAcquireInTransactionAsync(SmpDbContext db, long key, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        return db.Database.CurrentTransaction is null
+            ? throw new InvalidOperationException("There is no transaction")
+            : await db.Database.SqlQuery<bool>($"""SELECT pg_try_advisory_xact_lock({key}) AS "Value" """).SingleAsync(cancellationToken);
     }
 
     /// <summary>Waits for the lock.</summary>

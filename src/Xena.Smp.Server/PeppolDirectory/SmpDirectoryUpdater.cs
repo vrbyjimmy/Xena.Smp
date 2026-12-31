@@ -31,7 +31,7 @@ public sealed partial class SmpDirectoryUpdater(
 {
     private readonly SemaphoreSlim _slots = new(Math.Max(1, options.Value.Directory.Parallelism));
 
-    // the strongest of the changes that wait; a key without a waiting change is one being sent
+    // the last of the changes that wait, a deleted card before a saved one; a key without a waiting change is one being sent
     private readonly Dictionary<ParticipantIdentifier, Change?> _pending = [];
     private readonly Lock _lock = new();
 
@@ -73,7 +73,7 @@ public sealed partial class SmpDirectoryUpdater(
 
     /// <summary>
     /// Queues the participant, whose business card was deleted because another SMP has it now. The entry is only deleted,
-    /// not taken over first: the Directory refuses that when the other SMP has published its own card already.
+    /// not taken over first, which would make this SMP the owner of an entry that the other one may have made already.
     /// </summary>
     public Task MovedAsync(ParticipantIdentifier participantId) => QueueAsync(participantId, Change.Moved);
 
@@ -97,7 +97,7 @@ public sealed partial class SmpDirectoryUpdater(
         lock (_lock)
         {
             var isRunning = _pending.TryGetValue(participantId, out var waiting);
-            _pending[participantId] = waiting > change ? waiting : change;
+            _pending[participantId] = change == Change.Saved && waiting is not null ? waiting : change;
             if (isRunning)
             {
                 return;
@@ -181,7 +181,8 @@ public sealed partial class SmpDirectoryUpdater(
                 return;
             }
 
-            change = change == Change.Saved ? Change.Deleted : change;
+            // this SMP has just sent it, so it needs not take the entry over again, nor should it if the participant has moved
+            change = Change.Moved;
         }
     }
 
