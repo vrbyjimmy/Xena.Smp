@@ -80,7 +80,7 @@ public sealed class ParticipantMigrationManager(SmpManagerServices services)
         var query = Filter(db.ParticipantMigrations.AsNoTracking(), direction, state);
         if (QueryHelper.ContainsPattern(searchText) is { } pattern)
         {
-            query = query.Where(x => EF.Functions.ILike(x.ParticipantId, pattern) || EF.Functions.ILike(x.MigrationKey, pattern));
+            query = query.Where(x => EF.Functions.ILike(x.ParticipantId, pattern, QueryHelper.Escape) || EF.Functions.ILike(x.MigrationKey, pattern, QueryHelper.Escape));
         }
 
         var total = await query.LongCountAsync(cancellationToken);

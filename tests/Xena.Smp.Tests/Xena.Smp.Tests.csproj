@@ -9,6 +9,9 @@
     <PackageReference Include="MSTest.TestFramework" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Resources\*.txt" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Xena.Smp.Core\Xena.Smp.Core.csproj" />
     <ProjectReference Include="..\..\src\Xena.Smp.Data\Xena.Smp.Data.csproj" />
   </ItemGroup>

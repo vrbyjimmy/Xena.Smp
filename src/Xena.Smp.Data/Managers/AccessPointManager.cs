@@ -145,7 +145,7 @@ public sealed class AccessPointManager(SmpManagerServices services, ServiceInfor
         var query = db.AccessPoints.AsNoTracking();
         if (QueryHelper.ContainsPattern(searchText) is { } pattern)
         {
-            query = query.Where(x => EF.Functions.ILike(x.Name, pattern) || EF.Functions.ILike(x.EndpointReference!, pattern));
+            query = query.Where(x => EF.Functions.ILike(x.Name, pattern, QueryHelper.Escape) || EF.Functions.ILike(x.EndpointReference!, pattern, QueryHelper.Escape));
         }
 
         var total = await query.LongCountAsync(cancellationToken);

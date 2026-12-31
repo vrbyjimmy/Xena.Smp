@@ -81,6 +81,9 @@ public sealed partial class SmpManagerServices(
 /// <summary>Query helpers shared by the managers.</summary>
 internal static class QueryHelper
 {
+    /// <summary>The escape character of the patterns. It must be given to ILike: without it Npgsql turns escaping off.</summary>
+    public const string Escape = "\\";
+
     /// <summary>The LIKE pattern finding the text anywhere, or <c>null</c> for no search.</summary>
     public static string? ContainsPattern(string? searchText)
     {

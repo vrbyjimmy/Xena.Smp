@@ -130,7 +130,7 @@ public sealed class BusinessCardManager(SmpManagerServices services)
         var query = db.BusinessEntities.AsNoTracking();
         if (QueryHelper.ContainsPattern(searchText) is { } pattern)
         {
-            query = query.Where(x => EF.Functions.ILike(x.ParticipantId, pattern) || EF.Functions.ILike(x.Name!, pattern) || EF.Functions.ILike(x.Names!, pattern));
+            query = query.Where(x => EF.Functions.ILike(x.ParticipantId, pattern, QueryHelper.Escape) || EF.Functions.ILike(x.Name!, pattern, QueryHelper.Escape) || EF.Functions.ILike(x.Names!, pattern, QueryHelper.Escape));
         }
 
         var ids = query.Select(x => x.ParticipantId).Distinct();

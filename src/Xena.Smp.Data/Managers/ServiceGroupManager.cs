@@ -282,7 +282,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
         var query = db.ServiceGroups.AsNoTracking();
         if (QueryHelper.ContainsPattern(searchText) is { } pattern)
         {
-            query = query.Where(x => EF.Functions.ILike(x.ParticipantScheme + SmpIdentifierHelper.UrlSchemeValueSeparator + x.ParticipantValue, pattern));
+            query = query.Where(x => EF.Functions.ILike(x.ParticipantScheme + SmpIdentifierHelper.UrlSchemeValueSeparator + x.ParticipantValue, pattern, QueryHelper.Escape));
         }
 
         query = filter switch

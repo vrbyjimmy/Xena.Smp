@@ -143,9 +143,9 @@ public sealed class RedirectManager(SmpManagerServices services)
         if (QueryHelper.ContainsPattern(searchText) is { } pattern)
         {
             query = query.Where(x =>
-                EF.Functions.ILike(x.ParticipantScheme + SmpIdentifierHelper.UrlSchemeValueSeparator + x.ParticipantValue, pattern) ||
-                EF.Functions.ILike(x.DocumentTypeScheme + SmpIdentifierHelper.UrlSchemeValueSeparator + x.DocumentTypeValue, pattern) ||
-                EF.Functions.ILike(x.RedirectionUrl, pattern));
+                EF.Functions.ILike(x.ParticipantScheme + SmpIdentifierHelper.UrlSchemeValueSeparator + x.ParticipantValue, pattern, QueryHelper.Escape) ||
+                EF.Functions.ILike(x.DocumentTypeScheme + SmpIdentifierHelper.UrlSchemeValueSeparator + x.DocumentTypeValue, pattern, QueryHelper.Escape) ||
+                EF.Functions.ILike(x.RedirectionUrl, pattern, QueryHelper.Escape));
         }
 
         var total = await query.LongCountAsync(cancellationToken);
