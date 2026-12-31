@@ -13,6 +13,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using Xena.Smp.Data.Entities;
 using Xena.Smp.Data.Managers;
+using Xena.Smp.Data.Security;
 using Xena.Smp.Server.Rest;
 
 namespace Xena.Smp.Server.Security;
@@ -40,9 +41,9 @@ public sealed partial class SmpApiAuthenticator(
     /// <summary>The key of <see cref="HttpContext.Items"/> holding the <see cref="SmpApiUser"/> of the request.</summary>
     public const string UserItemKey = "Xena.Smp.ApiUser";
 
-    private static readonly SmpUser DummyUser = new();
+    private static readonly SmpUser DummyUser = new() { UserName = "-" };
 
-    private static readonly Lazy<string> DummyHash = new(() => new PasswordHasher<SmpUser>().HashPassword(DummyUser, Guid.NewGuid().ToString()));
+    private static readonly Lazy<string> DummyHash = new(() => new SmpPasswordHasher().HashPassword(DummyUser, Guid.NewGuid().ToString()));
 
     private readonly SmpServerOptions _options = options.Value;
 
@@ -206,7 +207,7 @@ public sealed partial class SmpApiAuthenticator(
         }
 
         var isAdministrator = await users.IsInRoleAsync(user, SmpRoles.Administrator);
-        return new SmpApiUser(user.Id, user.UserName ?? user.Id, isAdministrator);
+        return new SmpApiUser(user.Id, user.UserName, isAdministrator);
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "[REST API] Authentication of '{User}' failed: {Reason}")]

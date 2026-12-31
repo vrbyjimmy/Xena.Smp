@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Xena.Smp.Data.Entities;
 using Xena.Smp.Data.Managers;
+using Xena.Smp.Data.Security;
 using Xena.Smp.Domain;
 using Xena.Smp.Identifiers;
 using Xena.Smp.Publishing;

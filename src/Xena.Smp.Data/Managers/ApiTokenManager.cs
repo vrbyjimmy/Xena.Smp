@@ -1,40 +1,45 @@
 // Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+using System.Globalization;
 using System.Security.Cryptography;
-using System.Text;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Xena.Smp.Audit;
 using Xena.Smp.Data.Entities;
+using Xena.Smp.Data.Security;
+using Xena.Smp.Extensions;
 
 namespace Xena.Smp.Data.Managers;
-
-/// <summary>The roles of the users.</summary>
-public static class SmpRoles
-{
-    /// <summary>Administrators: manage Access Points, bulk changes, imports and exports of all service groups, users.</summary>
-    public const string Administrator = "Administrator";
-}
 
 /// <summary>An API token of a user, without its secret.</summary>
 public sealed record SmpApiToken(
     string Id,
     string UserId,
     string? Description,
-    DateTimeOffset CreationDateTime,
+    DateTimeOffset? CreationDateTime,
+    DateTimeOffset? NotBeforeDateTime,
     DateTimeOffset? ExpirationDateTime,
     DateTimeOffset? LastUsedDateTime,
     DateTimeOffset? RevocationDateTime)
 {
+    /// <summary>How much the clocks of the nodes may differ: a new token is valid at once on all of them.</summary>
+    public static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(1);
+
+    /// <summary>Whether the token was revoked; the time is not always known.</summary>
+    public bool Revoked { get; init; }
+
     /// <summary>Whether the token can be used at the time.</summary>
-    public bool IsValidAt(DateTimeOffset now) => RevocationDateTime is null && (ExpirationDateTime is null || ExpirationDateTime > now);
+    public bool IsValidAt(DateTimeOffset now)
+        => !Revoked && NotBeforeDateTime is { } start && start <= now + ClockSkew && (ExpirationDateTime is null || ExpirationDateTime > now);
 }
 
 /// <summary>
-/// The API tokens of the users (<c>smp_api_token</c>), used as Bearer tokens of the REST API. Only the SHA-256 hash of
-/// a token is stored: the token itself is shown once, when it is created.
+/// The API tokens of the users (<c>smp_secusertoken</c>), used as Bearer tokens of the REST API. Only the SHA-256 hash
+/// of a new token is stored: the token itself is shown once, when it is created. Tokens made by phoss-SMP, which stores
+/// the token itself, go on working.
 /// </summary>
-public sealed class ApiTokenManager(SmpManagerServices services)
+public sealed class ApiTokenManager(SmpManagerServices services, ICurrentUserProvider currentUser)
 {
     /// <summary>The start of every token, so that a leaked one can be recognized by secret scanners.</summary>
     public const string TokenPrefix = "xsmp_";
@@ -52,54 +57,72 @@ public sealed class ApiTokenManager(SmpManagerServices services)
     {
         ArgumentException.ThrowIfNullOrEmpty(userId);
         var secret = TokenPrefix + Base64Url(RandomNumberGenerator.GetBytes(32));
-        var row = new ApiTokenRow
+        var now = services.UtcNow;
+        var row = new UserTokenRow
         {
             Id = Guid.CreateVersion7().ToString(),
             UserId = userId,
-            TokenHash = Hash(secret),
+            AccessTokens = SmpAccessTokens.Create(secret, now, expirationDateTime),
             Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
-            CreationDateTime = services.UtcNow,
-            ExpirationDateTime = expirationDateTime,
+            CreationDateTime = now,
+            CreationUserId = SmpUserGroups.GetCurrentUserId(currentUser),
         };
         try
         {
             await using var db = await services.CreateContextAsync(cancellationToken);
-            if (!await db.Users.AnyAsync(u => u.Id == userId, cancellationToken))
+            if (!await db.Users.AnyAsync(u => u.Id == userId && u.DeletionDateTime == null, cancellationToken))
             {
                 throw new SmpNotFoundException($"The user '{userId}' does not exist");
             }
 
-            db.ApiTokens.Add(row);
+            db.UserTokens.Add(row);
             await db.SaveChangesAsync(cancellationToken);
         }
         catch (Exception ex) when (ex is not SmpServerException and not OperationCanceledException)
         {
             await services.Auditor.AuditAsync(AuditActionType.Create, false, AuditObjectTypes.ApiToken, row.Id, userId);
-            throw ex is DbUpdateException update && update.IsForeignKeyViolation()
-                ? new SmpNotFoundException($"The user '{userId}' does not exist")
-                : new SmpInternalErrorException("Failed to create the API token", ex);
+            throw new SmpInternalErrorException("Failed to create the API token", ex);
         }
 
         await services.Auditor.AuditAsync(AuditActionType.Create, true, AuditObjectTypes.ApiToken, row.Id, userId, row.Description);
         return (ToDomain(row), secret);
     }
 
-    /// <summary>Revokes a token; it stays listed. Returns whether it was valid before.</summary>
+    /// <summary>Revokes a token; it stays listed. Returns whether it was not revoked before.</summary>
     public async Task<bool> RevokeAsync(string id, CancellationToken cancellationToken = default)
     {
-        await using var db = await services.CreateContextAsync(cancellationToken);
-        var now = services.UtcNow;
-        var changed = await db.ApiTokens.Where(t => t.Id == id && t.RevocationDateTime == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevocationDateTime, now), cancellationToken) > 0;
-        await services.Auditor.AuditAsync(AuditActionType.Modify, changed, AuditObjectTypes.ApiToken, "revoke", id);
+        var changed = await ChangeAsync(
+            id,
+            row =>
+            {
+                var userId = SmpUserGroups.GetCurrentUserId(currentUser);
+                if (SmpAccessTokens.Revoke(row.AccessTokens, userId, services.UtcNow, "Revoked") is not { } revoked)
+                {
+                    return false;
+                }
+
+                row.AccessTokens = revoked;
+                row.LastModificationDateTime = services.UtcNow;
+                row.LastModificationUserId = userId;
+                return true;
+            },
+            cancellationToken);
+        await services.Auditor.AuditAsync(AuditActionType.Modify, changed, AuditObjectTypes.ApiToken, "revoke-access-token", id);
         return changed;
     }
 
-    /// <summary>Deletes a token. Returns whether it was there.</summary>
+    /// <summary>Marks a token as deleted, as phoss-SMP does; it is not listed any more. Returns whether it was there.</summary>
     public async Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default)
     {
-        await using var db = await services.CreateContextAsync(cancellationToken);
-        var deleted = await db.ApiTokens.Where(t => t.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
+        var deleted = await ChangeAsync(
+            id,
+            row =>
+            {
+                row.DeletionDateTime = services.UtcNow;
+                row.DeletionUserId = SmpUserGroups.GetCurrentUserId(currentUser);
+                return true;
+            },
+            cancellationToken);
         await services.Auditor.AuditAsync(AuditActionType.Delete, deleted, AuditObjectTypes.ApiToken, id);
         return deleted;
     }
@@ -113,7 +136,7 @@ public sealed class ApiTokenManager(SmpManagerServices services)
         }
 
         await using var db = await services.CreateContextAsync(cancellationToken);
-        var row = await db.ApiTokens.AsNoTracking().SingleOrDefaultAsync(t => t.Id == id, cancellationToken);
+        var row = await db.UserTokens.AsNoTracking().SingleOrDefaultAsync(t => t.Id == id && t.DeletionDateTime == null, cancellationToken);
         return row is null ? null : ToDomain(row);
     }
 
@@ -121,8 +144,8 @@ public sealed class ApiTokenManager(SmpManagerServices services)
     public async Task<IReadOnlyList<SmpApiToken>> GetAllOfUserAsync(string userId, CancellationToken cancellationToken = default)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
-        var rows = await db.ApiTokens.AsNoTracking().Where(t => t.UserId == userId).OrderByDescending(t => t.CreationDateTime).ThenByDescending(t => t.Id)
-            .ToListAsync(cancellationToken);
+        var rows = await db.UserTokens.AsNoTracking().Where(t => t.UserId == userId && t.DeletionDateTime == null)
+            .OrderByDescending(t => t.CreationDateTime).ThenByDescending(t => t.Id).ToListAsync(cancellationToken);
         return rows.ConvertAll(ToDomain);
     }
 
@@ -132,36 +155,71 @@ public sealed class ApiTokenManager(SmpManagerServices services)
     /// </summary>
     public async Task<SmpApiToken?> FindValidAsync(string? secret, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(secret) || secret.Length > 200)
+        // a stored hash is no token
+        if (string.IsNullOrEmpty(secret) || secret.Length > 200 || secret.Any(char.IsControl) || secret.StartsWith(SmpAccessTokens.HashMarker, StringComparison.Ordinal))
         {
             return null;
         }
 
-        var hash = Hash(secret);
+        var hash = SmpAccessTokens.Hash(secret);
+        var text = JsonSerializer.Serialize(secret, SmpJson.Options);
         await using var db = await services.CreateContextAsync(cancellationToken);
-        var row = await db.ApiTokens.AsNoTracking().SingleOrDefaultAsync(t => t.TokenHash == hash, cancellationToken);
+
+        // the database finds the text anywhere, which leaves out nearly all rows; the JSON decides
+        var rows = await db.UserTokens.AsNoTracking()
+            .Where(t => t.DeletionDateTime == null && t.AccessTokens != null && (t.AccessTokens.Contains(hash) || t.AccessTokens.Contains(text))).ToListAsync(cancellationToken);
         var now = services.UtcNow;
-        if (row is null || !ToDomain(row).IsValidAt(now))
+        var token = rows.Where(r => SmpAccessTokens.GetCurrent(r.AccessTokens) is { } current && SmpAccessTokens.IsOf(current.Token, secret))
+            .Select(ToDomain).FirstOrDefault(t => t.IsValidAt(now));
+        if (token is null || token.LastUsedDateTime > now - LastUsedResolution)
         {
-            return null;
+            return token;
         }
 
-        if (row.LastUsedDateTime is null || row.LastUsedDateTime < now - LastUsedResolution)
-        {
-            var before = now - LastUsedResolution;
-            await db.ApiTokens.Where(t => t.Id == row.Id && (t.LastUsedDateTime == null || t.LastUsedDateTime < before))
-                .ExecuteUpdateAsync(s => s.SetProperty(t => t.LastUsedDateTime, now), cancellationToken);
-            row.LastUsedDateTime = now;
-        }
-
-        return ToDomain(row);
+        await NoteUseAsync(db, token.Id, now, cancellationToken);
+        return token with { LastUsedDateTime = now };
     }
 
-    /// <summary>The stored hash of a token text: SHA-256, lower-case hex.</summary>
-    public static string Hash(string secret) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
+    private static async Task NoteUseAsync(SmpDbContext db, string id, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        // another call that has the row does the same or takes the token away: this one does not wait
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var rows = await db.UserTokens.FromSql($"SELECT * FROM smp_secusertoken WHERE id = {id} FOR UPDATE SKIP LOCKED").ToListAsync(cancellationToken);
+        foreach (var row in rows)
+        {
+            row.Attributes = SmpAttributes.Set(row.Attributes, SmpAttributes.LastUsed, now.ToString("O", CultureInfo.InvariantCulture));
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(CancellationToken.None);
+    }
 
     private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    private static SmpApiToken ToDomain(ApiTokenRow row)
-        => new(row.Id, row.UserId, row.Description, row.CreationDateTime, row.ExpirationDateTime, row.LastUsedDateTime, row.RevocationDateTime);
+    private static SmpApiToken ToDomain(UserTokenRow row)
+    {
+        var current = SmpAccessTokens.GetCurrent(row.AccessTokens);
+        DateTimeOffset? lastUsed = DateTimeOffset.TryParse(
+            SmpAttributes.Get(row.Attributes, SmpAttributes.LastUsed), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var used) ? used : null;
+        return new(row.Id, row.UserId, row.Description, row.CreationDateTime, current?.NotBefore, current?.NotAfter, lastUsed, current?.RevocationDateTime)
+        {
+            Revoked = current?.Revoked ?? false,
+        };
+    }
+
+    /// <summary>Changes a token that is not deleted, one change at a time. Returns whether it is there and was changed.</summary>
+    private async Task<bool> ChangeAsync(string id, Func<UserTokenRow, bool> change, CancellationToken cancellationToken)
+    {
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var rows = await db.UserTokens.FromSql($"SELECT * FROM smp_secusertoken WHERE id = {id} AND deletedt IS NULL FOR UPDATE").ToListAsync(cancellationToken);
+        if (rows.Count == 0 || !change(rows[0]))
+        {
+            return false;
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(CancellationToken.None);
+        return true;
+    }
 }

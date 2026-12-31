@@ -78,7 +78,7 @@ public sealed class ApiAuthenticationTests : ManagementApiTestBase
         Assert.IsNotNull(await Host.Get<ServiceGroupManager>().GetAsync(Participant));
 
         await using var db = await Db.OpenAsync();
-        Assert.IsFalse(db.Set<ApiTokenRow>().Any(x => x.TokenHash == secret), "only the hash of a token is stored");
+        Assert.IsFalse(db.UserTokens.Any(x => x.AccessTokens!.Contains(secret)), "only the hash of a token is stored");
     }
 
     [TestMethod]
@@ -100,7 +100,15 @@ public sealed class ApiAuthenticationTests : ManagementApiTestBase
     [TestMethod]
     public async Task TwoFactorUser_NeedsAToken()
     {
-        var id = await CreateUserAsync(Host, "totp@example.org", change: u => u.TwoFactorEnabled = true);
+        var id = await CreateUserAsync(Host, "totp@example.org");
+        await using (var scope = Host.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<SmpUser>>();
+            var user = (await users.FindByIdAsync(id))!;
+            Assert.IsTrue((await users.ResetAuthenticatorKeyAsync(user)).Succeeded);
+            Assert.IsTrue((await users.SetTwoFactorEnabledAsync(user, true)).Succeeded);
+        }
+
         await AssertStatusAsync(HttpStatusCode.Forbidden, await SendAsync(HttpMethod.Put, Path(Participant), Basic("totp@example.org"), ServiceGroupXml(Participant)));
         var (_, secret) = await Host.Get<ApiTokenManager>().CreateAsync(id, "ci");
         await AssertStatusAsync(HttpStatusCode.OK, await SendAsync(HttpMethod.Put, Path(Participant), Bearer(secret), ServiceGroupXml(Participant)));

@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xena.Smp.Audit;
 using Xena.Smp.Data.Managers;
+using Xena.Smp.Data.Security;
 using Xena.Smp.Domain;
 using Xena.Smp.Hooks;
 using Npgsql;
@@ -46,6 +47,8 @@ public static class SmpDataServiceCollectionExtensions
         services.TryAddSingleton<SmlInfoManager>();
         services.TryAddSingleton<LongRunningJobManager>();
         services.TryAddSingleton<SettingsManager>();
+        services.TryAddSingleton<ApiTokenManager>();
+        services.TryAddSingleton<SmpUserGroups>();
         services.TryAddSingleton<SmpDatabaseInitializer>();
         return services;
     }

@@ -1,7 +1,9 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xena.Smp.Data;
+using Xena.Smp.Data.Security;
 using Xena.Smp.Domain;
 using Xena.Smp.Hooks;
 using Xena.Smp.Identifiers;
@@ -26,12 +28,15 @@ internal sealed class TestDatabase : IAsyncDisposable
             ? bouncer
             : "Host=localhost;Port=6432;Username=postgres;Password=postgres";
         ConnectionString = new NpgsqlConnectionStringBuilder(pgBouncer) { Database = _name }.ConnectionString;
-        Services = new ServiceCollection()
+        var services = new ServiceCollection()
             .AddSingleton<TimeProvider>(Clock)
             .AddSingleton<IRegistrationHook>(Hook)
             .AddSingleton<ISmpChangeListener>(Listener)
-            .AddSmpData(ConnectionString)
-            .BuildServiceProvider();
+            .AddLogging()
+            .AddSmpData(ConnectionString);
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddSmpIdentity();
+        Services = services.BuildServiceProvider();
     }
 
     public string ConnectionString { get; }
@@ -65,6 +70,31 @@ internal sealed class TestDatabase : IAsyncDisposable
         => Services.GetRequiredService<T>();
 
     public Task<SmpDbContext> OpenAsync() => Get<IDbContextFactory<SmpDbContext>>().CreateDbContextAsync();
+
+    /// <summary>Runs SQL as another program would.</summary>
+    public async Task ExecuteAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>The first column of a query as text.</summary>
+    public async Task<List<string>> QueryAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        var values = new List<string>();
+        while (await reader.ReadAsync())
+        {
+            values.Add(reader.IsDBNull(0) ? "NULL" : Convert.ToString(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture)!);
+        }
+
+        return values;
+    }
 
     /// <summary>The actions of the audit trail in order, a failed one with a leading "!".</summary>
     public async Task<List<string>> GetAuditAsync()

@@ -85,6 +85,31 @@ public sealed class AccessPointManagerTests : DatabaseTestBase
         => await Assert.ThrowsExactlyAsync<SmpBadRequestException>(() => AccessPoints.CreateAsync(name, null, null));
 
     [TestMethod]
+    public async Task Endpoint_OfAMissingAccessPoint_IsRefused()
+    {
+        await ServiceGroups.CreateAsync(Owner, P1);
+        var accessPoint = new SmpAccessPoint("missing", "x", "https://ap.example.org", "cert");
+        await Assert.ThrowsExactlyAsync<SmpNotFoundException>(() => ServiceInformation.MergeAsync(Info(P1, Invoice, Using(accessPoint))));
+        Assert.IsNull(await ServiceInformation.GetAsync(P1, Invoice));
+    }
+
+    [TestMethod]
+    public async Task Delete_WhileEndpointsStartUsingIt_LeavesNoneWithoutIt()
+    {
+        await ServiceGroups.CreateAsync(Owner, P1);
+        for (var i = 0; i < 5; i++)
+        {
+            var accessPoint = await AccessPoints.CreateAsync("ap" + i, "https://ap.example.org", "cert");
+            var save = Task.Run(() => ServiceInformation.MergeAsync(Info(P1, Invoice, Using(accessPoint))));
+            var delete = Task.Run(() => AccessPoints.DeleteAsync(accessPoint.Id));
+            await Task.WhenAll(save.ContinueWith(_ => { }, TaskScheduler.Default), delete.ContinueWith(_ => { }, TaskScheduler.Default));
+            Assert.AreNotEqual(save.IsCompletedSuccessfully, delete.IsCompletedSuccessfully, "exactly one of them succeeds");
+        }
+
+        Assert.AreEqual("0", (await Db.QueryAsync("SELECT count(*) FROM smp_endpoint e WHERE accesspointid IS NOT NULL AND NOT EXISTS (SELECT FROM smp_access_point a WHERE a.id = e.accesspointid)")).Single());
+    }
+
+    [TestMethod]
     public async Task Delete_InUse_IsRefused()
     {
         var accessPoint = await AccessPoints.CreateAsync("Main", "http://ap", "MIIC");

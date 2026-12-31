@@ -3,7 +3,6 @@
 // the fork), Copyright Philip Helger and contributors, licensed under the Apache License, Version 2.0 (see LICENSE).
 
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
-using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
@@ -13,9 +12,10 @@ namespace Xena.Smp.Data;
 
 /// <summary>
 /// The database of the SMP. The SMP tables keep the names, columns and keys of the PostgreSQL schema of phoss-SMP, so
-/// that a database of phoss-SMP can be taken over; users, roles and two-factor logins are those of ASP.NET Core Identity.
+/// that a database of phoss-SMP can be taken over; that includes users, roles, tokens and two-factor logins, which ASP.NET
+/// Core Identity reaches through the stores in <see cref="Security"/>.
 /// </summary>
-public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options) : IdentityDbContext<SmpUser, SmpRole, string>(options), IDataProtectionKeyContext
+public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options) : DbContext(options), IDataProtectionKeyContext
 {
     /// <summary>Service groups (<c>smp_service_group</c>).</summary>
     public DbSet<ServiceGroupRow> ServiceGroups => Set<ServiceGroupRow>();
@@ -65,8 +65,23 @@ public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options) : Ident
     /// <summary>Long running jobs (<c>smp_long_running_job</c>).</summary>
     public DbSet<LongRunningJobRow> LongRunningJobs => Set<LongRunningJobRow>();
 
-    /// <summary>API tokens of users (<c>smp_api_token</c>).</summary>
-    public DbSet<ApiTokenRow> ApiTokens => Set<ApiTokenRow>();
+    /// <summary>Users (<c>smp_secuser</c>), the deleted ones included.</summary>
+    public DbSet<SmpUser> Users => Set<SmpUser>();
+
+    /// <summary>Roles (<c>smp_secrole</c>), the deleted ones included.</summary>
+    public DbSet<SmpRole> Roles => Set<SmpRole>();
+
+    /// <summary>Groups of users (<c>smp_secusergroup</c>), the deleted ones included.</summary>
+    public DbSet<UserGroupRow> UserGroups => Set<UserGroupRow>();
+
+    /// <summary>API tokens of users (<c>smp_secusertoken</c>), the deleted ones included.</summary>
+    public DbSet<UserTokenRow> UserTokens => Set<UserTokenRow>();
+
+    /// <summary>Two-factor logins of users (<c>smp_sectotp</c>).</summary>
+    public DbSet<UserTotpRow> UserTotps => Set<UserTotpRow>();
+
+    /// <summary>Settings of users (<c>smp_secusersetting</c>).</summary>
+    public DbSet<UserSettingRow> UserSettings => Set<UserSettingRow>();
 
     /// <summary>
     /// The ASP.NET Core Data Protection keys (<c>smp_data_protection_key</c>), shared by all nodes so that cookies and
@@ -85,7 +100,8 @@ public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options) : Ident
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
-        ConfigureIdentity(builder);
+        ConfigureDataProtection(builder);
+        ConfigureSecurity(builder);
 
         builder.Entity<ServiceGroupRow>(e =>
         {
@@ -140,7 +156,7 @@ public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options) : Ident
         {
             e.ToTable("smp_endpoint");
             e.HasKey(x => x.Id).HasName("smp_endpoint_pkey");
-            e.Property(x => x.Id).HasColumnName("id").HasMaxLength(45);
+            e.Property(x => x.Id).HasColumnName("id").HasMaxLength(45).HasDefaultValue(string.Empty).ValueGeneratedNever();
             Participant(e.Property(x => x.ParticipantScheme), e.Property(x => x.ParticipantValue));
             DocumentType(e.Property(x => x.DocumentTypeScheme), e.Property(x => x.DocumentTypeValue));
             Process(e.Property(x => x.ProcessScheme), e.Property(x => x.ProcessValue));
@@ -160,8 +176,10 @@ public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options) : Ident
                 .HasDatabaseName("ix_smp_endpoint_process");
             e.HasIndex(x => x.TransportProfile).HasDatabaseName("ix_smp_endpoint_tprofile");
             e.HasIndex(x => x.AccessPointId).HasDatabaseName("ix_smp_endpoint_accesspointid");
+
+            // the fork has no foreign key here: AccessPointManager and the managers saving endpoints keep them consistent
             e.HasOne(x => x.AccessPoint).WithMany().HasForeignKey(x => x.AccessPointId)
-                .HasConstraintName("fk_smp_endpoint_accesspointid").OnDelete(DeleteBehavior.Restrict);
+                .OnDelete(DeleteBehavior.NoAction).ExcludeForeignKeyFromMigrations();
         });
 
         builder.Entity<RedirectRow>(e =>
@@ -298,42 +316,120 @@ public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options) : Ident
             e.Property(x => x.JobType).HasColumnName("job_type").HasMaxLength(100);
             e.HasIndex(x => x.JobType).HasDatabaseName("ix_smp_long_running_job_jt");
         });
-
-        builder.Entity<ApiTokenRow>(e =>
-        {
-            e.ToTable("smp_api_token");
-            e.HasKey(x => x.Id).HasName("smp_api_token_pkey");
-            e.Property(x => x.Id).HasColumnName("id").HasMaxLength(45);
-            e.Property(x => x.UserId).HasColumnName("userid").HasMaxLength(450);
-            e.Property(x => x.TokenHash).HasColumnName("tokenhash").HasMaxLength(128);
-            e.Property(x => x.Description).HasColumnName("description");
-            e.Property(x => x.CreationDateTime).HasColumnName("creationdt");
-            e.Property(x => x.ExpirationDateTime).HasColumnName("expirationdt");
-            e.Property(x => x.LastUsedDateTime).HasColumnName("lastusedt");
-            e.Property(x => x.RevocationDateTime).HasColumnName("revocationdt");
-            e.HasIndex(x => x.TokenHash).IsUnique().HasDatabaseName("ux_smp_api_token_tokenhash");
-            e.HasIndex(x => x.UserId).HasDatabaseName("ix_smp_api_token_userid");
-            e.HasOne(x => x.User).WithMany(x => x.ApiTokens).HasForeignKey(x => x.UserId)
-                .HasConstraintName("fk_smp_api_token_userid").OnDelete(DeleteBehavior.Cascade);
-        });
     }
 
-    private static void ConfigureIdentity(ModelBuilder builder)
-    {
-        builder.Entity<DataProtectionKey>(e =>
+    private static void ConfigureDataProtection(ModelBuilder builder)
+        => builder.Entity<DataProtectionKey>(e =>
         {
             e.ToTable("smp_data_protection_key");
+            e.HasKey(x => x.Id).HasName("smp_data_protection_key_pkey");
             e.Property(x => x.Id).HasColumnName("id");
             e.Property(x => x.FriendlyName).HasColumnName("friendlyname");
             e.Property(x => x.Xml).HasColumnName("xml");
         });
 
+    private static void ConfigureSecurity(ModelBuilder builder)
+    {
         builder.Entity<SmpUser>(e =>
         {
-            e.Property(x => x.FirstName).HasMaxLength(256);
-            e.Property(x => x.LastName).HasMaxLength(256);
-            e.Property(x => x.Locale).HasMaxLength(20);
+            SecurityObject(e, "smp_secuser");
+            e.Property(x => x.UserName).HasColumnName("loginname").HasMaxLength(200);
+            e.Property(x => x.Email).HasColumnName("email").HasMaxLength(200);
+            e.Property(x => x.PasswordAlgorithm).HasColumnName("pwalgo").HasMaxLength(100);
+            e.Property(x => x.PasswordSalt).HasColumnName("pwsalt");
+            e.Property(x => x.PasswordHashValue).HasColumnName("pwhash");
+            e.Property(x => x.FirstName).HasColumnName("firstname");
+            e.Property(x => x.LastName).HasColumnName("lastname");
+            e.Property(x => x.Description).HasColumnName("description");
+            e.Property(x => x.Locale).HasColumnName("locale").HasMaxLength(20);
+            e.Property(x => x.LastLoginDateTime).HasColumnName("lastlogindt");
+            e.Property(x => x.LoginCount).HasColumnName("logincount");
+            e.Property(x => x.FailedLogins).HasColumnName("failedlogins");
+            e.Property(x => x.Disabled).HasColumnName("disabled");
+            e.Ignore(x => x.PasswordHash);
+            e.Ignore(x => x.SecurityStamp);
+            e.Ignore(x => x.ConcurrencyStamp);
+            e.Ignore(x => x.LockoutEnd);
+            e.HasIndex(x => x.UserName).HasDatabaseName("ix_smp_secuser_loginname");
+            e.HasIndex(x => x.Email).HasDatabaseName("ix_smp_secuser_email");
         });
+
+        builder.Entity<SmpRole>(e =>
+        {
+            SecurityObject(e, "smp_secrole");
+            e.Property(x => x.Name).HasColumnName("name").HasMaxLength(255);
+            e.Property(x => x.Description).HasColumnName("description");
+        });
+
+        builder.Entity<UserGroupRow>(e =>
+        {
+            SecurityObject(e, "smp_secusergroup");
+            e.Property(x => x.Name).HasColumnName("name").HasMaxLength(255);
+            e.Property(x => x.Description).HasColumnName("description");
+            e.Property(x => x.UserIds).HasColumnName("userids");
+            e.Property(x => x.RoleIds).HasColumnName("roleids");
+        });
+
+        builder.Entity<UserTokenRow>(e =>
+        {
+            SecurityObject(e, "smp_secusertoken");
+            e.Property(x => x.AccessTokens).HasColumnName("accesstokens");
+            e.Property(x => x.UserId).HasColumnName("userid").HasMaxLength(45);
+            e.Property(x => x.Description).HasColumnName("description");
+            e.HasIndex(x => x.UserId).HasDatabaseName("ix_smp_secusertoken_userid");
+        });
+
+        builder.Entity<UserTotpRow>(e =>
+        {
+            e.ToTable("smp_sectotp");
+            e.HasKey(x => x.UserId).HasName("smp_sectotp_pkey");
+            e.Property(x => x.UserId).HasColumnName("userid").HasMaxLength(45);
+            e.Property(x => x.Secret).HasColumnName("secret").HasMaxLength(128);
+            e.Property(x => x.Enabled).HasColumnName("enabled");
+            e.Property(x => x.RegistrationDateTime).HasColumnName("regdt");
+            e.Property(x => x.LastUsedTimeSlot).HasColumnName("lastslot");
+            e.Property(x => x.RecoveryCodes).HasColumnName("reccodes").HasMaxLength(4000);
+            e.Property(x => x.ConfirmationDateTime).HasColumnName("confdt");
+        });
+
+        builder.Entity<UserSettingRow>(e =>
+        {
+            e.ToTable("smp_secusersetting");
+            e.HasKey(x => new { x.UserId, x.Key }).HasName("smp_secusersetting_pkey");
+            e.Property(x => x.UserId).HasColumnName("userid").HasMaxLength(45);
+            e.Property(x => x.Key).HasColumnName("settingkey").HasMaxLength(255);
+            e.Property(x => x.Value).HasColumnName("settingvalue");
+            e.Property(x => x.LastModificationDateTime).HasColumnName("lastmoddt");
+            e.Property(x => x.LastModificationUserId).HasColumnName("lastmoduserid").HasMaxLength(45);
+        });
+
+        builder.Entity<TomcatSessionRow>(e =>
+        {
+            e.ToTable("tomcat_sessions");
+            e.HasKey(x => x.SessionId).HasName("tomcat_sessions_pkey");
+            e.Property(x => x.SessionId).HasColumnName("session_id").HasMaxLength(100);
+            e.Property(x => x.ValidSession).HasColumnName("valid_session").HasColumnType("character(1)").HasDefaultValue("1");
+            e.Property(x => x.MaxInactive).HasColumnName("max_inactive");
+            e.Property(x => x.LastAccess).HasColumnName("last_access");
+            e.Property(x => x.AppName).HasColumnName("app_name").HasMaxLength(255);
+            e.Property(x => x.SessionData).HasColumnName("session_data");
+            e.HasIndex(x => x.AppName).HasDatabaseName("idx_app_name");
+        });
+    }
+
+    private static void SecurityObject<T>(EntityTypeBuilder<T> e, string table)
+        where T : SecurityRow
+    {
+        e.ToTable(table);
+        e.HasKey(x => x.Id).HasName(table + "_pkey");
+        e.Property(x => x.Id).HasColumnName("id").HasMaxLength(45).ValueGeneratedNever();
+        e.Property(x => x.CreationDateTime).HasColumnName("creationdt");
+        e.Property(x => x.CreationUserId).HasColumnName("creationuserid").HasMaxLength(45);
+        e.Property(x => x.LastModificationDateTime).HasColumnName("lastmoddt");
+        e.Property(x => x.LastModificationUserId).HasColumnName("lastmoduserid").HasMaxLength(45);
+        e.Property(x => x.DeletionDateTime).HasColumnName("deletedt");
+        e.Property(x => x.DeletionUserId).HasColumnName("deleteuserid").HasMaxLength(45);
+        e.Property(x => x.Attributes).HasColumnName("attrs");
     }
 
     private static void Participant(PropertyBuilder<string> scheme, PropertyBuilder<string> value)

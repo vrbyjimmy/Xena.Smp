@@ -99,6 +99,11 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
                 throw new ArgumentException("The changed service information is of another service group or document type", nameof(change));
             }
 
+            if (!await HasAllAccessPointsAsync(db, [serviceInformation], cancellationToken))
+            {
+                throw new SmpNotFoundException("An Access Point referenced by an endpoint does not exist");
+            }
+
             created = await db.ServiceMetadata.Of(participantId).Of(documentTypeId).ExecuteDeleteAsync(cancellationToken) == 0;
             db.ServiceMetadata.Add(ToRow(serviceInformation));
             await db.SaveChangesAsync(cancellationToken);
@@ -119,7 +124,6 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
 
             throw ex switch
             {
-                _ when ex.IsForeignKeyViolation() => new SmpNotFoundException("An Access Point referenced by an endpoint does not exist"),
                 _ when ex.IsInvalidValue() => new SmpBadRequestException("A value of the service information is too long or has an invalid character", ex),
                 _ => new SmpInternalErrorException($"Failed to save the service information '{id}'", ex),
             };
@@ -622,6 +626,17 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
             Endpoints = [.. p.Endpoints.Select(ToRow)],
         })],
     };
+
+    /// <summary>
+    /// Whether every Access Point the endpoints use exists. Asked under
+    /// <see cref="SmpManagerServices.LockForSavingEndpointsAsync"/>, which keeps them until the end of the transaction:
+    /// the database has no foreign key for them, as in phoss-SMP.
+    /// </summary>
+    internal static async Task<bool> HasAllAccessPointsAsync(SmpDbContext db, IEnumerable<SmpServiceInformation> serviceInformation, CancellationToken cancellationToken)
+    {
+        var ids = serviceInformation.SelectMany(i => i.AllEndpoints).Select(e => e.AccessPointId).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+        return ids.Length == 0 || await db.AccessPoints.CountAsync(a => ids.Contains(a.Id), cancellationToken) == ids.Length;
+    }
 
     private static EndpointRow ToRow(SmpEndpoint endpoint) => new()
     {
