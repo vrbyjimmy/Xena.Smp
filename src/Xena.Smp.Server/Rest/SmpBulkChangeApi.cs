@@ -59,9 +59,11 @@ public sealed partial class SmpBulkChangeApi(
             _ => PrepareCertificate(body),
         };
 
+        // before the lock: an invalid value throws, and the lock would stay
+        var wait = SmpRestIo.GetBoolParameter(context, ParamWait, false);
         var clusterLock = await SmpClusterLock.TryAcquireAsync(contextFactory, lockKey, ct)
             ?? throw new SmpServiceUnavailableException($"Another bulk change of the {description} is already running. Please try again later");
-        if (SmpRestIo.GetBoolParameter(context, ParamWait, false))
+        if (wait)
         {
             int changed;
             await using (clusterLock)

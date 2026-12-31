@@ -291,6 +291,20 @@ public sealed partial class SmpExchangeApi(
                 report.Error(id, $"The Service Group with ID '{id}' is already contained in the file. Will overwrite the previous definition.");
             }
 
+            // a document type has either one redirect or one service information (phoss-SMP can hold both)
+            var redirectOf = imported.Redirects.GroupBy(r => r.DocumentTypeId).ToDictionary(g => g.Key, g => g.Last());
+            var informationOf = imported.ServiceInformation.Where(i => !redirectOf.ContainsKey(i.DocumentTypeId)).GroupBy(i => i.DocumentTypeId).ToDictionary(g => g.Key, g => g.Last());
+            foreach (var info in imported.ServiceInformation.Where(i => informationOf.GetValueOrDefault(i.DocumentTypeId) != i))
+            {
+                report.Warning(id, $"A Service Information of '{info.DocumentTypeId.UriEncoded}' is ignored because the file has {(redirectOf.ContainsKey(info.DocumentTypeId) ? "a Redirect" : "a later Service Information")} of the same document type");
+            }
+
+            foreach (var redirect in imported.Redirects.Where(r => redirectOf[r.DocumentTypeId] != r))
+            {
+                report.Warning(id, $"A Redirect of '{redirect.DocumentTypeId.UriEncoded}' is ignored because the file has a later Redirect of the same document type");
+            }
+
+            imported = imported with { ServiceInformation = [.. informationOf.Values], Redirects = [.. redirectOf.Values] };
             toImport[id] = imported;
             if (contained)
             {

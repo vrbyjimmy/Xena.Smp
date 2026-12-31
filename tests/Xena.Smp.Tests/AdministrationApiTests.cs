@@ -505,6 +505,14 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task BulkChange_InvalidWaitLeavesNoLock()
+    {
+        const string body = """{"oldURL":"https://ap.example.org/as4","newURL":"https://new.example.org"}""";
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await AsAdminAsync(HttpMethod.Post, "/endpoints/url/bulk-change?wait=ture", body, "application/json"));
+        await AssertStatusAsync(HttpStatusCode.OK, await AsAdminAsync(HttpMethod.Post, "/endpoints/url/bulk-change?wait=true", body, "application/json"));
+    }
+
+    [TestMethod]
     public async Task BulkChange_RefusesAnUnclearServiceGroup()
     {
         foreach (var id in new[] { "\"\"", "\" \"", "5", "null" })
@@ -543,7 +551,11 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
               </servicegroup>
             </smp-data>
             """;
-        await AssertStatusAsync(HttpStatusCode.OK, await AsAdminAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName, file));
+        using var result = await AsAdminAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName, file);
+        await AssertStatusAsync(HttpStatusCode.OK, result);
+        var report = await result.Content.ReadAsStringAsync();
+        StringAssert.Contains(report, "is ignored because the file has a Redirect");
+        Assert.DoesNotContain("Successfully created Service Information", report);
         Assert.IsNull(await Host.Get<ServiceInformationManager>().GetAsync(Participant, Invoice));
         Assert.IsNotNull(await Host.Get<RedirectManager>().GetAsync(Participant, Invoice));
         await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Delete, Path(Participant, Invoice)));
