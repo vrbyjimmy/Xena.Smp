@@ -1,0 +1,16 @@
+Xena.Smp
+Copyright 2026 Jakub Vrbata
+
+Xena.Smp is a .NET port of phoss-SMP, the Service Metadata Publisher of Philip Helger
+(https://github.com/phax/phoss-smp), Copyright 2014-2026 Philip Helger and contributors
+(www.helger.com), together with the Access Point extension of the fork
+https://github.com/vrbyjimmy/phoss-smp. The port changes the code of phoss-SMP: it is written
+in C# on ASP.NET Core, keeps its data in PostgreSQL through Entity Framework Core only, and has
+an administration application of its own written in Vue 3 and TypeScript.
+
+Licences
+- The files ported from phoss-smp-backend (the core library of phoss-SMP, licensed under the
+  Mozilla Public License 2.0) remain under the Mozilla Public License 2.0 (see LICENSE-MPL-2.0);
+  each such file says so in its header.
+- Everything else is licensed under the Apache License, Version 2.0 (see LICENSE), as the other
+  projects of phoss-SMP are.
