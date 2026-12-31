@@ -45,4 +45,7 @@ public interface ISmpChangeListener
     /// The URL or certificate of endpoints of many service groups changed at once (an Access Point or a bulk change).
     /// </summary>
     Task EndpointsChangedAsync() => Task.CompletedTask;
+
+    /// <summary>The runtime settings were changed.</summary>
+    Task SettingsChangedAsync() => Task.CompletedTask;
 }

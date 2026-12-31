@@ -1,0 +1,232 @@
+using System.Security.Cryptography.X509Certificates;
+using System.Xml;
+using System.Xml.Linq;
+using System.Xml.Schema;
+using Xena.Smp.Identifiers;
+using Xena.Smp.Publishing;
+
+namespace Xena.Smp.Tests;
+
+[TestClass]
+public sealed class SmpXmlTests
+{
+    private static readonly Lazy<XmlSchemaSet> Schemas = new(LoadSchemas);
+
+    internal static readonly ParticipantIdentifier Participant = new("iso6523-actorid-upis", "9915:xml");
+    internal static readonly DocumentTypeIdentifier Invoice = new("busdox-docid-qns", "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2::Invoice##urn:cen.eu:en16931:2017::2.1");
+    internal static readonly DocumentTypeIdentifier Redirected = new("busdox-docid-qns", "urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2::CreditNote##urn:cen.eu:en16931:2017::2.1");
+
+    internal static SmpPublicParticipant CreateParticipant()
+    {
+        var certificate = Convert.ToBase64String(TestKeys.Rsa.RawData);
+        var endpoint = new SmpPublicEndpoint(
+            "peppol-transport-as4-v2_0", "https://ap.example.org/as4", false, null,
+            new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero), null, certificate,
+            "Test & <service>", "mailto:support@example.org", "https://example.org/info", null);
+        var info = new SmpPublicServiceInformation(Invoice.Scheme, Invoice.Value, null, [new SmpPublicProcess("cenbii-procid-ubl", "urn:fdc:peppol.eu:2017:poacc:billing:01:1.0", null, [endpoint])]);
+        var redirect = new SmpPublicRedirect(Redirected.Scheme, Redirected.Value, "https://other-smp.example.org/iso6523-actorid-upis%3A%3A9915%3Axml", "CN=Other SMP", certificate, null);
+        var card = new SmpPublicBusinessCard([new SmpPublicBusinessEntity(
+            [new SmpPublicBusinessName("Xena s.r.o.", "cs"), new SmpPublicBusinessName("Xena Ltd.", null)],
+            "CZ", "Praha", [new SmpPublicBusinessIdentifier("VAT", "CZ12345678")], ["https://example.org"],
+            [new SmpPublicBusinessContact("Support", "Jan", "+420 123", "jan@example.org")],
+            "More", new DateOnly(2026, 12, 31))]);
+        return new SmpPublicParticipant(Participant.Scheme, Participant.Value, null, DateTimeOffset.UtcNow, [info], [redirect], card);
+    }
+
+    [TestMethod]
+    [DataRow(SmpRestType.Peppol)]
+    [DataRow(SmpRestType.Bdxr1)]
+    [DataRow(SmpRestType.Bdxr2)]
+    public void ServiceGroup_IsValid(SmpRestType type)
+    {
+        var participant = CreateParticipant();
+        var document = SmpXmlWriter.ServiceGroup(type, participant, d => "https://smp.example.org/" + SmpUrlCoder.EncodeIdentifier(participant.ParticipantId) + "/services/" + SmpUrlCoder.EncodeIdentifier(d));
+        Validate(document);
+        var text = document.ToString();
+        Assert.Contains("9915:xml", text);
+        if (type != SmpRestType.Bdxr2)
+        {
+            // the redirect is referenced too
+            Assert.Contains(SmpUrlCoder.EncodeIdentifier(Redirected), text);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(SmpRestType.Peppol)]
+    [DataRow(SmpRestType.Bdxr1)]
+    [DataRow(SmpRestType.Bdxr2)]
+    public void ServiceMetadata_SignedIsValid(SmpRestType type)
+    {
+        var participant = CreateParticipant();
+        foreach (var documentType in new[] { Invoice, Redirected })
+        {
+            var document = SmpXmlWriter.ServiceMetadata(type, participant, documentType);
+            Assert.IsNotNull(document);
+            var bytes = new SmpXmlSigner(TestKeys.Rsa).SignToBytes(document, type);
+            Validate(XDocument.Parse(System.Text.Encoding.UTF8.GetString(bytes)));
+            Assert.IsTrue(SmpXmlSigner.Verify(bytes, out var signer));
+            Assert.AreEqual(TestKeys.Rsa.Thumbprint, signer!.Thumbprint);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(SmpRestType.Peppol)]
+    [DataRow(SmpRestType.Bdxr1)]
+    [DataRow(SmpRestType.Bdxr2)]
+    public void ServiceMetadata_WithoutOptionalDataIsValid(SmpRestType type)
+    {
+        var endpoint = new SmpPublicEndpoint("peppol-transport-as4-v2_0", "https://ap.example.org/as4", false, null, null, null, null, null, null, null, null);
+        var info = new SmpPublicServiceInformation(Invoice.Scheme, Invoice.Value, null, [new SmpPublicProcess("cenbii-procid-ubl", "urn:p", null, [endpoint])]);
+        var redirect = new SmpPublicRedirect(Redirected.Scheme, Redirected.Value, "https://other.example.org/a+b/x%20y", null, null, null);
+        var participant = new SmpPublicParticipant(Participant.Scheme, Participant.Value, null, null, [info], [redirect], null);
+        foreach (var documentType in new[] { Invoice, Redirected })
+        {
+            var document = SmpXmlWriter.ServiceMetadata(type, participant, documentType)!;
+            Validate(XDocument.Parse(System.Text.Encoding.UTF8.GetString(new SmpXmlSigner(TestKeys.Rsa).SignToBytes(document, type))));
+        }
+
+        // a plus of the path stays a plus, a space is %20
+        Assert.Contains("https://other.example.org/a%2Bb/x%20y", SmpXmlWriter.ServiceMetadata(SmpRestType.Peppol, participant, Redirected)!.ToString());
+    }
+
+    [TestMethod]
+    [DataRow(SmpRestType.Peppol)]
+    [DataRow(SmpRestType.Bdxr1)]
+    [DataRow(SmpRestType.Bdxr2)]
+    public void Extensions_WithAndWithoutContentAreValid(SmpRestType type)
+    {
+        const string extensions = "[{\"ID\":\"no-content\",\"Reason\":\"only metadata\"},{\"ID\":\"with\",\"Any\":\"<x:a xmlns:x=\\\"urn:x\\\">1</x:a>\"}]";
+        var participant = CreateParticipant() with { Extension = extensions };
+        var document = SmpXmlWriter.ServiceGroup(type, participant, _ => "https://smp.example.org/x");
+        Validate(document);
+        Assert.AreEqual(0, document.Descendants().Count(e => e.Value == "only metadata"), "an extension without content is left out");
+
+        // Peppol has room for the content of the first extension only (as phoss-SMP)
+        Assert.AreEqual(type == SmpRestType.Peppol ? 0 : 1, document.Descendants(XName.Get("a", "urn:x")).Count());
+    }
+
+    [TestMethod]
+    public void Signature_OfAPartOnlyIsRefused()
+    {
+        var xml = new XmlDocument { PreserveWhitespace = true };
+        xml.LoadXml("<root><part Id=\"x\">signed</part><other>changeable</other></root>");
+        var signed = new System.Security.Cryptography.Xml.SignedXml(xml) { SigningKey = TestKeys.Rsa.GetRSAPrivateKey() };
+        signed.AddReference(new System.Security.Cryptography.Xml.Reference("#x") { DigestMethod = System.Security.Cryptography.Xml.SignedXml.XmlDsigSHA256Url });
+        signed.SignedInfo!.SignatureMethod = System.Security.Cryptography.Xml.SignedXml.XmlDsigRSASHA256Url;
+        var keyInfo = new System.Security.Cryptography.Xml.KeyInfo();
+        keyInfo.AddClause(new System.Security.Cryptography.Xml.KeyInfoX509Data(TestKeys.Rsa));
+        signed.KeyInfo = keyInfo;
+        signed.ComputeSignature();
+        xml.DocumentElement!.AppendChild(xml.ImportNode(signed.GetXml(), true));
+        Assert.IsFalse(SmpXmlSigner.Verify(System.Text.Encoding.UTF8.GetBytes(xml.OuterXml), out _));
+    }
+
+    [TestMethod]
+    public void ServiceMetadata_OfUnknownDocumentTypeIsNull()
+        => Assert.IsNull(SmpXmlWriter.ServiceMetadata(SmpRestType.Peppol, CreateParticipant(), new DocumentTypeIdentifier("busdox-docid-qns", "unknown")));
+
+    [TestMethod]
+    public void ServiceMetadata_Peppol_HasExpectedContent()
+    {
+        var document = SmpXmlWriter.ServiceMetadata(SmpRestType.Peppol, CreateParticipant(), Invoice)!;
+        XNamespace smp = "http://busdox.org/serviceMetadata/publishing/1.0/";
+        XNamespace wsa = "http://www.w3.org/2005/08/addressing";
+        var endpoint = document.Descendants(smp + "Endpoint").Single();
+        Assert.AreEqual("peppol-transport-as4-v2_0", endpoint.Attribute("transportProfile")?.Value);
+        Assert.AreEqual("https://ap.example.org/as4", endpoint.Element(wsa + "EndpointReference")?.Element(wsa + "Address")?.Value);
+        Assert.AreEqual("2026-01-01T00:00:00Z", endpoint.Element(smp + "ServiceActivationDate")?.Value);
+        Assert.AreEqual("Test & <service>", endpoint.Element(smp + "ServiceDescription")?.Value);
+        var redirect = SmpXmlWriter.ServiceMetadata(SmpRestType.Peppol, CreateParticipant(), Redirected)!;
+        Assert.AreEqual("CN=Other SMP", redirect.Descendants(smp + "CertificateUID").Single().Value);
+    }
+
+    [TestMethod]
+    [DataRow(SmpRestType.Peppol)]
+    [DataRow(SmpRestType.Bdxr1)]
+    public void CompleteServiceGroup_IsValid(SmpRestType type)
+    {
+        var participant = CreateParticipant();
+        Validate(SmpXmlWriter.CompleteServiceGroup(type, participant, d => "https://smp.example.org/x/services/" + SmpUrlCoder.EncodeIdentifier(d)));
+    }
+
+    [TestMethod]
+    public void CompleteServiceGroup_NotInBdxr2()
+        => Assert.ThrowsExactly<NotSupportedException>(() => SmpXmlWriter.CompleteServiceGroup(SmpRestType.Bdxr2, CreateParticipant(), _ => "x"));
+
+    [TestMethod]
+    public void BusinessCard_IsValid()
+    {
+        var participant = CreateParticipant();
+        Validate(SmpXmlWriter.BusinessCard(participant.ParticipantId, participant.BusinessCard!));
+    }
+
+    [TestMethod]
+    [DataRow(SmpRestType.Peppol)]
+    [DataRow(SmpRestType.Bdxr1)]
+    public void ServiceGroupReferenceList_IsValid(SmpRestType type)
+        => Validate(SmpXmlWriter.ServiceGroupReferenceList(type, ["https://smp.example.org/a", "https://smp.example.org/b"]));
+
+    [TestMethod]
+    public void Signature_OfEcKeyVerifies()
+    {
+        var document = SmpXmlWriter.ServiceMetadata(SmpRestType.Bdxr2, CreateParticipant(), Invoice)!;
+        var signer = new SmpXmlSigner(TestKeys.Ec);
+        Assert.AreEqual(SmpXmlSigner.EcdsaSha256Url, signer.SignatureMethod);
+        var bytes = signer.SignToBytes(document, SmpRestType.Bdxr2);
+        Assert.IsTrue(SmpXmlSigner.Verify(bytes, out _));
+        Assert.Contains(SmpXmlSigner.C14N11Url, System.Text.Encoding.UTF8.GetString(bytes));
+    }
+
+    [TestMethod]
+    public void Signature_OfChangedDocumentFails()
+    {
+        var document = SmpXmlWriter.ServiceMetadata(SmpRestType.Peppol, CreateParticipant(), Invoice)!;
+        var text = System.Text.Encoding.UTF8.GetString(new SmpXmlSigner(TestKeys.Rsa).SignToBytes(document, SmpRestType.Peppol));
+        var changed = text.Replace("https://ap.example.org/as4", "https://evil.example.org/as4", StringComparison.Ordinal);
+        Assert.IsFalse(SmpXmlSigner.Verify(System.Text.Encoding.UTF8.GetBytes(changed), out _));
+    }
+
+    [TestMethod]
+    public void Signature_KeyInfoHasRfc2253SubjectName()
+    {
+        var signer = new SmpXmlSigner(TestKeys.Rsa);
+        Assert.AreEqual("CN=Xena SMP Test RSA,O=Xena,C=CZ", signer.SubjectName);
+    }
+
+    [TestMethod]
+    public void Helpers_FormatCertificates()
+    {
+        var base64 = Convert.ToBase64String(TestKeys.Rsa.RawData);
+        var pem = "-----BEGIN CERTIFICATE-----\n" + base64 + "\n-----END CERTIFICATE-----\n";
+        Assert.AreEqual(base64, SmpXmlWriter.GetWithoutPemHeader(pem));
+        Assert.IsTrue(SmpXmlWriter.GetRfc1421CompliantString(base64)!.Split('\n').All(l => l.Length <= 64));
+        CollectionAssert.AreEqual(TestKeys.Rsa.RawData, SmpXmlWriter.DecodeCertificateBytes(pem));
+    }
+
+    internal static void Validate(XDocument document)
+    {
+        var errors = new List<string>();
+        document.Validate(Schemas.Value, (_, e) => errors.Add(e.Severity + ": " + e.Message), addSchemaInfo: true);
+        Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors) + Environment.NewLine + document);
+
+        // an element of no known schema is only a warning: make sure the document was really validated
+        Assert.AreEqual(XmlSchemaValidity.Valid, document.Root!.GetSchemaInfo()?.Validity, document.Root!.Name.ToString());
+    }
+
+    private static XmlSchemaSet LoadSchemas()
+    {
+        var directory = Path.Combine(AppContext.BaseDirectory, "Resources", "Schemas");
+        var set = new XmlSchemaSet { XmlResolver = new XmlUrlResolver() };
+        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Parse, XmlResolver = null };
+        foreach (var file in Directory.GetFiles(directory, "*.xsd", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "common" + Path.DirectorySeparatorChar, StringComparison.Ordinal)))
+        {
+            // the common files of OASIS BDXR SMP 2 come in by their schemaLocation
+            using var reader = XmlReader.Create(file, settings);
+            set.Add(null, reader);
+        }
+
+        set.Compile();
+        return set;
+    }
+}

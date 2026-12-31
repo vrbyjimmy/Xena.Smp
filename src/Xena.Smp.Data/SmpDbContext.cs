@@ -2,6 +2,7 @@
 // The tables follow the PostgreSQL schema of phoss-smp-backend-sql (Flyway V1-V42 and the Access Point migration of
 // the fork), Copyright Philip Helger and contributors, licensed under the Apache License, Version 2.0 (see LICENSE).
 
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -14,7 +15,7 @@ namespace Xena.Smp.Data;
 /// The database of the SMP. The SMP tables keep the names, columns and keys of the PostgreSQL schema of phoss-SMP, so
 /// that a database of phoss-SMP can be taken over; users, roles and two-factor logins are those of ASP.NET Core Identity.
 /// </summary>
-public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options) : IdentityDbContext<SmpUser, SmpRole, string>(options)
+public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options) : IdentityDbContext<SmpUser, SmpRole, string>(options), IDataProtectionKeyContext
 {
     /// <summary>Service groups (<c>smp_service_group</c>).</summary>
     public DbSet<ServiceGroupRow> ServiceGroups => Set<ServiceGroupRow>();
@@ -66,6 +67,12 @@ public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options) : Ident
 
     /// <summary>API tokens of users (<c>smp_api_token</c>).</summary>
     public DbSet<ApiTokenRow> ApiTokens => Set<ApiTokenRow>();
+
+    /// <summary>
+    /// The ASP.NET Core Data Protection keys (<c>smp_data_protection_key</c>), shared by all nodes so that cookies and
+    /// two-factor logins made by one node are valid on every other node.
+    /// </summary>
+    public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     /// <inheritdoc/>
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
@@ -313,6 +320,14 @@ public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options) : Ident
 
     private static void ConfigureIdentity(ModelBuilder builder)
     {
+        builder.Entity<DataProtectionKey>(e =>
+        {
+            e.ToTable("smp_data_protection_key");
+            e.Property(x => x.Id).HasColumnName("id");
+            e.Property(x => x.FriendlyName).HasColumnName("friendlyname");
+            e.Property(x => x.Xml).HasColumnName("xml");
+        });
+
         builder.Entity<SmpUser>(e =>
         {
             e.Property(x => x.FirstName).HasMaxLength(256);

@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Xena.Smp.Core/Xena.Smp.Core.csproj" />
     <Project Path="src/Xena.Smp.Data/Xena.Smp.Data.csproj" />
+    <Project Path="src/Xena.Smp.Server/Xena.Smp.Server.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Xena.Smp.Tests/Xena.Smp.Tests.csproj" />

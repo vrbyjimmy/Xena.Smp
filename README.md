@@ -6,7 +6,7 @@
 
 An SMP tells the senders of an eDelivery network where a participant receives documents: which document types and processes it supports, the URL of its access point and the certificate to encrypt for.
 
-> **The port is in progress.** The domain model, the PostgreSQL storage and its managers are done. The server, its REST API and the administration are not there yet, see [Status](#status). Do not run it as an SMP yet.
+> **The port is in progress.** The storage, the public read REST API with signed responses and the multi-node cache are done. Writing the data (REST API and administration) is not there yet, see [Status](#status). Do not run it as an SMP yet.
 
 ---
 
@@ -15,7 +15,7 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 *   **PostgreSQL only, through Entity Framework Core.** phoss-SMP can keep its data in XML files, MongoDB or five SQL databases; Xena.Smp has one storage. The tables and columns are those of phoss-SMP on PostgreSQL, so that an existing database can be taken over (planned).
 *   **Access Points as records of their own.** An endpoint can reference an Access Point instead of keeping a URL and a certificate itself. A new certificate or URL is then changed once and holds for every participant. This extension comes from the [fork of phoss-SMP](https://github.com/vrbyjimmy/phoss-smp).
 *   **ASP.NET Core Identity** for the users of the administration, with two-factor authentication (TOTP), and tokens for the REST API.
-*   **Several nodes** (planned): any number of servers on one database, with a distributed cache on [FusionCache](https://github.com/ZiggyCreatures/FusionCache) and [Garnet](https://github.com/microsoft/garnet).
+*   **Several nodes**: any number of servers on one database, with a distributed cache on [FusionCache](https://github.com/ZiggyCreatures/FusionCache) and [Garnet](https://github.com/microsoft/garnet).
 *   **Administration in Vue 3 and TypeScript** (planned).
 
 ## Status
@@ -24,8 +24,9 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | --- | --- |
 | Domain model: service groups, service information, redirects, business cards, Access Points, transport profiles, SMLs, participant migrations, settings | done |
 | PostgreSQL schema (EF Core migrations), managers, audit trail | done |
-| Public REST API: Peppol SMP 1, OASIS BDXR SMP 1.0 and 2.0, signed responses | planned |
-| Multi-node operation with a distributed cache (FusionCache, Garnet) | planned |
+| Identifiers of Peppol, OASIS BDXR 1 and 2, DBNAlliance and simple | done |
+| Public REST API: Peppol SMP 1, OASIS BDXR SMP 1.0 and 2.0, signed responses, HTTP caching | done |
+| Multi-node operation with a distributed cache (FusionCache, Garnet), Data Protection keys in PostgreSQL | done |
 | Writing REST API, Access Point REST API, import and export | planned |
 | SML registration, Peppol Directory, participant migration between SMPs | planned |
 | Logins, roles, TOTP, API tokens | tables done, the rest planned |
@@ -36,7 +37,8 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 
 *   `src/Xena.Smp.Core`: the domain model, without a database.
 *   `src/Xena.Smp.Data`: the EF Core model, its migrations and the managers that read and change the data.
-*   `tests/Xena.Smp.Tests`: tests on a real PostgreSQL.
+*   `src/Xena.Smp.Server`: the ASP.NET Core server with the public REST API and the cache.
+*   `tests/Xena.Smp.Tests`: tests on a real PostgreSQL and a Garnet in the test process.
 
 ## Using the storage
 
@@ -69,9 +71,40 @@ await services.GetRequiredService<ServiceInformationManager>()
     .MergeAsync(new SmpServiceInformation(participant, documentType, [process]));
 ```
 
+## Running the server
+
+`src/Xena.Smp.Server` migrates the database at start-up and answers the public queries of the configured specification:
+
+| Query | Peppol SMP 1 and OASIS BDXR SMP 1 | OASIS BDXR SMP 2 |
+| --- | --- | --- |
+| Service group | `GET /{participant}` | `GET /bdxr-smp-2/{participant}` |
+| Service metadata (signed) | `GET /{participant}/services/{document type}` | `GET /bdxr-smp-2/{participant}/services/{document type}` |
+| Complete service group | `GET /complete/{participant}` | - |
+| Business card | `GET /businesscard/{participant}` | `GET /businesscard/{participant}` |
+
+`HEAD` of the first two is answered when HTTP caching is on. The settings are in `appsettings.json` or in environment variables (`Smp__RestType=bdxr2`):
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `ConnectionStrings:Smp` | | The PostgreSQL database. |
+| `ConnectionStrings:Garnet` or `Smp:Cache:Garnet` | empty | Garnet (or Redis), e.g. `garnet:6379`. Empty: each node caches in its memory alone. |
+| `Smp:IdentifierType` | `peppol` | `peppol`, `peppol-lax`, `simple`, `bdxr1`, `bdxr2` or `dbnalliance`. |
+| `Smp:RestType` | `peppol` | `peppol`, `bdxr` (OASIS BDXR SMP 1) or `bdxr2`. |
+| `Smp:PublicUrl`, `Smp:PublicUrlMode` | empty, `default` | The URL in the responses: the configured one with the path of the application (`https://smp.example.org/smp`), or built by `request`, `x-forwarded-header`, `forwarded-header`. |
+| `Smp:ForceRoot` | `false` | Leave the path of the application out of the URLs built from the request (behind a proxy that strips it). |
+| `Smp:Keystore:Path`, `Password`, `KeyAlias` | | The PKCS#12 file with the signing key; the alias is the name of the entry (or the common name of its certificate). A PEM certificate with `PrivateKeyPath` works too. |
+| `Smp:Rest:HttpCacheMaxAge`, `HttpCacheETag`, `HttpCacheLastModified` | off | HTTP caching of the responses. |
+| `Smp:Rest:PayloadOnError` | `true` | Tell the reason of an error in the body. |
+| `Smp:Cache:Duration`, `MemoryDuration` | 30 min, 1 min | How long a value stays in Garnet and in the memory of a node. |
+| `Smp:Cache:MissDuration`, `MaxMemoryEntries` | 10 s, 100 000 | How long a node remembers an unknown participant (in memory only), and how many values a node keeps. |
+
+### Several nodes
+
+Run any number of nodes on one database and one Garnet behind a load balancer. Each node keeps the public data in its memory and in Garnet, and every change is announced to all nodes over Garnet, after it is committed. A read that started before a change can not put the old data back: the node drops what it read when a change arrives meanwhile, and every change is announced a second time a moment later. If Garnet can not be reached, the nodes read from the database and keep working. The keys of ASP.NET Core Data Protection are in the database, so that a login is valid on every node. They are stored as they are: whoever can read the database can read them, so protect the database and its backups like the signing key.
+
 ## Building and testing
 
-You need the .NET 11 SDK and a PostgreSQL. The tests make a database for each test and drop it again; by default they connect to `localhost:5432` as `postgres` with the password `postgres`. Another server is given in `XENA_SMP_TEST_POSTGRES`:
+You need the .NET 11 SDK and a PostgreSQL. The tests start their own Garnet. They make a database for each test and drop it again; by default they connect to `localhost:5432` as `postgres` with the password `postgres`. Another server is given in `XENA_SMP_TEST_POSTGRES`:
 
 ```bash
 docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:18
