@@ -27,6 +27,12 @@ public static class SmpRestIo
             throw new SmpBadRequestException($"The request body is larger than {maxSize} bytes");
         }
 
+        // the server's own limit (about 28.6 MB on Kestrel) would cut a large import short
+        if (context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+        {
+            limit.MaxRequestBodySize = maxSize;
+        }
+
         using var buffer = new MemoryStream();
         var chunk = new byte[81920];
         int read;

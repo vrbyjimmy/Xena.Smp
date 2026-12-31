@@ -190,6 +190,10 @@ public sealed class SmpServiceGroupApi(
             await redirects.CreateOrUpdateAsync(
                 new SmpRedirect(pathId, pathDocumentTypeIdentifier, redirect.Href.Trim(), redirect.CertificateUid, redirect.Certificate, redirect.Extension),
                 cancellationToken);
+
+            // a document type has either endpoints or a redirect: the one saved replaces the other (phoss-SMP keeps both
+            // and answers the redirect, so that new endpoints would never be published)
+            await serviceInformation.DeleteAsync(pathId, pathDocumentTypeIdentifier, cancellationToken);
             return;
         }
 
@@ -226,6 +230,7 @@ public sealed class SmpServiceGroupApi(
         }
 
         await serviceInformation.MergeAsync(new SmpServiceInformation(pathId, pathDocumentTypeIdentifier, processes, payload.Extension), cancellationToken);
+        await redirects.DeleteAsync(pathId, pathDocumentTypeIdentifier, cancellationToken);
     }
 
     /// <summary>
@@ -275,6 +280,9 @@ public sealed class SmpServiceGroupApi(
                 return info;
             },
             cancellationToken);
+
+        // endpoints replace a redirect of the document type (see SaveServiceMetadataAsync)
+        await redirects.DeleteAsync(pathId, documentTypeId, cancellationToken);
     }
 
     /// <summary>

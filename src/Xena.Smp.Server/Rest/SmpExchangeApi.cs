@@ -403,7 +403,7 @@ public sealed partial class SmpExchangeApi(
             return;
         }
 
-        foreach (var id in cardsToDelete)
+        foreach (var id in cardsToDelete.Where(cardsToImport.ContainsKey))
         {
             try
             {

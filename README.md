@@ -132,6 +132,7 @@ An endpoint whose address is `accesspoint:{name}` and that has no certificate ta
 *   The user is checked before the body is read, Basic authentication is refused for users with two-factor authentication and can be switched off, and failed passwords lock a user out for a while.
 *   The Access Point API, the bulk changes, the export of all and the import are for administrators only.
 *   A `PUT` of an existing service group keeps its custom properties.
+*   Endpoints and a redirect of one document type replace each other (phoss-SMP keeps both and keeps answering the redirect).
 *   An export, an import and a bulk change run once at a time in the whole cluster (a PostgreSQL advisory lock), not only on one node; a second bulk change is answered 503 while one runs.
 *   A write that conflicts with a concurrent one is answered 409.
 

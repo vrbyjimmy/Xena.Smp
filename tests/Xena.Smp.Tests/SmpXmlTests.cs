@@ -150,6 +150,23 @@ public sealed class SmpXmlTests
     }
 
     [TestMethod]
+    public void Bdxr2_ProcessMetadataWithoutProcessOrWithARedirectIsRefused()
+    {
+        var cac = SmpNamespaces.Bdxr2Aggregate;
+        var document = SmpXmlWriter.ServiceMetadata(SmpRestType.Bdxr2, CreateParticipant(), Invoice)!;
+        Assert.IsTrue(SmpXmlReader.ReadServiceMetadata(SmpRestType.Bdxr2, new XDocument(document)).Processes.Count > 0);
+
+        var withoutProcess = new XDocument(document);
+        withoutProcess.Descendants(cac + "Process").Remove();
+        Assert.ThrowsExactly<Xena.Smp.SmpBadRequestException>(() => SmpXmlReader.ReadServiceMetadata(SmpRestType.Bdxr2, withoutProcess));
+
+        var withRedirect = new XDocument(document);
+        var metadata = withRedirect.Descendants(cac + "ProcessMetadata").First();
+        metadata.Add(new XElement(cac + "Redirect", new XElement(SmpNamespaces.Bdxr2Basic + "PublisherURI", "https://other.example.org")));
+        Assert.ThrowsExactly<Xena.Smp.SmpBadRequestException>(() => SmpXmlReader.ReadServiceMetadata(SmpRestType.Bdxr2, withRedirect));
+    }
+
+    [TestMethod]
     public void CompleteServiceGroup_NotInBdxr2()
         => Assert.ThrowsExactly<NotSupportedException>(() => SmpXmlWriter.CompleteServiceGroup(SmpRestType.Bdxr2, CreateParticipant(), _ => "x"));
 

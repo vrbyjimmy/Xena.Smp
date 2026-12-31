@@ -112,6 +112,25 @@ public sealed class WriteApiTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task ServiceMetadata_EndpointsAndRedirectReplaceEachOther()
+    {
+        await CreateByApiAsync(Participant);
+        await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice), RedirectXml("https://other-smp.example.org/x")));
+        var answer = XDocument.Parse(await Host.Client.GetStringAsync(Path(Participant, Invoice)));
+        Assert.AreEqual(1, answer.Descendants(Smp + "Redirect").Count());
+        Assert.IsNull(await Host.Get<ServiceInformationManager>().GetAsync(Participant, Invoice));
+
+        await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice), ServiceMetadataXml(Participant, Invoice)));
+        answer = XDocument.Parse(await Host.Client.GetStringAsync(Path(Participant, Invoice)));
+        Assert.AreEqual(0, answer.Descendants(Smp + "Redirect").Count());
+        Assert.AreEqual(1, answer.Descendants(Smp + "Endpoint").Count());
+
+        await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice), RedirectXml("https://other-smp.example.org/x"));
+        await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice, Billing), EndpointXml()));
+        Assert.IsNull(await Host.Get<RedirectManager>().GetAsync(Participant, Invoice));
+    }
+
+    [TestMethod]
     public async Task Endpoint_PutAndProcessDelete()
     {
         await CreateByApiAsync(Participant);
@@ -250,6 +269,29 @@ public sealed class WriteApiTests : ManagementApiTestBase
             await AssertStatusAsync(HttpStatusCode.ServiceUnavailable, response);
             StringAssert.Contains(await response.Content.ReadAsStringAsync(), "false");
         }
+    }
+
+    [TestMethod]
+    public async Task ReadBody_RaisesTheServerLimit()
+    {
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        var limit = new BodySizeFeature();
+        context.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>(limit);
+        context.Request.Body = new MemoryStream([1, 2, 3]);
+        Assert.HasCount(3, await Server.Rest.SmpRestIo.ReadBodyAsync(context, 512L * 1024 * 1024));
+        Assert.AreEqual(512L * 1024 * 1024, limit.MaxRequestBodySize);
+        await Assert.ThrowsExactlyAsync<Xena.Smp.SmpBadRequestException>(() =>
+        {
+            context.Request.Body = new MemoryStream([1, 2, 3]);
+            return Server.Rest.SmpRestIo.ReadBodyAsync(context, 2);
+        });
+    }
+
+    private sealed class BodySizeFeature : Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature
+    {
+        public bool IsReadOnly => false;
+
+        public long? MaxRequestBodySize { get; set; } = 30_000_000;
     }
 
     [TestMethod]

@@ -479,6 +479,8 @@ public static class SmpXmlReader
         var hasEndpoints = false;
         foreach (var metadata in root.Elements(cac + "ProcessMetadata"))
         {
+            var endpoints = metadata.Elements(cac + "Endpoint").Select(Bdxr2Endpoint).ToList();
+            hasEndpoints |= endpoints.Count > 0;
             if (metadata.Element(cac + "Redirect") is { } r)
             {
                 redirect ??= new SmpRedirectPayload(
@@ -490,8 +492,13 @@ public static class SmpXmlReader
             }
 
             hasEndpoints = true;
-            var endpoints = metadata.Elements(cac + "Endpoint").Select(Bdxr2Endpoint).ToList();
-            foreach (var process in metadata.Elements(cac + "Process"))
+            var processElements = metadata.Elements(cac + "Process").ToList();
+            if (processElements.Count == 0)
+            {
+                throw new SmpBadRequestException("Save Service Metadata was called with a ProcessMetadata without a Process");
+            }
+
+            foreach (var process in processElements)
             {
                 processes.Add(new SmpProcessPayload(Id(process.Element(cbc + "ID"), "schemeID"), endpoints, Bdxr2Extensions(process)));
             }
