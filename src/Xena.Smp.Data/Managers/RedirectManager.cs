@@ -98,9 +98,14 @@ public sealed class RedirectManager(SmpManagerServices services)
     {
         ArgumentNullException.ThrowIfNull(redirect);
         await using var db = await services.CreateContextAsync(cancellationToken);
+        return SmpRowChecker.FindError(db, ToRow(redirect));
+    }
+
+    internal static RedirectRow ToRow(SmpRedirect redirect)
+    {
         var row = NewRow(redirect);
         Fill(row, redirect);
-        return SmpRowChecker.FindError(db, row);
+        return row;
     }
 
     private static RedirectRow NewRow(SmpRedirect redirect) => new()

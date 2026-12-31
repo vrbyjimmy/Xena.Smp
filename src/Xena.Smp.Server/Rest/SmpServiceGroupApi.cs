@@ -259,17 +259,6 @@ public sealed class SmpServiceGroupApi(
             throw new SmpBadRequestException("Save Endpoint was called without a Transport Profile");
         }
 
-        // the schemas of Peppol and OASIS BDXR SMP 1 can not validate an endpoint alone
-        if (string.IsNullOrWhiteSpace(payload.EndpointReference))
-        {
-            throw new SmpBadRequestException("Save Endpoint was called without an endpoint reference URL");
-        }
-
-        if (string.IsNullOrWhiteSpace(payload.Certificate) && SmpAccessPointHelper.GetAccessPointNameFromRestReference(payload.EndpointReference) is null)
-        {
-            throw new SmpBadRequestException("Save Endpoint was called without a certificate");
-        }
-
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
         using var ownerGuard = SmpOwnerGuard.Require(user.Id);
         var endpoint = await CreateEndpointAsync(payload, cancellationToken);
@@ -568,6 +557,22 @@ public sealed class SmpServiceGroupApi(
         }
         else
         {
+            // the schemas let them be missing, empty or anything else; senders could not deliver
+            if (!SmpBulkChangeApi.IsValidUrl(payload.EndpointReference?.Trim()))
+            {
+                throw new SmpBadRequestException($"The endpoint reference URL '{payload.EndpointReference}' is missing or invalid");
+            }
+
+            if (string.IsNullOrWhiteSpace(payload.Certificate))
+            {
+                throw new SmpBadRequestException("An Endpoint has no certificate");
+            }
+
+            if (SmpBulkChangeApi.GetCertificateError(payload.Certificate) is { } certificateError)
+            {
+                throw new SmpBadRequestException("The certificate of an Endpoint is invalid: " + certificateError);
+            }
+
             endpoint = new SmpEndpoint(SmpEndpoint.CreateUniqueId(), transportProfile, payload.EndpointReference?.Trim(), payload.Certificate);
         }
 

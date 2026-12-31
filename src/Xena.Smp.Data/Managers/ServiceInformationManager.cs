@@ -577,7 +577,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         return SmpRowChecker.FindError(db, ToRow(serviceInformation));
     }
 
-    private static ServiceMetadataRow ToRow(SmpServiceInformation info) => new()
+    internal static ServiceMetadataRow ToRow(SmpServiceInformation info) => new()
     {
         ParticipantScheme = info.ParticipantId.Scheme,
         ParticipantValue = info.ParticipantId.Value,

@@ -8,6 +8,14 @@ namespace Xena.Smp.Tests;
 public sealed class CoreTests
 {
     [TestMethod]
+    public void CustomProperty_OldValueThatXmlCanNotHoldIsCleaned()
+    {
+        var list = SgCustomPropertyList.FromDatabaseString("""[{"type":"public","name":"a","value":"x\u0001y"}]""");
+        Assert.AreEqual("x\uFFFDy", list!.Single().Value);
+        Assert.ThrowsExactly<ArgumentException>(() => SgCustomProperty.CreatePublic("a", "x\u0001y"));
+    }
+
+    [TestMethod]
     public void Extension_KeepsItsWhiteSpace()
     {
         const string xml = "<a><b> </b>\n<c />x&#xD;y</a>";

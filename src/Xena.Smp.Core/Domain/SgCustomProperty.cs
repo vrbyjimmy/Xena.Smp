@@ -96,7 +96,7 @@ public sealed partial record SgCustomProperty
     {
         var typeId = SmpJson.GetString(json, "type");
         var type = SgCustomPropertyTypes.FromId(typeId) ?? throw new InvalidOperationException($"Failed to resolve SG custom property type '{typeId}'");
-        return new SgCustomProperty(type, SmpJson.GetString(json, "name") ?? string.Empty, SmpJson.GetString(json, "value") ?? string.Empty);
+        return new SgCustomProperty(type, SmpJson.GetString(json, "name") ?? string.Empty, SmpXmlText.Clean(SmpJson.GetString(json, "value") ?? string.Empty));
     }
 
     [GeneratedRegex("^[a-zA-Z0-9\\.\\-_]{1,256}\\z")]

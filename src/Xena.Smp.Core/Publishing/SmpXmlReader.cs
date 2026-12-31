@@ -502,7 +502,12 @@ public static class SmpXmlReader
             hasEndpoints |= endpoints.Count > 0;
             if (metadata.Element(cac + "Redirect") is { } r)
             {
-                redirect ??= new SmpRedirectPayload(
+                if (redirect is not null)
+                {
+                    throw new SmpBadRequestException("Save Service Metadata was called with more than one Redirect: only one per document type can be stored");
+                }
+
+                redirect = new SmpRedirectPayload(
                     Text(r.Element(cbc + "PublisherURI")),
                     null,
                     Base64(r.Element(cac + "Certificate")?.Element(cbc + "ContentBinaryObject")),
@@ -510,7 +515,11 @@ public static class SmpXmlReader
                 continue;
             }
 
-            hasEndpoints = true;
+            if (endpoints.Count == 0)
+            {
+                throw new SmpBadRequestException("Save Service Metadata was called with a ProcessMetadata with neither an Endpoint nor a Redirect");
+            }
+
             var processElements = metadata.Elements(cac + "Process").ToList();
             if (processElements.Count == 0)
             {
@@ -519,7 +528,7 @@ public static class SmpXmlReader
 
             foreach (var process in processElements)
             {
-                processes.Add(new SmpProcessPayload(Id(process.Element(cbc + "ID"), "schemeID"), endpoints, Bdxr2Extensions(process)));
+                processes.Add(new SmpProcessPayload(Id(process.Element(cbc + "ID"), "schemeID"), endpoints, Bdxr2Extensions(metadata) ?? Bdxr2Extensions(process)));
             }
         }
 
@@ -542,6 +551,11 @@ public static class SmpXmlReader
     private static SmpEndpointPayload Bdxr2Endpoint(XElement e)
     {
         var cbc = SmpNamespaces.Bdxr2Basic;
+        if (e.Elements(SmpNamespaces.Bdxr2Aggregate + "Certificate").Count() > 1)
+        {
+            throw new SmpBadRequestException("An Endpoint has more than one Certificate: only one can be stored");
+        }
+
         return new SmpEndpointPayload
         {
             TransportProfile = Text(e.Element(cbc + "TransportProfileID")),

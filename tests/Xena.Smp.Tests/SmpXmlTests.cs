@@ -167,6 +167,36 @@ public sealed class SmpXmlTests
     }
 
     [TestMethod]
+    public void Bdxr2_WhatCanNotBeStoredIsRefused()
+    {
+        var cac = SmpNamespaces.Bdxr2Aggregate;
+        var ext = SmpNamespaces.Bdxr2Extension;
+        var document = SmpXmlWriter.ServiceMetadata(SmpRestType.Bdxr2, CreateParticipant(), Invoice)!;
+        void Refused(Action<XDocument> change)
+        {
+            var changed = new XDocument(document);
+            change(changed);
+            Assert.ThrowsExactly<Xena.Smp.SmpBadRequestException>(() => SmpXmlReader.ReadServiceMetadata(SmpRestType.Bdxr2, changed));
+        }
+
+        XElement Redirect() => new(cac + "ProcessMetadata", new XElement(cac + "Redirect", new XElement(SmpNamespaces.Bdxr2Basic + "PublisherURI", "https://other.example.org")));
+        Refused(d => d.Descendants(cac + "ProcessMetadata").First().Elements(cac + "Endpoint").Remove());
+        Refused(d => d.Descendants(cac + "Endpoint").First().Add(new XElement(d.Descendants(cac + "Certificate").First())));
+        Refused(d =>
+        {
+            d.Descendants(cac + "ProcessMetadata").Remove();
+            d.Root!.Add(Redirect(), Redirect());
+        });
+
+        // the extensions of a process are where this server writes them
+        var extended = new XDocument(document);
+        var metadata = extended.Descendants(cac + "ProcessMetadata").First();
+        metadata.Elements(ext + "SMPExtensions").Remove();
+        metadata.AddFirst(new XElement(ext + "SMPExtensions", new XElement(ext + "SMPExtension", new XElement(ext + "ExtensionReason", "of-the-process"), new XElement(ext + "ExtensionContent", new XElement(XName.Get("any", "urn:example"))))));
+        StringAssert.Contains(SmpXmlReader.ReadServiceMetadata(SmpRestType.Bdxr2, extended).Processes[0].Extension, "of-the-process");
+    }
+
+    [TestMethod]
     public void Bdxr2_DatesKeepTheirDay()
     {
         var cbc = SmpNamespaces.Bdxr2Basic;

@@ -132,7 +132,8 @@ As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity 
 
 *   The user is checked before the body is read, Basic authentication is refused for users with two-factor authentication and can be switched off, and a user locked out of the administration is refused. Failed passwords of the API do not lock a user out (anyone could lock any user out by them); limit the rate of requests in front of the server.
 *   The Access Point API, the bulk changes, the export of all and the import are for administrators only.
-*   An import checks the lengths of all values and the business cards before it deletes anything.
+*   An import checks the lengths of all values and the business cards first, and replaces each service group with everything below it in one transaction. Participant migrations, and a business card that is not in the file, stay (phoss-SMP deletes them).
+*   An endpoint without its own valid URL and certificate (or an Access Point) is refused, and so is what can not be stored: several certificates of an endpoint or several redirects of a document type in OASIS BDXR SMP 2.
 *   The URL and the certificate of an Access Point are checked when it is saved.
 *   A `PUT` of an existing service group keeps its custom properties.
 *   Endpoints and a redirect of one document type replace each other (phoss-SMP keeps both and keeps answering the redirect).

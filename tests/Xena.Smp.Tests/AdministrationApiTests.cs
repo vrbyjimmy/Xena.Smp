@@ -299,6 +299,67 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task Exchange_OverwriteWithoutTheDirectoryKeepsTheBusinessCard()
+    {
+        await CreateByApiAsync(Participant);
+        await SetSettingsAsync(s => s with { DirectoryIntegrationAutoUpdate = false });
+        string File(string participant) => $"""
+            <smp-data version="1.0">
+              <servicegroup ownerid="{UserId}"><participant scheme="{Participant.Scheme}" value="{Participant.Value}"/></servicegroup>
+              <businesscard servicegroupid="{participant}"><entity country="CZ"><name name="Example"/></entity></businesscard>
+            </smp-data>
+            """;
+        var url = "/exchange/import/xml/v1/" + UserName + "?overwrite-existing=true";
+        var unknown = await AsAdminAsync(HttpMethod.Put, url, File("iso6523-actorid-upis::9915:unknown"));
+        StringAssert.Contains(await unknown.Content.ReadAsStringAsync(), "unknown Service Group");
+        StringAssert.Contains(await Host.Client.GetStringAsync(Path(Participant, Invoice)), "https://ap.example.org/as4");
+
+        await AssertStatusAsync(HttpStatusCode.OK, await AsAdminAsync(HttpMethod.Put, url, File(Participant.UriEncoded)));
+        Assert.IsNotNull(await Host.Get<BusinessCardManager>().GetAsync(Participant));
+        await SetSettingsAsync(s => s with { DirectoryIntegrationEnabled = false });
+        var result = await AsAdminAsync(HttpMethod.Put, url, File(Participant.UriEncoded));
+        StringAssert.Contains(await result.Content.ReadAsStringAsync(), "are ignored");
+        Assert.IsNotNull(await Host.Get<BusinessCardManager>().GetAsync(Participant));
+    }
+
+    [TestMethod]
+    public async Task ReplaceServiceGroup_FailureKeepsTheOldData()
+    {
+        await CreateByApiAsync(Participant);
+        var groups = Host.Get<ServiceGroupManager>();
+        var bad = new SmpRedirect(Participant, Invoice, "https://other.example.org/\0", null, null, null);
+        await Assert.ThrowsExactlyAsync<SmpBadRequestException>(() => groups.ReplaceAsync(new SmpServiceGroup(AdminId, Participant), [], [bad], null));
+        Assert.AreEqual(UserId, (await groups.GetAsync(Participant))!.OwnerId);
+        Assert.IsNotNull(await Host.Get<ServiceInformationManager>().GetAsync(Participant, Invoice));
+        await groups.ReplaceAsync(new SmpServiceGroup(AdminId, Participant), [], [], null);
+        Assert.AreEqual(AdminId, (await groups.GetAsync(Participant))!.OwnerId);
+        Assert.IsNull(await Host.Get<ServiceInformationManager>().GetAsync(Participant, Invoice));
+        await AssertStatusAsync(HttpStatusCode.NotFound, await Host.Client.GetAsync(Path(Participant, Invoice)));
+    }
+
+    [TestMethod]
+    public async Task BulkChange_RefusesAnUnclearServiceGroup()
+    {
+        foreach (var id in new[] { "\"\"", "\" \"", "5" })
+        {
+            var body = $$"""{"serviceGroupID":{{id}},"oldURL":"https://ap.example.org/as4","newURL":"https://new.example.org"}""";
+            await AssertStatusAsync(HttpStatusCode.BadRequest, await AsAdminAsync(HttpMethod.Post, "/endpoints/url/bulk-change", body, "application/json"));
+        }
+    }
+
+    [TestMethod]
+    public async Task Metadata_EndpointNeedsAUrlAndACertificate()
+    {
+        await CreateByApiAsync(Participant);
+        foreach (var (endpoint, error) in new[] { (EndpointXml(url: string.Empty), "endpoint reference URL"), (EndpointXml(certificate: string.Empty), "no certificate") })
+        {
+            var response = await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice), ServiceMetadataXml(Participant, Invoice, endpoint));
+            await AssertStatusAsync(HttpStatusCode.BadRequest, response);
+            StringAssert.Contains(await response.Content.ReadAsStringAsync(), error);
+        }
+    }
+
+    [TestMethod]
     public async Task Exchange_ImportKeepsOneKindPerDocumentType()
     {
         var file = $"""

@@ -94,7 +94,7 @@ public sealed class BusinessCardManager(SmpManagerServices services)
         return null;
     }
 
-    private static string? FindIncomplete(SmpBusinessCard businessCard)
+    internal static string? FindIncomplete(SmpBusinessCard businessCard)
     {
         if (businessCard.Entities.Count == 0)
         {
@@ -195,7 +195,7 @@ public sealed class BusinessCardManager(SmpManagerServices services)
         return await db.BusinessEntities.Select(x => x.ParticipantId).Distinct().LongCountAsync(cancellationToken);
     }
 
-    private static BusinessEntityRow ToRow(string participantId, SmpBusinessCardEntity entity) => new()
+    internal static BusinessEntityRow ToRow(string participantId, SmpBusinessCardEntity entity) => new()
     {
         Id = entity.Id,
         ParticipantId = participantId,

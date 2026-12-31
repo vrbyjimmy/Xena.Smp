@@ -134,12 +134,21 @@ public sealed partial class SmpExchangeApi(
 
     private async Task ExportLockedAsync(HttpContext context, Func<CancellationToken, Task<IReadOnlyList<SmpServiceGroup>>> select)
     {
-        await using var clusterLock = await SmpClusterLock.TryAcquireAsync(contextFactory, SmpClusterLock.ServiceGroupExport, context.RequestAborted)
-            ?? throw new SmpServiceUnavailableException("Another Service Group export is already running. Please try again later");
-        await WriteExportAsync(context, await select(context.RequestAborted));
+        XDocument document;
+        await using (await SmpClusterLock.TryAcquireAsync(contextFactory, SmpClusterLock.ServiceGroupExport, context.RequestAborted)
+            ?? throw new SmpServiceUnavailableException("Another Service Group export is already running. Please try again later"))
+        {
+            document = await CreateExportAsync(context, await select(context.RequestAborted));
+        }
+
+        // without the lock: a slow client must not block the exports of others
+        await SmpRestIo.WriteXmlAsync(context, document);
     }
 
     private async Task WriteExportAsync(HttpContext context, IEnumerable<SmpServiceGroup> selected)
+        => await SmpRestIo.WriteXmlAsync(context, await CreateExportAsync(context, selected));
+
+    private async Task<XDocument> CreateExportAsync(HttpContext context, IEnumerable<SmpServiceGroup> selected)
     {
         var ct = context.RequestAborted;
         var includeBusinessCards = SmpRestIo.GetBoolParameter(context, ParamIncludeBusinessCards, await serviceGroupApi.IsDirectoryIntegrationEnabledAsync(ct));
@@ -164,7 +173,7 @@ public sealed partial class SmpExchangeApi(
             }
         }
 
-        await SmpRestIo.WriteXmlAsync(context, new XDocument(root));
+        return new XDocument(root);
     }
 
     // ---- import
@@ -296,7 +305,7 @@ public sealed partial class SmpExchangeApi(
                 }
             }
 
-            report.Success(id, contained ? "Will overwrite Service Group - all existing Service Information, Redirects, the Business Card and participant migrations of it will be deleted" : "Will import Service Group");
+            report.Success(id, contained ? "Will overwrite Service Group - all existing Service Information and Redirects of it will be replaced" : "Will import Service Group");
             report.Info(id, $"Read {imported.ServiceInformation.Count} Service Information and {imported.Redirects.Count} Redirect element(s) of Service Group");
         }
 
@@ -324,6 +333,11 @@ public sealed partial class SmpExchangeApi(
                     continue;
                 }
 
+                if (!existingServiceGroups.Contains(card.Id) && !toImport.ContainsKey(card.Id))
+                {
+                    report.Error(card.Id, "Business Card contains an invalid/unknown Service Group!");
+                }
+
                 if (await businessCards.FindErrorAsync(card, ct) is { } error)
                 {
                     report.Error(card.Id, "The Business Card can not be saved: " + error);
@@ -342,6 +356,10 @@ public sealed partial class SmpExchangeApi(
 
                 report.Success(card.Id, $"Will {(contained ? "overwrite" : "import")} Business Card");
             }
+        }
+        else if (root.Elements(SmpExchangeXml.ElementBusinessCard).Any())
+        {
+            report.Warning(null, "The Business Cards of the file are ignored because the Peppol Directory integration is disabled; existing ones stay.");
         }
 
         if (toImport.Count == 0 && cardsToImport.Count == 0)
@@ -369,96 +387,77 @@ public sealed partial class SmpExchangeApi(
         foreach (var (id, imported) in toImport)
         {
             var sg = imported.ServiceGroup;
-
-            // directly before the new one is created, so that an interrupted import loses one service group at most
-            if (toDelete.Contains(id))
+            var overwritten = toDelete.Contains(id);
+            if (!overwritten)
             {
                 try
                 {
-                    await serviceGroups.DeleteAsync(sg.ParticipantId, false, ct);
-                    report.Success(id, "Successfully deleted Service Group", "delete-servicegroup");
+                    await serviceGroups.CreateAsync(sg.OwnerId, sg.ParticipantId, sg.Extensions.ToJsonString(), sg.CustomProperties, true, ct);
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    report.Error(id, "Failed to delete Service Group: " + Reason(ex), "delete-servicegroup");
+                    report.Error(id, "Error creating the new Service Group: " + Reason(ex), "create-servicegroup");
+                    cardsToImport.Remove(id);
+                    continue;
                 }
             }
 
+            // one transaction with everything below the service group: when it fails, the old data stays
+            cardsToImport.Remove(id, out var card);
             try
             {
-                await serviceGroups.CreateAsync(sg.OwnerId, sg.ParticipantId, sg.Extensions.ToJsonString(), sg.CustomProperties, !toDelete.Contains(id), ct);
-                report.Success(id, "Successfully created Service Group", "create-servicegroup");
+                await serviceGroups.ReplaceAsync(sg, imported.ServiceInformation, imported.Redirects, card, ct);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                report.Error(id, "Error creating the new Service Group: " + Reason(ex), "create-servicegroup");
-                cardsToImport.Remove(id);
+                report.Error(id, (overwritten ? "Error overwriting the Service Group, it stays as it was: " : "Error saving the data of the new Service Group: ") + Reason(ex), "create-servicegroup");
                 continue;
             }
 
-            foreach (var info in imported.ServiceInformation)
+            if (overwritten)
             {
-                try
-                {
-                    await serviceInformation.MergeAsync(info, replaceRedirect: true, ct);
-                    report.Success(id, "Successfully created Service Information", "create-serviceinfo");
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    report.Error(id, "Error creating the new Service Information: " + Reason(ex), "create-serviceinfo");
-                }
+                report.Success(id, "Successfully deleted Service Group", "delete-servicegroup");
             }
 
-            foreach (var redirect in imported.Redirects)
+            report.Success(id, "Successfully created Service Group", "create-servicegroup");
+            foreach (var _ in imported.ServiceInformation)
             {
-                try
-                {
-                    await redirects.CreateOrUpdateAsync(redirect, replaceServiceInformation: true, ct);
-                    report.Success(id, "Successfully created Redirect", "create-redirect");
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    report.Error(id, "Error creating the new Redirect: " + Reason(ex), "create-redirect");
-                }
+                report.Success(id, "Successfully created Service Information", "create-serviceinfo");
+            }
+
+            foreach (var _ in imported.Redirects)
+            {
+                report.Success(id, "Successfully created Redirect", "create-redirect");
+            }
+
+            if (card is not null)
+            {
+                ReportCard(id);
             }
         }
 
-        if (!directoryEnabled)
-        {
-            return;
-        }
-
-        foreach (var id in cardsToDelete.Where(cardsToImport.ContainsKey))
-        {
-            try
-            {
-                // a business card of an overwritten service group went with it
-                if (await businessCards.DeleteAsync(cardsToImport[id].ParticipantId, false, ct))
-                {
-                    report.Success(id, "Successfully deleted Business Card", "delete-business-card");
-                }
-                else if (!toDelete.Contains(id))
-                {
-                    report.Error(id, "Failed to delete Business Card", "delete-business-card");
-                }
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                report.Error(id, "Failed to delete Business Card: " + Reason(ex), "delete-business-card");
-            }
-        }
-
+        // the cards of service groups that are not in the file
         foreach (var (id, card) in cardsToImport)
         {
             try
             {
                 await businessCards.CreateOrUpdateAsync(card, true, ct);
-                report.Success(id, "Successfully created Business Card", "create-business-card");
+                ReportCard(id);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 report.Error(id, "Failed to create Business Card: " + Reason(ex), "create-business-card");
             }
+        }
+
+        void ReportCard(string id)
+        {
+            if (cardsToDelete.Contains(id))
+            {
+                report.Success(id, "Successfully deleted Business Card", "delete-business-card");
+            }
+
+            report.Success(id, "Successfully created Business Card", "create-business-card");
         }
     }
 

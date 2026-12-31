@@ -104,7 +104,10 @@ public sealed partial class SmpBulkChangeApi(
         var text = SmpRestIo.GetString(body, "serviceGroupID");
         if (text is null)
         {
-            return null;
+            // an empty value of a script must not change the endpoints of everyone
+            return body["serviceGroupID"] is null
+                ? null
+                : throw new SmpBadRequestException("Field 'serviceGroupID' must be a service group ID; leave it out to change all service groups");
         }
 
         var id = serviceGroupApi.Identifiers.ParseParticipantIdentifier(text)
@@ -177,6 +180,11 @@ public sealed partial class SmpBulkChangeApi(
 
     private (long, string, Func<CancellationToken, Task<int>>) PrepareCertificate(JsonObject body)
     {
+        if (body["serviceGroupID"] is not null)
+        {
+            throw new SmpBadRequestException("The certificate is changed in all service groups; the field 'serviceGroupID' is not supported");
+        }
+
         var oldCertificate = SmpRestIo.GetString(body, "oldCertificate") ?? throw new SmpBadRequestException("Field 'oldCertificate' is required");
         if (GetCertificateError(oldCertificate) is { } oldError)
         {
