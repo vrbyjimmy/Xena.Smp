@@ -201,7 +201,8 @@ public sealed partial class SmpExchangeApi(
         // one import at a time in the cluster, so that two imports of the same data do not mix
         await using (await SmpClusterLock.AcquireAsync(contextFactory, SmpClusterLock.ServiceGroupImport, ct))
         {
-            await ImportCoreAsync(root, overwrite, dryRun, defaultOwner, report, ct);
+            // a client that goes away does not stop an import halfway
+            await ImportCoreAsync(root, overwrite, dryRun, defaultOwner, report, CancellationToken.None);
         }
 
         watch.Stop();
@@ -343,22 +344,24 @@ public sealed partial class SmpExchangeApi(
         }
 
         // ---- the import
-        foreach (var id in toDelete)
-        {
-            try
-            {
-                await serviceGroups.DeleteAsync(toImport[id].ServiceGroup.ParticipantId, false, ct);
-                report.Success(id, "Successfully deleted Service Group", "delete-servicegroup");
-            }
-            catch (SmpServerException ex)
-            {
-                report.Error(id, "Failed to delete Service Group: " + ex.Message, "delete-servicegroup");
-            }
-        }
-
         foreach (var (id, imported) in toImport)
         {
             var sg = imported.ServiceGroup;
+
+            // directly before the new one is created, so that an interrupted import loses one service group at most
+            if (toDelete.Contains(id))
+            {
+                try
+                {
+                    await serviceGroups.DeleteAsync(sg.ParticipantId, false, ct);
+                    report.Success(id, "Successfully deleted Service Group", "delete-servicegroup");
+                }
+                catch (SmpServerException ex)
+                {
+                    report.Error(id, "Failed to delete Service Group: " + ex.Message, "delete-servicegroup");
+                }
+            }
+
             try
             {
                 await serviceGroups.CreateAsync(sg.OwnerId, sg.ParticipantId, sg.Extensions.ToJsonString(), sg.CustomProperties, !toDelete.Contains(id), ct);

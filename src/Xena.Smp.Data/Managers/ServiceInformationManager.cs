@@ -83,6 +83,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         SmpServiceInformation serviceInformation;
         bool created;
         var redirectDeleted = false;
+        var mismatch = false;
         try
         {
             await using var db = await services.CreateContextAsync(cancellationToken);
@@ -93,6 +94,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
             serviceInformation = change(current is null ? null : ToDomain(current));
             if (serviceInformation.ParticipantId != participantId || serviceInformation.DocumentTypeId != documentTypeId)
             {
+                mismatch = true;
                 throw new ArgumentException("The changed service information is of another service group or document type", nameof(change));
             }
 
@@ -109,7 +111,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         catch (Exception ex)
         {
             await services.Auditor.AuditAsync(AuditActionType.Modify, false, AuditObjectTypes.ServiceInformation, "set-all", id);
-            if (ex is SmpServerException or OperationCanceledException or ArgumentException)
+            if (mismatch || ex is SmpServerException or OperationCanceledException)
             {
                 throw;
             }

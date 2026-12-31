@@ -119,7 +119,8 @@ The REST API of phoss-SMP: the same paths, bodies and answers. A call that chang
 | `PUT /{participant}/services/{document type}/{process}` (one endpoint), `DELETE` (the process) | the owner |
 | `GET`, `PUT`, `DELETE /{participant}/customproperties[/{name}]`, `PUT /{participant}/customproperties/{public or private}/{name}` | anyone reads the public ones; the owner |
 | `PUT`, `DELETE /businesscard/{participant}` | the owner, when the Peppol Directory integration is on |
-| `GET /list/{user}`, `GET /servicegroupids/all` | the user |
+| `GET /list/{user}` | the user |
+| `GET /servicegroupids/all` | any user |
 | `GET /accesspoint/list`, `GET`, `PUT`, `DELETE /accesspoint/name/{name}`, `POST /accesspoint/name/{name}/use-for-matching-endpoints` | administrators |
 | `POST /endpoints/{url, technicalcontacturl, servicevalidity, certificate}/bulk-change` (JSON; `?wait=true` waits for the result) | administrators |
 | `GET /exchange/export/all/xml/v1`, `/exchange/export/outboundmigip/xml/v1` | administrators |
@@ -131,6 +132,7 @@ As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity 
 
 *   The user is checked before the body is read, Basic authentication is refused for users with two-factor authentication and can be switched off, and a user locked out of the administration is refused. Failed passwords of the API do not lock a user out (anyone could lock any user out by them); limit the rate of requests in front of the server.
 *   The Access Point API, the bulk changes, the export of all and the import are for administrators only.
+*   The URL and the certificate of an Access Point are checked when it is saved.
 *   A `PUT` of an existing service group keeps its custom properties.
 *   Endpoints and a redirect of one document type replace each other (phoss-SMP keeps both and keeps answering the redirect).
 *   An export, an import and a bulk change run once at a time in the whole cluster (a PostgreSQL advisory lock), not only on one node; a second bulk change is answered 503 while one runs.

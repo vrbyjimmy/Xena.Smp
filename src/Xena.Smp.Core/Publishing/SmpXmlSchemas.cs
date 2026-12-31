@@ -18,6 +18,7 @@ public static class SmpXmlSchemas
     private const string BaseUri = "xena-smp-schema:///";
 
     private static readonly Lazy<XmlSchemaSet> Set = new(Load);
+    private static readonly System.Collections.Concurrent.ConcurrentBag<XmlSchemaSet> Pool = [];
 
     /// <summary>The compiled schema set of all specifications. Do not change it.</summary>
     public static XmlSchemaSet All => Set.Value;
@@ -30,7 +31,18 @@ public static class SmpXmlSchemas
     {
         ArgumentNullException.ThrowIfNull(document);
         var errors = new List<string>();
-        document.Validate(All, (_, e) => errors.Add(e.Message), addSchemaInfo: true);
+
+        // a validation adds names to the name table of its set, which is not thread-safe: one set per running validation
+        var set = Pool.TryTake(out var pooled) ? pooled : Load();
+        try
+        {
+            document.Validate(set, (_, e) => errors.Add(e.Message), addSchemaInfo: true);
+        }
+        finally
+        {
+            Pool.Add(set);
+        }
+
         if (errors.Count == 0 && document.Root?.GetSchemaInfo()?.Validity != XmlSchemaValidity.Valid)
         {
             errors.Add($"The element '{document.Root?.Name}' is of no known schema");

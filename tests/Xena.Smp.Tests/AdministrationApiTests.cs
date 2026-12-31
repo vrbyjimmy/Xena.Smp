@@ -31,6 +31,8 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
         Assert.AreEqual("https://ap2.example.org/as4", one.Root!.Element("endpointreference")!.Value);
 
         await AssertStatusAsync(HttpStatusCode.BadRequest, await AsAdminAsync(HttpMethod.Put, "/accesspoint/name/bad", "<accesspoint><certificate>x</certificate></accesspoint>"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await AsAdminAsync(HttpMethod.Put, "/accesspoint/name/bad", AccessPointXml("not a url")));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await AsAdminAsync(HttpMethod.Put, "/accesspoint/name/bad", AccessPointXml("https://ap.example.org", "abc")));
         await AssertStatusAsync(HttpStatusCode.NotFound, await AsAdminAsync(HttpMethod.Get, "/accesspoint/name/none"));
         await AssertStatusAsync(HttpStatusCode.OK, await AsAdminAsync(HttpMethod.Delete, "/accesspoint/name/main"));
         await AssertStatusAsync(HttpStatusCode.NotFound, await AsAdminAsync(HttpMethod.Delete, "/accesspoint/name/main"));
@@ -98,6 +100,24 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
         }
 
         StringAssert.Contains(await Host.Client.GetStringAsync(Path(Participant, Invoice)), "https://old.example.org/as4");
+
+        // the audit of the background change names the administrator
+        var users = new List<string>();
+        for (var i = 0; i < 100 && users.Count < 2; i++)
+        {
+            await Task.Delay(50);
+            await using var db = await Db.OpenAsync();
+            users = db.AuditItems.Where(x => x.Success && x.Action!.Contains("endpoint-url")).Select(x => x.UserId).ToList();
+        }
+
+        CollectionAssert.AreEqual(new[] { AdminId, AdminId }, users);
+
+        // what the change would refuse is refused before the 202
+        foreach (var kind in new[] { "url", "technicalcontacturl" })
+        {
+            var tooLong = new JsonObject { ["oldURL"] = "https://old.example.org/as4", ["newURL"] = "https://new.example.org/" + new string('x', 300) }.ToJsonString();
+            await AssertStatusAsync(HttpStatusCode.BadRequest, await AsAdminAsync(HttpMethod.Post, $"/endpoints/{kind}/bulk-change", tooLong, "application/json"));
+        }
     }
 
     [TestMethod]

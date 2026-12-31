@@ -447,6 +447,11 @@ public sealed class SmpServiceGroupApi(
     public static SgCustomPropertyList ReadCustomProperties(XElement element)
     {
         ArgumentNullException.ThrowIfNull(element);
+        if (element.Name != "customproperties")
+        {
+            throw new SmpBadRequestException($"Failed to parse custom properties from XML: the root element must be 'customproperties' but is '{element.Name}'");
+        }
+
         var list = new SgCustomPropertyList();
         foreach (var e in element.Elements("customproperty"))
         {

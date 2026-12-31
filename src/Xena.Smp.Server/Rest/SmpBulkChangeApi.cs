@@ -77,6 +77,9 @@ public sealed partial class SmpBulkChangeApi(
         _ = Task.Run(
             async () =>
             {
+                // the request and its user are gone by the time of the audit
+                SmpHttpCurrentUserProvider.SetBackgroundUser(user.Id);
+
                 // nothing observes this task: every failure, of the release of the lock too, is logged
                 try
                 {
@@ -118,6 +121,7 @@ public sealed partial class SmpBulkChangeApi(
         }
 
         var newUrl = SmpRestIo.GetString(body, "newURL") ?? throw new SmpBadRequestException("Field 'newURL' is required");
+        CheckLength(newUrl);
         if (!IsValidUrl(newUrl))
         {
             throw new SmpBadRequestException("The new URL is invalid");
@@ -136,6 +140,7 @@ public sealed partial class SmpBulkChangeApi(
     {
         var oldUrl = SmpRestIo.GetString(body, "oldURL") ?? throw new SmpBadRequestException("Field 'oldURL' is required");
         var newUrl = SmpRestIo.GetString(body, "newURL") ?? throw new SmpBadRequestException("Field 'newURL' is required");
+        CheckLength(newUrl);
         if (newUrl == oldUrl)
         {
             throw new SmpBadRequestException("The new technical contact URL is identical to the old technical contact URL");
@@ -191,6 +196,15 @@ public sealed partial class SmpBulkChangeApi(
 
         return (SmpClusterLock.EndpointCertificateBulkChange, "endpoint certificate",
             ct => serviceInformation.UpdateAllEndpointCertificatesAsync(oldCertificate, newCertificate, ct));
+    }
+
+    /// <summary>Checked before the answer: a failure in the background would only be in the log.</summary>
+    private static void CheckLength(string url)
+    {
+        if (url.Length > ServiceInformationManager.EndpointReferenceMaxLength)
+        {
+            throw new SmpBadRequestException($"The new URL may have at most {ServiceInformationManager.EndpointReferenceMaxLength} characters");
+        }
     }
 
     /// <summary>Whether the text is an absolute http or https URL.</summary>

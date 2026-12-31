@@ -232,6 +232,10 @@ public sealed class WriteApiTests : ManagementApiTestBase
             await AsUserAsync(HttpMethod.Put, path, "<customproperties><customproperty type=\"public\" name=\"a\" value=\"1\"/></customproperties>"));
         Assert.AreEqual(1, XDocument.Parse(await (await AsUserAsync(HttpMethod.Get, path)).Content.ReadAsStringAsync()).Root!.Elements().Count());
 
+        // another root is refused, it does not delete the properties
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await AsUserAsync(HttpMethod.Put, path, "<properties/>"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await AsUserAsync(HttpMethod.Put, path, "<customproperties xmlns=\"urn:x\"/>"));
+
         var deleted = await AsUserAsync(HttpMethod.Delete, path);
         await AssertStatusAsync(HttpStatusCode.OK, deleted);
         Assert.AreEqual("1", await deleted.Content.ReadAsStringAsync());

@@ -214,8 +214,15 @@ public sealed partial class SmpApiAuthenticator(
 /// <summary>The current user of the audit: the user authenticated by the REST API in the current request.</summary>
 public sealed class SmpHttpCurrentUserProvider(IHttpContextAccessor accessor) : Xena.Smp.Data.ICurrentUserProvider
 {
+    private static readonly AsyncLocal<string?> BackgroundUserId = new();
+
+    /// <summary>Names the user of the work of the current background task; call it inside the task.</summary>
+    public static void SetBackgroundUser(string userId) => BackgroundUserId.Value = userId;
+
     /// <inheritdoc/>
-    public string? CurrentUserId => accessor.HttpContext?.Items[SmpApiAuthenticator.UserItemKey] is SmpApiUser user
+    public string? CurrentUserId => BackgroundUserId.Value is { } background
+        ? background
+        : accessor.HttpContext?.Items[SmpApiAuthenticator.UserItemKey] is SmpApiUser user
         ? user.Id
         : accessor.HttpContext?.User.Identity?.IsAuthenticated == true
             ? accessor.HttpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value

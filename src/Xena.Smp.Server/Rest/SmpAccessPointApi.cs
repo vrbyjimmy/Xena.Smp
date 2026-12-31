@@ -72,10 +72,20 @@ public sealed class SmpAccessPointApi(AccessPointManager accessPoints, ServiceIn
                 $"The Access Point endpoint reference URL is too long. The maximum length is {ServiceInformationManager.EndpointReferenceMaxLength} characters");
         }
 
+        if (!SmpBulkChangeApi.IsValidUrl(endpointReference))
+        {
+            throw new SmpBadRequestException("The Access Point endpoint reference URL is invalid");
+        }
+
         var certificate = ChildText(root, "certificate");
         if (string.IsNullOrEmpty(certificate))
         {
             throw new SmpBadRequestException("The Access Point certificate may not be empty");
+        }
+
+        if (SmpBulkChangeApi.GetCertificateError(certificate) is { } certificateError)
+        {
+            throw new SmpBadRequestException("The Access Point certificate is invalid: " + certificateError);
         }
 
         var existing = await accessPoints.GetByNameAsync(realName, cancellationToken);
