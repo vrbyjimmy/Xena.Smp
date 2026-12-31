@@ -32,6 +32,25 @@ public sealed class SmpClusterLock : IAsyncDisposable
     /// <summary>The creation of the first administrator.</summary>
     public const long InitialAdministrator = 0x58534D5008;
 
+    /// <summary>
+    /// The key of the lock of the service metadata of one document type of a participant (an endpoint PUT and a
+    /// redirect PUT replace each other in two steps). Different pairs may share a key; they then only wait for each other.
+    /// </summary>
+    public static long ServiceMetadata(string participantId, string documentTypeId)
+    {
+        ArgumentNullException.ThrowIfNull(participantId);
+        ArgumentNullException.ThrowIfNull(documentTypeId);
+
+        // FNV-1a: stable across processes and nodes, unlike string.GetHashCode
+        var hash = 2166136261u;
+        foreach (var b in System.Text.Encoding.UTF8.GetBytes(participantId + "\n" + documentTypeId))
+        {
+            hash = (hash ^ b) * 16777619u;
+        }
+
+        return (0x58534D51L << 32) | hash;
+    }
+
     private readonly SmpDbContext _db;
     private readonly long _key;
 

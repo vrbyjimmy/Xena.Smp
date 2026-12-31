@@ -328,10 +328,13 @@ public static class SmpXmlReader
         }
 
         var zone = text!.Trim()[10..];
-        var offset = zone.Length == 0 || zone == "Z" ? TimeSpan.Zero
-            : TimeSpan.TryParseExact(zone.TrimStart('+', '-'), @"hh\:mm", CultureInfo.InvariantCulture, out var span) ? (zone[0] == '-' ? -span : span)
-            : throw new SmpBadRequestException($"'{text}' is not a valid date");
-        return new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue), offset);
+        if (zone.Length != 0 && zone != "Z" && !TimeSpan.TryParseExact(zone.TrimStart('+', '-'), @"hh\:mm", CultureInfo.InvariantCulture, out _))
+        {
+            throw new SmpBadRequestException($"'{text}' is not a valid date");
+        }
+
+        // the day that was sent, whatever its zone: the dates are written back as the UTC day
+        return new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
     }
 
     private static string? Base64(XElement? element)

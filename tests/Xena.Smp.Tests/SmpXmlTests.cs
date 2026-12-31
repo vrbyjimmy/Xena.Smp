@@ -167,6 +167,22 @@ public sealed class SmpXmlTests
     }
 
     [TestMethod]
+    public void Bdxr2_DatesKeepTheirDay()
+    {
+        var cbc = SmpNamespaces.Bdxr2Basic;
+        var document = new XDocument(SmpXmlWriter.ServiceMetadata(SmpRestType.Bdxr2, CreateParticipant(), Invoice)!);
+        var endpoint = document.Descendants(SmpNamespaces.Bdxr2Aggregate + "Endpoint").First();
+        endpoint.Elements(cbc + "ActivationDate").Remove();
+        endpoint.Elements(cbc + "ExpirationDate").Remove();
+        endpoint.Element(cbc + "AddressURI")!.AddAfterSelf(
+            new XElement(cbc + "ActivationDate", "2025-01-02+02:00"),
+            new XElement(cbc + "ExpirationDate", "2025-03-04-05:00"));
+        var read = SmpXmlReader.ReadServiceMetadata(SmpRestType.Bdxr2, document).Processes[0].Endpoints[0];
+        Assert.AreEqual(new DateTimeOffset(2025, 1, 2, 0, 0, 0, TimeSpan.Zero), read.ServiceActivation);
+        Assert.AreEqual(new DateTimeOffset(2025, 3, 4, 0, 0, 0, TimeSpan.Zero), read.ServiceExpiration);
+    }
+
+    [TestMethod]
     public void CompleteServiceGroup_NotInBdxr2()
         => Assert.ThrowsExactly<NotSupportedException>(() => SmpXmlWriter.CompleteServiceGroup(SmpRestType.Bdxr2, CreateParticipant(), _ => "x"));
 

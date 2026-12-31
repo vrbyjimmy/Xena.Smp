@@ -127,9 +127,9 @@ The REST API of phoss-SMP: the same paths, bodies and answers. A call that chang
 | `PUT /exchange/import/xml/v1/{default owner}` (`?overwrite-existing=true`, `?dry-run=true`) | administrators |
 | `GET /ping`, `/smp-ready`, `/smp-status/` | anyone |
 
-An endpoint whose address is `accesspoint:{name}` and that has no certificate takes both from that Access Point. The export and import files are those of phoss-SMP (XML version 1.0), so that data moves between the two. Where Xena.Smp differs from phoss-SMP:
+As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity overlaps another of the same transport profile is refused (change it by the `PUT` of the whole service metadata). An endpoint whose address is `accesspoint:{name}` and that has no certificate takes both from that Access Point. The export and import files are those of phoss-SMP (XML version 1.0), so that data moves between the two. Where Xena.Smp differs from phoss-SMP:
 
-*   The user is checked before the body is read, Basic authentication is refused for users with two-factor authentication and can be switched off, and failed passwords lock a user out for a while.
+*   The user is checked before the body is read, Basic authentication is refused for users with two-factor authentication and can be switched off, and a user locked out of the administration is refused. Failed passwords of the API do not lock a user out (anyone could lock any user out by them); limit the rate of requests in front of the server.
 *   The Access Point API, the bulk changes, the export of all and the import are for administrators only.
 *   A `PUT` of an existing service group keeps its custom properties.
 *   Endpoints and a redirect of one document type replace each other (phoss-SMP keeps both and keeps answering the redirect).

@@ -40,6 +40,10 @@ public sealed partial class SmpApiAuthenticator(
     /// <summary>The key of <see cref="HttpContext.Items"/> holding the <see cref="SmpApiUser"/> of the request.</summary>
     public const string UserItemKey = "Xena.Smp.ApiUser";
 
+    private static readonly SmpUser DummyUser = new();
+
+    private static readonly Lazy<string> DummyHash = new(() => new PasswordHasher<SmpUser>().HashPassword(DummyUser, Guid.NewGuid().ToString()));
+
     private readonly SmpServerOptions _options = options.Value;
 
     /// <summary>The user of the request; throws when the credentials are missing or wrong.</summary>
@@ -160,6 +164,8 @@ public sealed partial class SmpApiAuthenticator(
         var user = await users.FindByNameAsync(userName);
         if (user is null)
         {
+            // as long as the check of a password, so that the time does not tell which users exist
+            users.PasswordHasher.VerifyHashedPassword(DummyUser, DummyHash.Value, password);
             LogFailed(SmpPublicApiMiddleware.LogEscape(userName), "unknown user");
             throw new SmpUnauthorizedException(Details($"Unknown user '{userName}'"));
         }
@@ -170,16 +176,12 @@ public sealed partial class SmpApiAuthenticator(
             throw new SmpUnauthorizedException(Details("User is locked out!"));
         }
 
+        // failed passwords of the API are not counted (as phoss-SMP): anyone could lock any user out by them, also from
+        // the logins of the administration; a lockout of the administration holds here too
         if (!await users.CheckPasswordAsync(user, password))
         {
-            await users.AccessFailedAsync(user);
             LogFailed(SmpPublicApiMiddleware.LogEscape(userName), "wrong password");
             throw new SmpUnauthorizedException(AuthFailedMessage);
-        }
-
-        if (await users.GetAccessFailedCountAsync(user) > 0)
-        {
-            await users.ResetAccessFailedCountAsync(user);
         }
 
         if (await users.GetTwoFactorEnabledAsync(user))

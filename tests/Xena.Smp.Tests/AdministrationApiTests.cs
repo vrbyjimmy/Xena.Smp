@@ -260,5 +260,20 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
         var result = await AsAdminAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName, bad);
         StringAssert.Contains(await result.Content.ReadAsStringAsync(), "error");
         Assert.IsNull(await Host.Get<ServiceGroupManager>().GetAsync(new ParticipantIdentifier("iso6523-actorid-upis", "9915:good")));
+
+        // a process twice in one service information is an error of that service group, not of the server
+        var process = """<process><processidentifier scheme="cenbii-procid-ubl" value="urn:x"/></process>""";
+        var twice = $"""
+            <smp-data version="1.0">
+              <servicegroup ownerid="x"><participant scheme="iso6523-actorid-upis" value="9915:good"/></servicegroup>
+              <servicegroup ownerid="x"><participant scheme="iso6523-actorid-upis" value="9915:twice"/>
+                <serviceinfo><doctypeidentifier scheme="busdox-docid-qns" value="{Invoice.Value}"/>{process}{process}</serviceinfo>
+              </servicegroup>
+            </smp-data>
+            """;
+        result = await AsAdminAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName, twice);
+        await AssertStatusAsync(HttpStatusCode.OK, result);
+        StringAssert.Contains(await result.Content.ReadAsStringAsync(), "already contained");
+        Assert.IsNull(await Host.Get<ServiceGroupManager>().GetAsync(new ParticipantIdentifier("iso6523-actorid-upis", "9915:good")));
     }
 }

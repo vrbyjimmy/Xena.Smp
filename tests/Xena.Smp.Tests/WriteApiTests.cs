@@ -131,6 +131,22 @@ public sealed class WriteApiTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task ServiceMetadata_ConcurrentRedirectAndEndpointsLeaveOne()
+    {
+        await CreateByApiAsync(Participant);
+        var second = await StartAsync();
+        for (var i = 0; i < 8; i++)
+        {
+            await Task.WhenAll(
+                AsUserAsync(HttpMethod.Put, Path(Participant, Invoice), RedirectXml("https://other-smp.example.org/x")),
+                SendAsync(HttpMethod.Put, Path(Participant, Invoice), Basic(UserName), ServiceMetadataXml(Participant, Invoice), host: second));
+            var hasRedirect = await Host.Get<RedirectManager>().GetAsync(Participant, Invoice) is not null;
+            var hasEndpoints = await Host.Get<ServiceInformationManager>().GetAsync(Participant, Invoice) is not null;
+            Assert.IsTrue(hasRedirect ^ hasEndpoints, $"round {i}: redirect {hasRedirect}, endpoints {hasEndpoints}");
+        }
+    }
+
+    [TestMethod]
     public async Task Endpoint_PutAndProcessDelete()
     {
         await CreateByApiAsync(Participant);

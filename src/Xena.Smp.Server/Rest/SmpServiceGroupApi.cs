@@ -5,7 +5,9 @@
 
 using System.Globalization;
 using System.Xml.Linq;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Xena.Smp.Data;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Domain;
 using Xena.Smp.Identifiers;
@@ -27,6 +29,7 @@ public sealed class SmpServiceGroupApi(
     BusinessCardManager businessCards,
     AccessPointManager accessPoints,
     SmpPublicDataCache cache,
+    IDbContextFactory<SmpDbContext> contextFactory,
     IOptions<SmpServerOptions> options)
 {
     private readonly SmpServerOptions _options = options.Value;
@@ -180,6 +183,10 @@ public sealed class SmpServiceGroupApi(
         }
 
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
+
+        // the save and the delete of the other kind are two steps: one PUT of the document type at a time
+        await using var metadataLock = await SmpClusterLock.AcquireAsync(
+            contextFactory, SmpClusterLock.ServiceMetadata(pathId.UriEncoded, pathDocumentTypeIdentifier.UriEncoded), cancellationToken);
         if (payload.Redirect is { } redirect)
         {
             if (string.IsNullOrWhiteSpace(redirect.Href))
@@ -257,6 +264,8 @@ public sealed class SmpServiceGroupApi(
 
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
         var endpoint = await CreateEndpointAsync(payload, cancellationToken);
+        await using var metadataLock = await SmpClusterLock.AcquireAsync(
+            contextFactory, SmpClusterLock.ServiceMetadata(pathId.UriEncoded, documentTypeId.UriEncoded), cancellationToken);
         await serviceInformation.UpdateAsync(
             pathId,
             documentTypeId,

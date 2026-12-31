@@ -275,9 +275,17 @@ public static class SmpExchangeXml
         {
             LastModified = ParseDateTime(element.Attribute("lastmoddt")?.Value),
         };
-        var infos = element.Elements(ElementServiceInfo).Select(i => ReadServiceInformation(i, participantId, identifiers)).ToList();
-        var redirects = element.Elements(ElementRedirect).Select(r => ReadRedirect(r, participantId, identifiers)).ToList();
-        return new SmpExchangeServiceGroup(serviceGroup, infos, redirects);
+        try
+        {
+            var infos = element.Elements(ElementServiceInfo).Select(i => ReadServiceInformation(i, participantId, identifiers)).ToList();
+            var redirects = element.Elements(ElementRedirect).Select(r => ReadRedirect(r, participantId, identifiers)).ToList();
+            return new SmpExchangeServiceGroup(serviceGroup, infos, redirects);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            // a process twice, an empty ID and the like
+            throw new FormatException(ex.Message, ex);
+        }
     }
 
     /// <summary>Reads a business card; the participant is made by <paramref name="identifiers"/>.</summary>

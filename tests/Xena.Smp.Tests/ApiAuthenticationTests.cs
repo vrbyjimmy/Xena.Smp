@@ -98,15 +98,25 @@ public sealed class ApiAuthenticationTests : ManagementApiTestBase
     }
 
     [TestMethod]
-    public async Task Basic_LocksOutAfterFailures()
+    public async Task Basic_WrongPasswordsDoNotLockOutButALockoutHolds()
     {
-        for (var i = 0; i < 5; i++)
+        // a public read with wrong credentials of another user must not lock that user out
+        for (var i = 0; i < 6; i++)
         {
+            await Host.Client.SendAsync(new HttpRequestMessage(HttpMethod.Get, Path(Participant) + "/customproperties") { Headers = { Authorization = Basic(UserName, "wrong") } });
             await AssertStatusAsync(HttpStatusCode.Forbidden, await SendAsync(HttpMethod.Put, Path(Participant), Basic(UserName, "wrong"), ServiceGroupXml(Participant)));
         }
 
-        await AssertStatusAsync(HttpStatusCode.Forbidden, await AsUserAsync(HttpMethod.Put, Path(Participant), ServiceGroupXml(Participant)));
-        Assert.IsNull(await Host.Get<ServiceGroupManager>().GetAsync(Participant));
+        await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Put, Path(Participant), ServiceGroupXml(Participant)));
+
+        await using (var scope = Host.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<SmpUser>>();
+            await users.SetLockoutEndDateAsync((await users.FindByIdAsync(UserId))!, DateTimeOffset.UtcNow.AddHours(1));
+        }
+
+        await AssertStatusAsync(HttpStatusCode.Forbidden, await AsUserAsync(HttpMethod.Delete, Path(Participant)));
+        Assert.IsNotNull(await Host.Get<ServiceGroupManager>().GetAsync(Participant));
     }
 
     [TestMethod]

@@ -253,7 +253,7 @@ public sealed partial class SmpExchangeApi(
             {
                 imported = SmpExchangeXml.ReadServiceGroup(element, serviceGroupApi.Identifiers, _ => ownerId);
             }
-            catch (FormatException ex)
+            catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException)
             {
                 report.Error(null, "Error parsing Service Group - will ignore it: " + ex.Message);
                 continue;
@@ -293,7 +293,7 @@ public sealed partial class SmpExchangeApi(
                 {
                     card = SmpExchangeXml.ReadBusinessCard(element, serviceGroupApi.Identifiers);
                 }
-                catch (FormatException ex)
+                catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException)
                 {
                     report.Error(null, "Failed to read Business Card: " + ex.Message);
                     continue;
