@@ -349,10 +349,12 @@ public sealed class PublicApiTests
         Assert.AreEqual("https://[::1]:9443" + Path(Participant, Invoice), await GetFirstHrefAsync(rfc, r =>
             r.Headers.Add("Forwarded", "for=1.2.3.4;proto=http;host=client.example.org, for=5.6.7.8;proto=https;host=\"[::1]:9443\"")));
 
-        var withBase = await StartAsync(new() { ["Smp:PublicUrl"] = "https://smp.example.org" }, pathBase: "/smp");
+        var withBase = await StartAsync(new() { ["Smp:PublicUrl"] = "https://smp.example.org/smp/" }, pathBase: "/smp");
         Assert.AreEqual("https://smp.example.org/smp" + Path(Participant, Invoice), await GetFirstHrefAsync(withBase, null, "/smp"));
-        var forceRoot = await StartAsync(new() { ["Smp:PublicUrl"] = "https://smp.example.org", ["Smp:ForceRoot"] = "true" }, pathBase: "/smp");
-        Assert.AreEqual("https://smp.example.org" + Path(Participant, Invoice), await GetFirstHrefAsync(forceRoot, null, "/smp"));
+        var requestBase = await StartAsync(new() { ["Smp:PublicUrlMode"] = "request" }, pathBase: "/smp");
+        Assert.AreEqual("http://localhost/smp" + Path(Participant, Invoice), await GetFirstHrefAsync(requestBase, null, "/smp"));
+        var forceRoot = await StartAsync(new() { ["Smp:PublicUrlMode"] = "request", ["Smp:ForceRoot"] = "true" }, pathBase: "/smp");
+        Assert.AreEqual("http://localhost" + Path(Participant, Invoice), await GetFirstHrefAsync(forceRoot, null, "/smp"));
     }
 
     [TestMethod]

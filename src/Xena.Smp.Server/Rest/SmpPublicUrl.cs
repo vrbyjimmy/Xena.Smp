@@ -24,13 +24,14 @@ public sealed class SmpPublicUrl
         ArgumentNullException.ThrowIfNull(options);
         Mode = GetEffectiveMode(options);
         var contextPath = options.ForceRoot ? string.Empty : request.PathBase.ToUriComponent();
+        // a configured public URL is the whole base URL, path included; the others are completed by the path base
         _base = Mode switch
         {
             SmpPublicUrlMode.Default => options.PublicUrl!.TrimEnd('/'),
-            SmpPublicUrlMode.XForwardedHeader => GetXForwardedServer(request),
-            SmpPublicUrlMode.ForwardedHeader => GetForwardedServer(request),
-            _ => GetFullServerName(request.Scheme, request.Host.Host, request.Host.Port ?? -1),
-        } + contextPath;
+            SmpPublicUrlMode.XForwardedHeader => GetXForwardedServer(request) + contextPath,
+            SmpPublicUrlMode.ForwardedHeader => GetForwardedServer(request) + contextPath,
+            _ => GetFullServerName(request.Scheme, request.Host.Host, request.Host.Port ?? -1) + contextPath,
+        };
         _prefix = options.GetRestType().GetQueryPathPrefix();
     }
 

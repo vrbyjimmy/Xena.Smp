@@ -23,7 +23,10 @@ public sealed class SmpServerOptions
     /// <summary>The REST API: <c>peppol</c>, <c>bdxr</c> (OASIS BDXR SMP 1) or <c>bdxr2</c> (<c>smp.rest.type</c>).</summary>
     public string RestType { get; set; } = "peppol";
 
-    /// <summary>The public URL of the SMP, used in the URLs of the responses (<c>smp.publicurl</c>).</summary>
+    /// <summary>
+    /// The public URL of the SMP with the path of the application, e.g. <c>https://smp.example.org/smp</c>: the base of
+    /// the URLs of the responses (<c>smp.publicurl</c>).
+    /// </summary>
     public string? PublicUrl { get; set; }
 
     /// <summary>
@@ -32,7 +35,10 @@ public sealed class SmpServerOptions
     /// </summary>
     public string PublicUrlMode { get; set; } = "default";
 
-    /// <summary>Whether the URLs of the responses leave out the path base of the application (<c>smp.forceroot</c>).</summary>
+    /// <summary>
+    /// Whether the URLs built from the request leave out the path base of the application (<c>smp.forceroot</c>); a
+    /// configured <see cref="PublicUrl"/> is used as it is.
+    /// </summary>
     public bool ForceRoot { get; set; }
 
     /// <summary>The key that signs the responses.</summary>
@@ -143,6 +149,12 @@ public sealed class SmpCacheOptions
 
     /// <summary>The prefix of all keys and channels in Garnet, so that several SMPs can share one Garnet.</summary>
     public string KeyPrefix { get; set; } = "xena-smp";
+
+    /// <summary>How long a node remembers that a participant does not exist (in its memory only).</summary>
+    public TimeSpan MissDuration { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>The most values a node keeps in its memory; the least used go first.</summary>
+    public long MaxMemoryEntries { get; set; } = 100_000;
 
     /// <summary>How long a value is kept in Garnet.</summary>
     public TimeSpan Duration { get; set; } = TimeSpan.FromMinutes(30);

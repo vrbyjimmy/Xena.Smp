@@ -1,6 +1,8 @@
 // Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+using System.Formats.Asn1;
+using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -58,8 +60,12 @@ public sealed partial class SmpSigningKey : IDisposable
         var keys = all.Where(c => c.HasPrivateKey).ToList();
         if (!string.IsNullOrWhiteSpace(keystore.KeyAlias))
         {
-            keys = [.. keys.Where(c => string.Equals(c.FriendlyName, keystore.KeyAlias, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(c.GetNameInfo(X509NameType.SimpleName, false), keystore.KeyAlias, StringComparison.OrdinalIgnoreCase))];
+            // the alias is the friendly name of the entry (as a Java keystore writes it); else the common name
+            var named = GetThumbprintsOfAlias(File.ReadAllBytes(path), keystore.Password, keystore.KeyAlias);
+            var byAlias = keys.Where(c => named.Contains(c.Thumbprint)).ToList();
+            keys = byAlias.Count > 0
+                ? byAlias
+                : [.. keys.Where(c => string.Equals(c.GetNameInfo(X509NameType.SimpleName, false), keystore.KeyAlias, StringComparison.OrdinalIgnoreCase))];
         }
 
         return keys.Count switch
@@ -69,6 +75,76 @@ public sealed partial class SmpSigningKey : IDisposable
             _ => throw new InvalidOperationException($"The keystore '{path}' has {keys.Count} private keys; name one with Smp:Keystore:KeyAlias"),
         };
     }
+
+    /// <summary>
+    /// The thumbprints of the certificates of a PKCS#12 file that have the friendly name, or whose private key has it
+    /// (matched by the local key ID). The friendly name is not read by <see cref="X509Certificate2"/> outside Windows.
+    /// </summary>
+    public static HashSet<string> GetThumbprintsOfAlias(byte[] pkcs12, string? password, string alias)
+    {
+        ArgumentNullException.ThrowIfNull(alias);
+        var info = Pkcs12Info.Decode(pkcs12, out _);
+        var certificates = new List<(string Thumbprint, string? Name, string? KeyId)>();
+        var keyIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var safe in info.AuthenticatedSafe)
+        {
+            if (safe.ConfidentialityMode == Pkcs12ConfidentialityMode.Password)
+            {
+                safe.Decrypt(password ?? string.Empty);
+            }
+            else if (safe.ConfidentialityMode != Pkcs12ConfidentialityMode.None)
+            {
+                continue;
+            }
+
+            foreach (var bag in safe.GetBags())
+            {
+                var name = GetAttribute(bag, FriendlyNameOid, ReadBmpString);
+                var keyId = GetAttribute(bag, LocalKeyIdOid, ReadOctetString);
+                if (bag is Pkcs12CertBag { IsX509Certificate: true } certBag)
+                {
+                    using var certificate = certBag.GetCertificate();
+                    certificates.Add((certificate.Thumbprint, name, keyId));
+                }
+                else if (bag is Pkcs12ShroudedKeyBag or Pkcs12KeyBag && keyId is not null
+                    && string.Equals(name, alias, StringComparison.OrdinalIgnoreCase))
+                {
+                    keyIds.Add(keyId);
+                }
+            }
+        }
+
+        return [.. certificates
+            .Where(c => string.Equals(c.Name, alias, StringComparison.OrdinalIgnoreCase) || (c.KeyId is not null && keyIds.Contains(c.KeyId)))
+            .Select(c => c.Thumbprint)];
+    }
+
+    private const string FriendlyNameOid = "1.2.840.113549.1.9.20";
+    private const string LocalKeyIdOid = "1.2.840.113549.1.9.21";
+
+    private static string? GetAttribute(Pkcs12SafeBag bag, string oid, Func<byte[], string?> read)
+    {
+        foreach (var attribute in bag.Attributes)
+        {
+            if (attribute.Oid.Value == oid && attribute.Values.Count > 0)
+            {
+                try
+                {
+                    return read(attribute.Values[0].RawData);
+                }
+                catch (AsnContentException)
+                {
+                    return null;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string ReadBmpString(byte[] data) => new AsnReader(data, AsnEncodingRules.BER).ReadCharacterString(UniversalTagNumber.BMPString);
+
+    private static string ReadOctetString(byte[] data) => Convert.ToHexString(new AsnReader(data, AsnEncodingRules.BER).ReadOctetString());
 
     /// <inheritdoc/>
     public void Dispose() => _certificate?.Dispose();

@@ -38,10 +38,14 @@ internal sealed class TestDatabase : IAsyncDisposable
 
     public ServiceProvider Services { get; }
 
-    public static async Task<TestDatabase> CreateAsync(bool initialize = true)
+    public static async Task<TestDatabase> CreateAsync(bool initialize = true, bool create = true)
     {
         var database = new TestDatabase();
-        await database.ExecuteOnServerAsync($"CREATE DATABASE {database._name}");
+        if (create)
+        {
+            await database.ExecuteOnServerAsync($"CREATE DATABASE {database._name}");
+        }
+
         if (initialize)
         {
             await database.Get<SmpDatabaseInitializer>().InitializeAsync();

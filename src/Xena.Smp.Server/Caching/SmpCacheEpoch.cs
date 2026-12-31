@@ -29,6 +29,8 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
     private volatile string _current = "0";
     private IConnectionMultiplexer? _connection;
     private Task? _started;
+    private bool _subscribed;
+    private long _lastStart;
 
     /// <summary>Creates the epoch.</summary>
     public SmpCacheEpoch(SmpGarnetConnection garnet, IOptions<SmpServerOptions> options, ILogger<SmpCacheEpoch> logger)
@@ -47,7 +49,18 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
     public string Current => _current;
 
     /// <summary>Reads the epoch of Garnet and listens to its changes. Does nothing without Garnet; never fails.</summary>
-    public Task StartAsync() => _started ??= StartCoreAsync();
+    public Task StartAsync()
+    {
+        var started = _started;
+        if (started is null || (!_subscribed && started.IsCompleted && Environment.TickCount64 - Interlocked.Read(ref _lastStart) > 5000))
+        {
+            // the first time, and again every few seconds while Garnet could not be reached
+            Interlocked.Exchange(ref _lastStart, Environment.TickCount64);
+            started = _started = StartCoreAsync();
+        }
+
+        return started;
+    }
 
     /// <summary>Starts a new epoch on all nodes.</summary>
     public async Task NextAsync()
@@ -60,7 +73,15 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
             {
                 try
                 {
-                    var next = await _connection.GetDatabase().StringIncrementAsync(_key);
+                    var database = _connection.GetDatabase();
+                    var next = await database.StringIncrementAsync(_key);
+                    var shared = Interlocked.Read(ref _shared);
+                    if (next <= shared)
+                    {
+                        // Garnet started empty: go on above every epoch this node has seen
+                        next = await database.StringIncrementAsync(_key, shared - next + 1);
+                    }
+
                     await _connection.GetSubscriber().PublishAsync(_channel, next.ToString(CultureInfo.InvariantCulture));
                     _pending = false;
                     Interlocked.Exchange(ref _local, 0);
@@ -117,15 +138,14 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
 
         try
         {
-            _connection = await _garnet.GetAsync();
-            _connection.ConnectionRestored += OnConnectionRestored;
-            await _connection.GetSubscriber().SubscribeAsync(_channel, (_, value) =>
+            if (_connection is null)
             {
-                if (long.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var epoch))
-                {
-                    SetShared(epoch);
-                }
-            });
+                var connection = await _garnet.GetAsync();
+                connection.ConnectionRestored += OnConnectionRestored;
+                _connection = connection;
+            }
+
+            await SubscribeAsync();
             await ReadSharedAsync();
         }
         catch (RedisException ex)
@@ -136,6 +156,23 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
         {
             LogGarnetFailed(ex);
         }
+    }
+
+    private async Task SubscribeAsync()
+    {
+        if (_subscribed)
+        {
+            return;
+        }
+
+        await _connection!.GetSubscriber().SubscribeAsync(_channel, (_, value) =>
+        {
+            if (long.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var epoch))
+            {
+                SetShared(epoch);
+            }
+        });
+        _subscribed = true;
     }
 
     private async Task ReadSharedAsync()
@@ -152,6 +189,7 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
         {
             try
             {
+                await SubscribeAsync();
                 await ReadSharedAsync();
                 if (_pending)
                 {

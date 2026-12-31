@@ -3,6 +3,9 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 using Xena.Smp.Data.Entities;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Domain;
@@ -39,6 +42,20 @@ public sealed class SmpDatabaseInitializer(IDbContextFactory<SmpDbContext> conte
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // the database itself, as MigrateAsync would make it; another instance may make it at the same time
+        var creator = db.GetService<IRelationalDatabaseCreator>();
+        if (!await creator.ExistsAsync(cancellationToken))
+        {
+            try
+            {
+                await creator.CreateAsync(cancellationToken);
+            }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.DuplicateDatabase)
+            {
+                // made by another instance
+            }
+        }
 
         // the lock of the migrations of EF Core ends with the transaction of each migration: a session lock keeps
         // other instances out until all migrations are applied

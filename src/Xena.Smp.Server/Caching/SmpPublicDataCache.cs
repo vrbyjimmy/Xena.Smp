@@ -1,6 +1,7 @@
 // Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Caching.StackExchangeRedis;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -43,6 +44,8 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
     private readonly SmpCacheOptions _options;
     private readonly ILogger<SmpPublicDataCache> _logger;
     private readonly FusionCache? _cache;
+    private readonly MemoryCache? _memory;
+    private readonly FusionCacheEntryOptions? _missOptions;
     private readonly string _keyHead;
     private readonly long[] _generations = new long[StripeCount];
     private readonly CancellationTokenSource _stopping = new();
@@ -81,7 +84,14 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
             ReThrowDistributedCacheExceptions = false,
             ReThrowBackplaneExceptions = false,
             ReThrowSerializationExceptions = false,
+            Size = 1,
         };
+
+        // that a participant does not exist is kept briefly and only in memory: unknown identifiers cost no Garnet space
+        _missOptions = entryOptions.Duplicate(Min(_options.MissDuration, _options.Duration));
+        _missOptions.MemoryCacheDuration = null;
+        _missOptions.SkipDistributedCacheWrite = true;
+        _missOptions.SkipBackplaneNotifications = true;
         var cacheOptions = new FusionCacheOptions
         {
             CacheName = "Xena.Smp",
@@ -93,7 +103,8 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
             EnableAutoRecovery = true,
             WaitForInitialBackplaneSubscribe = true,
         };
-        _cache = new FusionCache(cacheOptions, logger: loggerFactory.CreateLogger<FusionCache>());
+        _memory = new MemoryCache(new MemoryCacheOptions { SizeLimit = Math.Max(1, _options.MaxMemoryEntries) });
+        _cache = new FusionCache(cacheOptions, _memory, loggerFactory.CreateLogger<FusionCache>());
         if (shared)
         {
             var distributed = new RedisCache(new RedisCacheOptions { ConnectionMultiplexerFactory = garnet.GetAsync });
@@ -142,6 +153,8 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
             _cache.Dispose();
         }
 
+        _memory?.Dispose();
+
         _stopping.Dispose();
     }
 
@@ -169,7 +182,7 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
         var value = await load(cancellationToken);
         if (IsCurrent(stripe, generation, epoch))
         {
-            await _cache.SetAsync(key, new SmpCacheEntry<T>(value), token: CancellationToken.None);
+            await _cache.SetAsync(key, new SmpCacheEntry<T>(value), value is null ? _missOptions : null, token: CancellationToken.None);
             if (!IsCurrent(stripe, generation, epoch))
             {
                 // invalidated while it was stored: what was stored may be older than the change

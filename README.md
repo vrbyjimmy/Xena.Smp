@@ -90,16 +90,17 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `ConnectionStrings:Garnet` or `Smp:Cache:Garnet` | empty | Garnet (or Redis), e.g. `garnet:6379`. Empty: each node caches in its memory alone. |
 | `Smp:IdentifierType` | `peppol` | `peppol`, `peppol-lax`, `simple`, `bdxr1`, `bdxr2` or `dbnalliance`. |
 | `Smp:RestType` | `peppol` | `peppol`, `bdxr` (OASIS BDXR SMP 1) or `bdxr2`. |
-| `Smp:PublicUrl`, `Smp:PublicUrlMode` | empty, `default` | The URL in the responses: the configured one, or `request`, `x-forwarded-header`, `forwarded-header`. |
-| `Smp:ForceRoot` | `false` | Leave the path of the application out of the URLs (behind a proxy that strips it). |
-| `Smp:Keystore:Path`, `Password`, `KeyAlias` | | The PKCS#12 file with the signing key. A PEM certificate with `PrivateKeyPath` works too. |
+| `Smp:PublicUrl`, `Smp:PublicUrlMode` | empty, `default` | The URL in the responses: the configured one with the path of the application (`https://smp.example.org/smp`), or built by `request`, `x-forwarded-header`, `forwarded-header`. |
+| `Smp:ForceRoot` | `false` | Leave the path of the application out of the URLs built from the request (behind a proxy that strips it). |
+| `Smp:Keystore:Path`, `Password`, `KeyAlias` | | The PKCS#12 file with the signing key; the alias is the name of the entry (or the common name of its certificate). A PEM certificate with `PrivateKeyPath` works too. |
 | `Smp:Rest:HttpCacheMaxAge`, `HttpCacheETag`, `HttpCacheLastModified` | off | HTTP caching of the responses. |
 | `Smp:Rest:PayloadOnError` | `true` | Tell the reason of an error in the body. |
 | `Smp:Cache:Duration`, `MemoryDuration` | 30 min, 1 min | How long a value stays in Garnet and in the memory of a node. |
+| `Smp:Cache:MissDuration`, `MaxMemoryEntries` | 10 s, 100 000 | How long a node remembers an unknown participant (in memory only), and how many values a node keeps. |
 
 ### Several nodes
 
-Run any number of nodes on one database and one Garnet behind a load balancer. Each node keeps the public data in its memory and in Garnet, and every change is announced to all nodes over Garnet, after it is committed. A read that started before a change can not put the old data back: the node drops what it read when a change arrives meanwhile, and every change is announced a second time a moment later. If Garnet can not be reached, the nodes read from the database and keep working. The keys of ASP.NET Core Data Protection are in the database, so that a login is valid on every node.
+Run any number of nodes on one database and one Garnet behind a load balancer. Each node keeps the public data in its memory and in Garnet, and every change is announced to all nodes over Garnet, after it is committed. A read that started before a change can not put the old data back: the node drops what it read when a change arrives meanwhile, and every change is announced a second time a moment later. If Garnet can not be reached, the nodes read from the database and keep working. The keys of ASP.NET Core Data Protection are in the database, so that a login is valid on every node. They are stored as they are: whoever can read the database can read them, so protect the database and its backups like the signing key.
 
 ## Building and testing
 

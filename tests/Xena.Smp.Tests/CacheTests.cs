@@ -112,8 +112,10 @@ public sealed class CacheTests
         Assert.AreEqual(1, sourceA.Loads + sourceB.Loads, "the second node reads what the first stored in Garnet");
 
         await ChangeUrlAsync(a, NewUrl);
-        Assert.Contains(NewUrl, await GetMetadataAsync(b));
         Assert.Contains(NewUrl, await GetMetadataAsync(a));
+
+        // the message to the other node goes over Garnet: it arrives a moment after the commit
+        await WaitForAsync(async () => (await GetMetadataAsync(b)).Contains(NewUrl, StringComparison.Ordinal));
     }
 
     [TestMethod]
@@ -204,6 +206,69 @@ public sealed class CacheTests
     }
 
     [TestMethod]
+    public async Task GarnetRestartsEmpty_BulkChangeStillReachesAllNodes()
+    {
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        var (b, _) = await StartNodeAsync(_garnet.Configuration);
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+        await a.Get<ServiceInformationManager>().UpdateAllEndpointUrlsAsync(null, OldUrl, NewUrl);
+        await a.Get<ServiceInformationManager>().UpdateAllEndpointUrlsAsync(null, NewUrl, OldUrl);
+        await WaitForAsync(async () => (await GetMetadataAsync(b)).Contains(OldUrl, StringComparison.Ordinal));
+
+        // the epoch counter of Garnet starts again below the epoch of the nodes
+        _garnet.Stop();
+        _garnet.Start();
+        await WaitForAsync(async () => (await GetMetadataAsync(b)).Contains(OldUrl, StringComparison.Ordinal)
+            && await IsConnectedAsync(a) && await IsConnectedAsync(b));
+        await a.Get<ServiceInformationManager>().UpdateAllEndpointUrlsAsync(null, OldUrl, NewUrl);
+        await WaitForAsync(async () => (await GetMetadataAsync(b)).Contains(NewUrl, StringComparison.Ordinal)
+            && (await GetMetadataAsync(a)).Contains(NewUrl, StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task NodeStartedWhileGarnetWasDown_HearsOfChangesLater()
+    {
+        _garnet = new TestGarnet();
+        _garnet.Stop();
+        var (b, _) = await StartNodeAsync(_garnet.Configuration);
+        await PublicApiTests.CreateParticipantAsync(b, url: OldUrl);
+        Assert.Contains(OldUrl, await GetMetadataAsync(b));
+
+        _garnet.Start();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        await WaitForAsync(async () => (await GetMetadataAsync(b)).Contains(OldUrl, StringComparison.Ordinal) && await IsConnectedAsync(b));
+        await Task.Delay(TimeSpan.FromSeconds(6));
+        Assert.Contains(OldUrl, await GetMetadataAsync(b));
+        await a.Get<ServiceInformationManager>().UpdateAllEndpointUrlsAsync(null, OldUrl, NewUrl);
+        await WaitForAsync(async () => (await GetMetadataAsync(b)).Contains(NewUrl, StringComparison.Ordinal));
+    }
+
+    private static async Task<bool> IsConnectedAsync(SmpTestHost host)
+        => (await host.Get<SmpGarnetConnection>().GetAsync()).IsConnected;
+
+    [TestMethod]
+    public async Task UnknownParticipant_IsNotKeptInGarnet()
+    {
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        var (b, _) = await StartNodeAsync(_garnet.Configuration);
+        var unknown = "/" + SmpUrlCoder.EncodeIdentifier(Participant);
+        using (var response = await b.Client.GetAsync(unknown))
+        {
+            Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+        }
+
+        var connection = await a.Get<SmpGarnetConnection>().GetAsync();
+        var server = connection.GetServers().Single();
+        Assert.IsFalse(server.Keys(pattern: "*:p:*").Any(), "a miss is kept in the memory of the node only");
+
+        // created on another node: the miss is dropped at once
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+        await WaitForAsync(async () => (await b.Client.GetAsync(MetadataPath)).StatusCode == HttpStatusCode.OK);
+    }
+
+    [TestMethod]
     public async Task Settings_ChangeIsSeenOnAllNodes()
     {
         _garnet = new TestGarnet();
@@ -212,7 +277,7 @@ public sealed class CacheTests
         Assert.IsTrue((await b.Get<SmpPublicDataCache>().GetSettingsAsync()).DirectoryIntegrationEnabled);
         var settings = a.Get<SettingsManager>();
         await settings.UpdateAsync(await settings.GetAsync() with { DirectoryIntegrationEnabled = false });
-        Assert.IsFalse((await b.Get<SmpPublicDataCache>().GetSettingsAsync()).DirectoryIntegrationEnabled);
+        await WaitForAsync(async () => !(await b.Get<SmpPublicDataCache>().GetSettingsAsync()).DirectoryIntegrationEnabled);
     }
 
     [TestMethod]
@@ -244,7 +309,7 @@ public sealed class CacheTests
 
     private static async Task WaitForAsync(Func<Task<bool>> condition)
     {
-        var until = DateTime.UtcNow.AddSeconds(10);
+        var until = DateTime.UtcNow.AddSeconds(30);
         while (!await condition())
         {
             Assert.IsLessThan(until, DateTime.UtcNow, "The condition was not met in time");
