@@ -55,8 +55,6 @@ public sealed partial class SmpExchangeApi(
     /// <summary>The version written into exports.</summary>
     public static readonly string SmpVersion = typeof(SmpExchangeApi).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 
-    private const int MaxExtensionDepth = SmpXmlReader.MaxDepth - 10;
-
     private enum Level
     {
         Info,
@@ -534,7 +532,7 @@ public sealed partial class SmpExchangeApi(
 
     // deeper XML could be saved, but the answer with it not be signed
     private static string? FindExtensionError(SmpExtensionList extensions)
-        => extensions.Depth > MaxExtensionDepth ? $"an extension is nested deeper than {MaxExtensionDepth} levels" : null;
+        => extensions.Depth > SmpXmlReader.MaxExtensionDepth ? $"an extension is nested deeper than {SmpXmlReader.MaxExtensionDepth} levels" : null;
 
     private static bool HasOverlappingEndpoints(SmpServiceInformation info)
         => info.Processes.SelectMany(p => p.Endpoints.GroupBy(e => e.TransportProfile)).Any(g =>

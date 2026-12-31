@@ -117,6 +117,9 @@ public static class SmpXmlReader
     /// </summary>
     public const int MaxDepth = 50;
 
+    /// <summary>How deep the XML of an extension may be nested, in every payload and in an import.</summary>
+    public const int MaxExtensionDepth = 40;
+
     // OASIS BDXR SMP 2 gives each process of a group all endpoints of the group: a small document could make millions
     private const int MaxBdxr2Endpoints = 10_000;
 
@@ -270,7 +273,7 @@ public static class SmpXmlReader
             return null;
         }
 
-        return DateTimeOffset.TryParse(text.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var value)
+        return SmpXmlText.TryParseDateTime(text, out var value)
             ? value
             : throw new SmpBadRequestException($"'{text}' is not a valid date and time");
     }
@@ -435,6 +438,11 @@ public static class SmpXmlReader
         };
     }
 
+    private static string? ToJson(SmpExtensionList list)
+        => list.Depth <= MaxExtensionDepth
+            ? list.ToJsonString()
+            : throw new SmpBadRequestException($"An extension is nested deeper than {MaxExtensionDepth} levels");
+
     private static string? PeppolExtension(XElement parent)
     {
         var any = parent.Element(SmpNamespaces.PeppolSmp + "Extension")?.Elements().FirstOrDefault();
@@ -445,7 +453,7 @@ public static class SmpXmlReader
 
         var list = new SmpExtensionList();
         list.Extensions.Add(new SmpExtension { Any = new XElement(any) });
-        return list.ToJsonString();
+        return ToJson(list);
     }
 
     private static SmpEndpointPayload Bdxr1Endpoint(XElement e)
@@ -490,7 +498,7 @@ public static class SmpXmlReader
             });
         }
 
-        return list.ToJsonString();
+        return ToJson(list);
     }
 
     // ---- OASIS BDXR SMP 2
@@ -523,7 +531,7 @@ public static class SmpXmlReader
                     Text(r.Element(cbc + "PublisherURI")),
                     null,
                     Base64(r.Element(cac + "Certificate")?.Element(cbc + "ContentBinaryObject")),
-                    Bdxr2Extensions(r) ?? Bdxr2Extensions(root));
+                    Bdxr2Extensions(r, root));
                 continue;
             }
 
@@ -546,7 +554,7 @@ public static class SmpXmlReader
 
             foreach (var process in processElements)
             {
-                processes.Add(new SmpProcessPayload(Id(process.Element(cbc + "ID"), "schemeID"), endpoints, Bdxr2Extensions(metadata) ?? Bdxr2Extensions(process)));
+                processes.Add(new SmpProcessPayload(Id(process.Element(cbc + "ID"), "schemeID"), endpoints, Bdxr2Extensions(metadata, process)));
             }
         }
 
@@ -587,11 +595,11 @@ public static class SmpXmlReader
         };
     }
 
-    private static string? Bdxr2Extensions(XElement parent)
+    private static string? Bdxr2Extensions(params XElement[] parents)
     {
         var ext = SmpNamespaces.Bdxr2Extension;
         var list = new SmpExtensionList();
-        foreach (var e in parent.Element(ext + "SMPExtensions")?.Elements(ext + "SMPExtension") ?? [])
+        foreach (var e in parents.Elements(ext + "SMPExtensions").Elements(ext + "SMPExtension"))
         {
             list.Extensions.Add(new SmpExtension
             {
@@ -608,6 +616,6 @@ public static class SmpXmlReader
             });
         }
 
-        return list.ToJsonString();
+        return ToJson(list);
     }
 }

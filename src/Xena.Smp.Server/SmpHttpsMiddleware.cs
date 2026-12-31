@@ -24,9 +24,10 @@ public sealed class SmpHttpsMiddleware(RequestDelegate next, IOptions<SmpServerO
     {
         ArgumentNullException.ThrowIfNull(context);
         var request = context.Request;
-        if (!request.IsHttps && IsTrustedProxy(context.Connection.RemoteIpAddress) && SmpPublicUrl.IsForwardedHttps(request))
+        if (IsTrustedProxy(context.Connection.RemoteIpAddress) && SmpPublicUrl.IsForwardedHttps(request) is { } forwardedHttps)
         {
-            request.Scheme = "https";
+            // also when the proxy itself connects by HTTPS: what counts is how the client connected
+            request.Scheme = forwardedHttps ? "https" : "http";
         }
 
         if (request.IsHttps)

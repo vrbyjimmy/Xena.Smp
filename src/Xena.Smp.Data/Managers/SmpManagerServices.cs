@@ -68,11 +68,12 @@ public sealed partial class SmpManagerServices(
     /// <exception cref="SmpUnauthorizedException">It is not of the owner of <see cref="SmpOwnerGuard"/>.</exception>
     public async Task<bool> LockServiceGroupAsync(SmpDbContext db, ParticipantIdentifier participantId, CancellationToken cancellationToken)
     {
-        var exists = (await db.Database.SqlQuery<int>(
+        var exists = false;
+        await WaitForLockAsync(async () => exists = (await db.Database.SqlQuery<int>(
             $"""
             SELECT 1 AS "Value" FROM smp_service_group
             WHERE businessidentifierscheme = {participantId.Scheme} AND businessidentifier = {participantId.Value} FOR UPDATE
-            """).ToListAsync(cancellationToken)).Count > 0;
+            """).ToListAsync(cancellationToken)).Count > 0);
         if (exists && SmpOwnerGuard.RequiredOwnerId is { } owner
             && !await db.Ownerships.AnyAsync(
                 x => x.ParticipantScheme == participantId.Scheme && x.ParticipantValue == participantId.Value && x.UserName == owner, cancellationToken))

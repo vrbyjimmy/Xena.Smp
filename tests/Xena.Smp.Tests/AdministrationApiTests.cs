@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
+using Microsoft.EntityFrameworkCore;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Domain;
 using Xena.Smp.Identifiers;
@@ -363,6 +364,9 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
         {
             (File($"<redirect targethref=\"foo\">{documentType}</redirect>"), "invalid target URL"),
             (File($"<redirect targethref=\"https://other.example.org\">{documentType}<extension>{System.Security.SecurityElement.Escape(deep)}</extension></redirect>"), "nested deeper"),
+            (File("<extension>[{\"Any\":\"&lt;a>&lt;b>&lt;/a>\"}]</extension>"), "neither XML nor JSON"),
+            (File("<extension>text</extension>"), "neither XML nor JSON"),
+            (File(string.Empty, $"<businesscard servicegroupid=\"{Participant.UriEncoded}\"><entity country=\"CZE\"><name name=\"N\"/></entity></businesscard>"), "must have 2 characters"),
             (File(string.Empty, $"<businesscard servicegroupid=\"{Participant.UriEncoded}\"><entity country=\"CZ\"><name/></entity></businesscard>"), "needs a name"),
         })
         {
@@ -402,6 +406,26 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
         {
             await AssertStatusAsync(HttpStatusCode.ServiceUnavailable, await AsAdminAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName, "<smp-data version=\"1.0\"/>"));
         }
+    }
+
+    [TestMethod]
+    public async Task Endpoint_DateOfAnotherFormatIsRefused()
+    {
+        await CreateByApiAsync(Participant);
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice, new("cenbii-procid-ubl", "other")), EndpointXml(activation: "05/02/2027")));
+        await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice, new("cenbii-procid-ubl", "other")), EndpointXml(activation: "2027-02-05T00:00:00.5+01:00")));
+    }
+
+    [TestMethod]
+    public async Task ServiceGroupLock_AWriteIsAskedToComeBack()
+    {
+        await CreateByApiAsync(Participant);
+        await using var node = await SmpTestHost.StartAsync(Db.ConnectionString + ";Command Timeout=1");
+        await using var other = await Db.OpenAsync();
+        await using var transaction = await other.Database.BeginTransactionAsync();
+        await other.Database.ExecuteSqlRawAsync("SELECT 1 FROM smp_service_group FOR UPDATE");
+        await AssertStatusAsync(HttpStatusCode.ServiceUnavailable, await SendAsync(HttpMethod.Put, Path(Participant), Basic(UserName), ServiceGroupXml(Participant), host: node));
+        await AssertStatusAsync(HttpStatusCode.ServiceUnavailable, await SendAsync(HttpMethod.Delete, Path(Participant, Invoice), Basic(UserName), host: node));
     }
 
     [TestMethod]
@@ -449,7 +473,8 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
             }
         }
 
-        Assert.IsTrue(deepest > 30, deepest.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        // the limit of the import, so that every export can be imported
+        Assert.AreEqual(SmpXmlReader.MaxExtensionDepth, deepest);
         await AssertStatusAsync(HttpStatusCode.OK, await Host.Client.GetAsync(Path(Participant, Invoice)));
     }
 

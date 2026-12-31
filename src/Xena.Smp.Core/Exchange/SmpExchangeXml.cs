@@ -6,6 +6,7 @@
 using System.Globalization;
 using System.Xml.Linq;
 using Xena.Smp.Domain;
+using Xena.Smp.Extensions;
 using Xena.Smp.Identifiers;
 
 namespace Xena.Smp.Exchange;
@@ -271,7 +272,7 @@ public static class SmpExchangeXml
             }
         }
 
-        var serviceGroup = new SmpServiceGroup(resolveOwner(element.Attribute("ownerid")?.Value), participantId, ChildText(element, "extension"), properties)
+        var serviceGroup = new SmpServiceGroup(resolveOwner(element.Attribute("ownerid")?.Value), participantId, Extension(element), properties)
         {
             LastModified = ParseDateTime(element.Attribute("lastmoddt")?.Value),
         };
@@ -320,7 +321,7 @@ public static class SmpExchangeXml
             {
                 foreach (var name in e.Elements("name").Where(n => !string.IsNullOrWhiteSpace(n.Attribute("name")?.Value)))
                 {
-                    entity.Names.Add(new SmpBusinessCardName(name.Attribute("name")!.Value, name.Attribute("language")?.Value));
+                    entity.Names.Add(new SmpBusinessCardName(name.Attribute("name")!.Value, name.Attribute("language")?.Value is { Length: > 0 } language ? language : null));
                 }
             }
 
@@ -352,10 +353,10 @@ public static class SmpExchangeXml
         foreach (var p in element.Elements("process"))
         {
             var processId = ReadIdentifier(p.Element("processidentifier"), identifiers.CreateProcessIdentifier, "process");
-            processes.Add(new SmpProcess(processId, p.Elements("endpoint").Select(ReadEndpoint), ChildText(p, "extension")));
+            processes.Add(new SmpProcess(processId, p.Elements("endpoint").Select(ReadEndpoint), Extension(p)));
         }
 
-        return new SmpServiceInformation(participantId, documentTypeId, processes, ChildText(element, "extension"));
+        return new SmpServiceInformation(participantId, documentTypeId, processes, Extension(element));
     }
 
     private static SmpEndpoint ReadEndpoint(XElement element)
@@ -377,7 +378,7 @@ public static class SmpExchangeXml
             TechnicalContactUrl = element.Attribute("techcontacturl")?.Value,
             TechnicalInformationUrl = element.Attribute("techinfourl")?.Value,
         };
-        endpoint.Extensions.SetExtensionAsString(ChildText(element, "extension"));
+        endpoint.Extensions.SetExtensionAsString(Extension(element));
         return endpoint;
     }
 
@@ -391,7 +392,7 @@ public static class SmpExchangeXml
         }
 
         var certificate = ChildText(element, "certificate");
-        return new SmpRedirect(participantId, documentTypeId, href, ChildText(element, "suid"), certificate is null ? null : ToPem(certificate), ChildText(element, "extension"));
+        return new SmpRedirect(participantId, documentTypeId, href, ChildText(element, "suid"), certificate is null ? null : ToPem(certificate), Extension(element));
     }
 
     // ---- helpers
@@ -408,7 +409,7 @@ public static class SmpExchangeXml
             return null;
         }
 
-        return DateTimeOffset.TryParse(text.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var value)
+        return SmpXmlText.TryParseDateTime(text, out var value)
             ? value
             : throw new FormatException($"'{text}' is not a valid date and time");
     }
@@ -442,6 +443,12 @@ public static class SmpExchangeXml
         {
             element.Add(new XElement("extension", json));
         }
+    }
+
+    private static string? Extension(XElement element)
+    {
+        var text = ChildText(element, "extension");
+        return SmpExtensionList.IsReadable(text) ? text : throw new FormatException($"The extension of a '{element.Name.LocalName}' is neither XML nor JSON of extensions");
     }
 
     private static string? ChildText(XElement element, string name)

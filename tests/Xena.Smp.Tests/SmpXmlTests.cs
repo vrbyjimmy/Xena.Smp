@@ -219,6 +219,12 @@ public sealed class SmpXmlTests
         metadata.Elements(ext + "SMPExtensions").Remove();
         metadata.AddFirst(new XElement(ext + "SMPExtensions", new XElement(ext + "SMPExtension", new XElement(ext + "ExtensionReason", "of-the-process"), new XElement(ext + "ExtensionContent", new XElement(XName.Get("any", "urn:example"))))));
         StringAssert.Contains(SmpXmlReader.ReadServiceMetadata(SmpRestType.Bdxr2, extended).Processes[0].Extension, "of-the-process");
+        var both = new XElement(metadata.Element(ext + "SMPExtensions")!);
+        both.Descendants(ext + "ExtensionReason").Single().Value = "second";
+        metadata.Element(cac + "Process")!.AddFirst(both);
+        var merged = SmpXmlReader.ReadServiceMetadata(SmpRestType.Bdxr2, extended).Processes[0].Extension;
+        StringAssert.Contains(merged, "of-the-process");
+        StringAssert.Contains(merged, "second");
     }
 
     [TestMethod]

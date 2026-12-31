@@ -102,8 +102,14 @@ public sealed class BusinessCardManager(SmpManagerServices services)
             return "A business card needs at least one business entity";
         }
 
-        return businessCard.Entities.Exists(e => e.Names.Count == 0 || string.IsNullOrEmpty(e.CountryCode))
-            ? "Every business entity needs a name and a country code"
+        if (businessCard.Entities.Exists(e => e.Names.Count == 0 || string.IsNullOrEmpty(e.CountryCode)))
+        {
+            return "Every business entity needs a name and a country code";
+        }
+
+        // as the schema of the published card wants them
+        return businessCard.Entities.Exists(e => e.CountryCode.Length != 2 || e.Names.Exists(n => n.LanguageCode is { Length: not 2 }))
+            ? "The country code and the language codes of a business entity must have 2 characters"
             : null;
     }
 

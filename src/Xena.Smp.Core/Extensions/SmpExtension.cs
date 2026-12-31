@@ -254,6 +254,23 @@ public sealed class SmpExtensionList : IEquatable<SmpExtensionList>
         return true;
     }
 
+    /// <summary>
+    /// Whether nothing of the text is lost by <see cref="Of"/>: it is empty, an XML element or a JSON array of extensions
+    /// whose XML is well-formed.
+    /// </summary>
+    public static bool IsReadable(string? extension)
+    {
+        if (string.IsNullOrWhiteSpace(extension))
+        {
+            return true;
+        }
+
+        return extension.TrimStart()[0] == '<'
+            ? SmpExtension.TryParseElement(extension) is not null
+            : SmpJson.TryParse(extension) is JsonArray array && array.All(n => n is JsonObject o && SmpExtension.OfJson(o) is { } e
+                && (e.Any is not null || string.IsNullOrWhiteSpace(SmpJson.GetString(o, SmpExtension.JsonAny))));
+    }
+
     /// <summary>A list of the text (see <see cref="SetExtensionAsString"/>); empty for <c>null</c>.</summary>
     public static SmpExtensionList Of(string? extension)
     {

@@ -46,9 +46,9 @@ public sealed class TransportTests : ManagementApiTestBase
             Db.ConnectionString,
             new Dictionary<string, string?> { ["Smp:TrustedProxies:0"] = "10.1.0.0/16", ["Smp:TrustedProxies:1"] = "192.0.2.7" },
             s => s.AddSingleton<IStartupFilter, RemoteAddressFilter>());
-        async Task<HttpStatusCode> GetAsync(string address, string header, string value, string? forwarded = null)
+        async Task<HttpStatusCode> GetAsync(string address, string header, string value, string? forwarded = null, string server = Http)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, Http + Path(Participant));
+            using var request = new HttpRequestMessage(HttpMethod.Get, server + Path(Participant));
             request.Headers.Add(RemoteAddressFilter.Header, address);
             request.Headers.Add(header, value);
             if (forwarded is not null)
@@ -70,6 +70,10 @@ public sealed class TransportTests : ManagementApiTestBase
         Assert.AreEqual(HttpStatusCode.OK, await GetAsync("192.0.2.7", "Forwarded", "for=1.2.3.4;proto=https"));
         Assert.AreEqual(HttpStatusCode.OK, await GetAsync("127.0.0.1", "X-Forwarded-Proto", "https"));
         Assert.AreEqual(HttpStatusCode.Forbidden, await GetAsync("10.1.2.3", "X-Forwarded-Proto", "http"));
+
+        // the client used HTTP, though the proxy connects by HTTPS; anyone else may send what they like
+        Assert.AreEqual(HttpStatusCode.Forbidden, await GetAsync("10.1.2.3", "X-Forwarded-Proto", "http", server: "https://localhost"));
+        Assert.AreEqual(HttpStatusCode.OK, await GetAsync("10.2.0.1", "X-Forwarded-Proto", "http", server: "https://localhost"));
 
         // a proxy of the one header may pass the other one on from the client
         Assert.AreEqual(HttpStatusCode.Forbidden, await GetAsync("10.1.2.3", "X-Forwarded-Proto", "https", "proto=http"));
