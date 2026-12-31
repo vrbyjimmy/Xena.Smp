@@ -130,7 +130,10 @@ public static partial class SmpXmlReader
     // no real document comes near; each extension looks through those above it
     private const int MaxAttributesPerElement = 100;
     private const int MaxPrefixLength = 100;
-    private const int MaxNamespaceLength = 1000;
+    private const int MaxNamespaceLength = 256;
+
+    // what an extension may get of the declarations above it, so that many small ones stay in proportion to the payload
+    private const int MaxAddedDeclarationsLength = 2000;
 
     /// <summary>Parses XML securely (no DTD, nothing resolved).</summary>
     /// <exception cref="SmpBadRequestException">It is not well-formed XML.</exception>
@@ -519,6 +522,11 @@ public static partial class SmpXmlReader
             .Where(d => used.Contains(d.Name.LocalName) || namespaces.Remove(d.Value))
             .Select(d => new XAttribute(d))
             .ToList();
+        if (declarations.Sum(d => d.Name.LocalName.Length + d.Value.Length) > MaxAddedDeclarationsLength)
+        {
+            throw new SmpBadRequestException("An extension uses too many namespaces that are declared outside of it");
+        }
+
         if (declarations.Count > 0)
         {
             // before the attributes that use them
@@ -662,9 +670,7 @@ public static partial class SmpXmlReader
                 throw new SmpBadRequestException($"Save Service Metadata was called with more than {MaxBdxr2Endpoints} Endpoints of all processes");
             }
 
-            // the extensions also as they are stored, with the namespaces declared above them
-            sharedSize += processElements.Count * (metadata.Elements().Where(e => e.Name != cac + "Process").Sum(e => (long)e.ToString(SaveOptions.DisableFormatting).Length)
-                + (Bdxr2Extensions(metadata)?.Length ?? 0) + endpoints.Sum(e => (long)(e.Extension?.Length ?? 0)));
+            sharedSize += processElements.Count * metadata.Elements().Where(e => e.Name != cac + "Process").Sum(e => (long)e.ToString(SaveOptions.DisableFormatting).Length);
             if (sharedSize > MaxBdxr2SharedSize)
             {
                 throw new SmpBadRequestException("Save Service Metadata was called with too large Endpoints or extensions of a ProcessMetadata with many processes");
