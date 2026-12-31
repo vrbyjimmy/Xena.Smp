@@ -34,6 +34,53 @@ public sealed class SmpXmlTests
     }
 
     [TestMethod]
+    [DataRow(SmpRestType.Bdxr1)]
+    [DataRow(SmpRestType.Bdxr2)]
+    public void Extensions_ManySmallOnesDoNotBecomeLarge(SmpRestType type)
+    {
+        // 3000 extensions of a few characters, each with 8 namespaces of 256 characters declared at the root
+        var document = new XDocument(SmpXmlWriter.ServiceMetadata(type, CreateParticipant(), Invoice)!);
+        var endpoint = document.Descendants().First(e => e.Name.LocalName == "Endpoint");
+        var prefixes = Enumerable.Range(0, 8).Select(i => ((char)('a' + i)).ToString()).ToList();
+        document.Root!.Add(prefixes.Select(p => new XAttribute(XNamespace.Xmlns + p, "urn:" + new string(p[0], 252))));
+        var any = new XElement(XName.Get("any", "urn:example"), string.Concat(prefixes.Select(p => p + ":")));
+        void Add(int count)
+        {
+            var extensions = Enumerable.Range(0, count).Select(_ => type == SmpRestType.Bdxr1
+                ? new XElement(SmpNamespaces.Bdxr1 + "Extension", any)
+                : new XElement(SmpNamespaces.Bdxr2Extension + "SMPExtension", new XElement(SmpNamespaces.Bdxr2Extension + "ExtensionContent", any)));
+            if (type == SmpRestType.Bdxr1)
+            {
+                endpoint.Add(extensions);
+            }
+            else
+            {
+                endpoint.Elements(SmpNamespaces.Bdxr2Extension + "SMPExtensions").Remove();
+                endpoint.AddFirst(new XElement(SmpNamespaces.Bdxr2Extension + "SMPExtensions", extensions));
+            }
+        }
+
+        // the payload of a client: without what LINQ to XML knows of the elements
+        SmpServiceMetadataPayload Read()
+        {
+            var root = document.Descendants().First(e => e.Name.LocalName == "ServiceMetadata");
+            var sent = new XElement(root);
+            foreach (var declaration in document.Root!.Attributes().Where(a => a.IsNamespaceDeclaration && sent.Attribute(a.Name) is null))
+            {
+                sent.Add(new XAttribute(declaration));
+            }
+
+            return SmpXmlReader.ReadServiceMetadata(type, new XDocument(sent));
+        }
+
+        Add(2);
+        StringAssert.Contains(Read().Processes[0].Endpoints[0].Extension, new string('h', 252));
+        Add(3000);
+        var error = Assert.ThrowsExactly<Xena.Smp.SmpBadRequestException>(Read);
+        StringAssert.Contains(error.Message, "too many namespaces");
+    }
+
+    [TestMethod]
     public void Parse_LimitsTheAttributesOfAnElement()
     {
         static byte[] Create(int count) => System.Text.Encoding.UTF8.GetBytes("<a " + string.Join(' ', Enumerable.Range(0, count).Select(i => $"xmlns:p{i}=\"u\"")) + "/>");
@@ -90,13 +137,6 @@ public sealed class SmpXmlTests
             .Replace("<x:e><x:v xsi:type=\"xs:string\">a</x:v></x:e>", "<e xmlns=\"urn:e\" xmlns:x=\"urn:y\" b:c=\"1\"/>", StringComparison.Ordinal));
         var kept = Xena.Smp.Extensions.SmpExtensionList.Of(SmpXmlReader.ReadServiceGroup(SmpRestType.Peppol, twice).Extension!).Extensions.Single().Any!;
         Assert.AreEqual("urn:x", kept.GetNamespaceOfPrefix("b")?.NamespaceName);
-
-        // a small extension does not become a large one
-        var many = Enumerable.Range(10, 20).ToList();
-        var large = XDocument.Parse(document.ToString(SaveOptions.DisableFormatting)
-            .Replace("xmlns:unused=\"urn:unused\"", string.Join(' ', many.Select(i => $"xmlns:a{i}=\"{new string('u', 200)}\"")), StringComparison.Ordinal)
-            .Replace(">a</x:v>", ">" + string.Concat(many.Select(i => $"a{i}:x ")) + "</x:v>", StringComparison.Ordinal));
-        Assert.ThrowsExactly<Xena.Smp.SmpBadRequestException>(() => SmpXmlReader.ReadServiceGroup(SmpRestType.Peppol, large));
 
         // inside an expression
         var expression = XDocument.Parse(document.ToString(SaveOptions.DisableFormatting).Replace("xsi:type=\"xs:string\"", "test=\"count(//a)-xs:integer(@b)\"", StringComparison.Ordinal));

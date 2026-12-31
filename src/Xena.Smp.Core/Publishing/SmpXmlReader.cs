@@ -132,8 +132,9 @@ public static partial class SmpXmlReader
     private const int MaxPrefixLength = 100;
     private const int MaxNamespaceLength = 256;
 
-    // what an extension may get of the declarations above it, so that many small ones stay in proportion to the payload
-    private const int MaxAddedDeclarationsLength = 2000;
+    // what all extensions of a document together may get of the declarations above them, in characters as stored: many
+    // small ones must not become gigabytes
+    private const int MaxAddedDeclarationsLength = 5_000_000;
 
     /// <summary>Parses XML securely (no DTD, nothing resolved).</summary>
     /// <exception cref="SmpBadRequestException">It is not well-formed XML.</exception>
@@ -522,9 +523,11 @@ public static partial class SmpXmlReader
             .Where(d => used.Contains(d.Name.LocalName) || namespaces.Remove(d.Value))
             .Select(d => new XAttribute(d))
             .ToList();
-        if (declarations.Sum(d => d.Name.LocalName.Length + d.Value.Length) > MaxAddedDeclarationsLength)
+        var added = GetAddedDeclarations(element);
+        added.Length += declarations.Sum(d => (long)d.ToString().Length + 3);
+        if (added.Length > MaxAddedDeclarationsLength)
         {
-            throw new SmpBadRequestException("An extension uses too many namespaces that are declared outside of it");
+            throw new SmpBadRequestException("The extensions of the provided payload use too many namespaces that are declared outside of them");
         }
 
         if (declarations.Count > 0)
@@ -550,6 +553,23 @@ public static partial class SmpXmlReader
                 }
             }
         }
+    }
+
+    // the total of the document, kept at it
+    private static AddedDeclarations GetAddedDeclarations(XElement element)
+    {
+        var root = element.AncestorsAndSelf().Last();
+        if (root.Annotation<AddedDeclarations>() is not { } added)
+        {
+            root.AddAnnotation(added = new AddedDeclarations());
+        }
+
+        return added;
+    }
+
+    private sealed class AddedDeclarations
+    {
+        public long Length { get; set; }
     }
 
     [GeneratedRegex(@"[\w.\-\u00B7]+:")]
@@ -631,7 +651,9 @@ public static partial class SmpXmlReader
         var sharedSize = 0L;
         foreach (var metadata in root.Elements(cac + "ProcessMetadata"))
         {
+            var addedBefore = GetAddedDeclarations(metadata).Length;
             var endpoints = metadata.Elements(cac + "Endpoint").Select(Bdxr2Endpoint).ToList();
+            var addedToEndpoints = GetAddedDeclarations(metadata).Length - addedBefore;
             hasEndpoints |= endpoints.Count > 0;
             if (metadata.Element(cac + "Redirect") is { } r)
             {
@@ -670,7 +692,9 @@ public static partial class SmpXmlReader
                 throw new SmpBadRequestException($"Save Service Metadata was called with more than {MaxBdxr2Endpoints} Endpoints of all processes");
             }
 
-            sharedSize += processElements.Count * metadata.Elements().Where(e => e.Name != cac + "Process").Sum(e => (long)e.ToString(SaveOptions.DisableFormatting).Length);
+            // what is added to the extensions of the metadata counts below, for each process anew
+            sharedSize += processElements.Count
+                * (addedToEndpoints + metadata.Elements().Where(e => e.Name != cac + "Process").Sum(e => (long)e.ToString(SaveOptions.DisableFormatting).Length));
             if (sharedSize > MaxBdxr2SharedSize)
             {
                 throw new SmpBadRequestException("Save Service Metadata was called with too large Endpoints or extensions of a ProcessMetadata with many processes");
