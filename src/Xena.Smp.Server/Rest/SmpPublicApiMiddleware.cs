@@ -1,0 +1,513 @@
+// Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp).
+// Copyright (C) 2014-2026 Philip Helger and contributors; .NET port Copyright 2026 Jakub Vrbata.
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL
+// was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
+using Xena.Smp.Identifiers;
+using Xena.Smp.Publishing;
+using Xena.Smp.Server.Caching;
+
+namespace Xena.Smp.Server.Rest;
+
+/// <summary>
+/// The public read REST API of the SMP (the GET and HEAD queries of <c>SMPRestFilter</c> of phoss-SMP): service group,
+/// service metadata (signed), complete service group and business card. Any other request goes on to the next
+/// middleware.
+/// </summary>
+public sealed partial class SmpPublicApiMiddleware
+{
+    /// <summary>The content type of all XML responses.</summary>
+    public const string XmlContentType = "text/xml; charset=UTF-8";
+
+    /// <summary>First path segments that are never a service group (the other parts of the application).</summary>
+    public static readonly IReadOnlySet<string> ReservedSegments = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "admin", "ajax", "api", "favicon.ico", "go", "health", "logout", "ping", "public", "secure", "smp-ready",
+        "smp-status", "smpquery", "businesscardquery", "stream", "user", "userupload", ".well-known",
+    };
+
+    private readonly RequestDelegate _next;
+    private readonly SmpPublicDataCache _cache;
+    private readonly SmpSigningKey _signingKey;
+    private readonly SmpServerOptions _options;
+    private readonly SmpRestType _restType;
+    private readonly SmpIdentifierFactory _identifiers;
+    private readonly SmpXmlOptions _xmlOptions;
+    private readonly TimeProvider _time;
+    private readonly DateTimeOffset _globalLastModified;
+    private readonly ILogger<SmpPublicApiMiddleware> _logger;
+    private readonly ConditionalWeakTable<SmpPublicParticipant, Dictionary<string, byte[]>> _signed = [];
+
+    /// <summary>Creates the middleware.</summary>
+    public SmpPublicApiMiddleware(
+        RequestDelegate next,
+        SmpPublicDataCache cache,
+        SmpSigningKey signingKey,
+        IOptions<SmpServerOptions> options,
+        TimeProvider time,
+        ILogger<SmpPublicApiMiddleware> logger)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(time);
+        _next = next;
+        _cache = cache;
+        _signingKey = signingKey;
+        _options = options.Value;
+        _restType = _options.GetRestType();
+        _identifiers = SmpIdentifierFactory.Of(_options.GetIdentifierType());
+        _xmlOptions = _options.GetXmlOptions();
+        _time = time;
+
+        // as phoss-SMP: nothing is older than the start of the server (its signing key may have changed)
+        _globalLastModified = time.GetUtcNow();
+        _logger = logger;
+    }
+
+    private enum Query
+    {
+        ServiceGroup,
+        ServiceMetadata,
+        CompleteServiceGroup,
+        BusinessCard,
+    }
+
+    /// <summary>Answers a query of the API or calls the next middleware.</summary>
+    public async Task InvokeAsync(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var isHead = HttpMethods.IsHead(context.Request.Method);
+        if (!isHead && !HttpMethods.IsGet(context.Request.Method))
+        {
+            await _next(context);
+            return;
+        }
+
+        var segments = GetPathSegments(context);
+        if (segments is null || Match(segments, isHead) is not { } match)
+        {
+            await _next(context);
+            return;
+        }
+
+        try
+        {
+            switch (match.Query)
+            {
+                case Query.ServiceGroup:
+                    await ServiceGroupAsync(context, match.ServiceGroupId, isHead);
+                    break;
+                case Query.ServiceMetadata:
+                    await ServiceMetadataAsync(context, match.ServiceGroupId, match.DocumentTypeId!, isHead);
+                    break;
+                case Query.CompleteServiceGroup:
+                    await CompleteServiceGroupAsync(context, match.ServiceGroupId);
+                    break;
+                default:
+                    await BusinessCardAsync(context, match.ServiceGroupId);
+                    break;
+            }
+        }
+        catch (SmpServerException ex)
+        {
+            await WriteErrorAsync(context, ex);
+        }
+    }
+
+    /// <summary>
+    /// The percent-decoded segments of the path below the path base, from the raw request target so that an encoded
+    /// slash stays in its segment; <c>null</c> when the path can not be decoded.
+    /// </summary>
+    public static IReadOnlyList<string>? GetPathSegments(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var raw = context.Features.Get<IHttpRequestFeature>()?.RawTarget;
+        string path;
+        if (string.IsNullOrEmpty(raw) || raw[0] != '/')
+        {
+            path = context.Request.Path.ToUriComponent();
+        }
+        else
+        {
+            var query = raw.IndexOf('?', StringComparison.Ordinal);
+            path = query >= 0 ? raw[..query] : raw;
+            var pathBase = context.Request.PathBase;
+            if (pathBase.HasValue)
+            {
+                var encodedBase = pathBase.ToUriComponent();
+                if (path.StartsWith(encodedBase, StringComparison.OrdinalIgnoreCase))
+                {
+                    path = path[encodedBase.Length..];
+                }
+                else
+                {
+                    path = context.Request.Path.ToUriComponent();
+                }
+            }
+        }
+
+        if (path.Length < 2 || path[0] != '/')
+        {
+            return null;
+        }
+
+        var parts = path[1..].Split('/');
+        var result = new string[parts.Length];
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var decoded = SmpUrlCoder.DecodePath(parts[i]);
+            if (decoded is null)
+            {
+                return null;
+            }
+
+            result[i] = decoded;
+        }
+
+        return result;
+    }
+
+    private (Query Query, string ServiceGroupId, string? DocumentTypeId)? Match(IReadOnlyList<string> segments, bool isHead)
+    {
+        if (!isHead && segments.Count == 2 && segments[1].Length > 0)
+        {
+            if (segments[0] == "businesscard")
+            {
+                return (Query.BusinessCard, segments[1], null);
+            }
+
+            if (segments[0] == "complete")
+            {
+                return _restType.HasCompleteServiceGroup() ? (Query.CompleteServiceGroup, segments[1], null) : null;
+            }
+        }
+
+        if (isHead && !_options.Rest.IsAnyHttpCachingEnabled)
+        {
+            return null;
+        }
+
+        var start = 0;
+        var prefix = _restType.GetQueryPathPrefix().TrimEnd('/');
+        if (prefix.Length > 0)
+        {
+            if (segments.Count < 2 || segments[0] != prefix)
+            {
+                return null;
+            }
+
+            start = 1;
+        }
+
+        var count = segments.Count - start;
+        var serviceGroupId = segments[start];
+        if (serviceGroupId.Length == 0 || (start == 0 && ReservedSegments.Contains(serviceGroupId)))
+        {
+            return null;
+        }
+
+        if (count == 1)
+        {
+            return (Query.ServiceGroup, serviceGroupId, null);
+        }
+
+        if (count == 3 && segments[start + 1] == "services" && segments[start + 2].Length > 0)
+        {
+            return (Query.ServiceMetadata, serviceGroupId, segments[start + 2]);
+        }
+
+        return null;
+    }
+
+    private async Task<SmpPublicParticipant> GetParticipantAsync(HttpContext context, string serviceGroupId)
+    {
+        var participantId = _identifiers.ParseParticipantIdentifier(serviceGroupId?.Trim())
+            ?? throw new SmpBadRequestException($"Failed to parse Service Group ID '{serviceGroupId}'");
+        return await _cache.GetParticipantAsync(participantId, context.RequestAborted)
+            ?? throw new SmpNotFoundException($"Service Group '{serviceGroupId}' is not registered on this SMP");
+    }
+
+    private async Task ServiceGroupAsync(HttpContext context, string serviceGroupId, bool isHead)
+    {
+        var participant = await GetParticipantAsync(context, serviceGroupId);
+        var url = new SmpPublicUrl(context.Request, _options);
+        if (isHead)
+        {
+            await WriteHeadAsync(context, url, participant.LastModified);
+            return;
+        }
+
+        LogQuery("GET", serviceGroupId);
+        var document = SmpXmlWriter.ServiceGroup(_restType, participant, d => url.GetServiceMetadataHref(participant.ParticipantId, d));
+        await WriteXmlAsync(context, SmpXmlWriter.ToBytes(document), url, participant.LastModified, true);
+    }
+
+    private async Task ServiceMetadataAsync(HttpContext context, string serviceGroupId, string documentTypeId, bool isHead)
+    {
+        var participant = await GetParticipantAsync(context, serviceGroupId);
+        var docTypeId = _identifiers.ParseDocumentTypeIdentifier(documentTypeId.Trim())
+            ?? throw new SmpBadRequestException($"Failed to parse Document Type ID '{documentTypeId}'");
+        var hasMetadata = participant.GetRedirect(docTypeId) is not null
+            || participant.GetServiceInformation(docTypeId) is { TotalEndpointCount: > 0 };
+        if (!hasMetadata)
+        {
+            throw new SmpNotFoundException($"Service Information for '{serviceGroupId}' and '{documentTypeId}' is not registered on this SMP");
+        }
+
+        var url = new SmpPublicUrl(context.Request, _options);
+        if (isHead)
+        {
+            await WriteHeadAsync(context, url, participant.LastModified);
+            return;
+        }
+
+        LogQuery("GET", serviceGroupId + "/services/" + documentTypeId);
+        var signer = _signingKey.Signer ?? throw new SmpInternalErrorException("The SMP has no key to sign the response");
+        var bytes = GetSigned(participant, docTypeId, signer);
+        await WriteXmlAsync(context, bytes, url, participant.LastModified, true);
+    }
+
+    private byte[] GetSigned(SmpPublicParticipant participant, DocumentTypeIdentifier documentTypeId, SmpXmlSigner signer)
+    {
+        // the signed bytes only depend on the cached value, so they live as long as it does
+        var signed = _signed.GetOrCreateValue(participant);
+        var key = documentTypeId.UriEncoded;
+        lock (signed)
+        {
+            if (signed.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+        }
+
+        var document = SmpXmlWriter.ServiceMetadata(_restType, participant, documentTypeId, _xmlOptions)
+            ?? throw new SmpNotFoundException($"Service Information for '{participant.ParticipantId.UriEncoded}' and '{documentTypeId.UriEncoded}' is not registered on this SMP");
+        var bytes = signer.SignToBytes(document, _restType);
+        lock (signed)
+        {
+            signed[key] = bytes;
+        }
+
+        return bytes;
+    }
+
+    private async Task CompleteServiceGroupAsync(HttpContext context, string serviceGroupId)
+    {
+        var participant = await GetParticipantAsync(context, serviceGroupId);
+        LogQuery("GET", "complete/" + serviceGroupId);
+        var url = new SmpPublicUrl(context.Request, _options);
+        var document = SmpXmlWriter.CompleteServiceGroup(_restType, participant, d => url.GetServiceMetadataHref(participant.ParticipantId, d));
+        await WriteXmlAsync(context, SmpXmlWriter.ToBytes(document), url, participant.LastModified, false);
+    }
+
+    private async Task BusinessCardAsync(HttpContext context, string serviceGroupId)
+    {
+        var settings = await _cache.GetSettingsAsync(context.RequestAborted);
+        if (!settings.DirectoryIntegrationEnabled)
+        {
+            throw new SmpPreconditionFailedException("The Peppol Directory integration is disabled. getBusinessCard will not be executed");
+        }
+
+        var participant = await GetParticipantAsync(context, serviceGroupId);
+        var businessCard = participant.BusinessCard
+            ?? throw new SmpNotFoundException($"No Business Card assigned to Service Group '{serviceGroupId}'");
+        LogQuery("GET", "businesscard/" + serviceGroupId);
+        var bytes = SmpXmlWriter.ToBytes(SmpXmlWriter.BusinessCard(participant.ParticipantId, businessCard));
+        context.Response.StatusCode = StatusCodes.Status200OK;
+        context.Response.ContentType = XmlContentType;
+        context.Response.ContentLength = bytes.Length;
+        await context.Response.Body.WriteAsync(bytes, context.RequestAborted);
+    }
+
+    private async Task WriteXmlAsync(HttpContext context, byte[] bytes, SmpPublicUrl url, DateTimeOffset? lastModified, bool withLastModified)
+    {
+        var response = context.Response;
+        if (ApplyCachingHeaders(context, url, bytes, withLastModified ? lastModified : null, withLastModified))
+        {
+            return;
+        }
+
+        response.StatusCode = StatusCodes.Status200OK;
+        response.ContentType = XmlContentType;
+        response.ContentLength = bytes.Length;
+        await response.Body.WriteAsync(bytes, context.RequestAborted);
+    }
+
+    private Task WriteHeadAsync(HttpContext context, SmpPublicUrl url, DateTimeOffset? lastModified)
+    {
+        if (!ApplyCachingHeaders(context, url, null, lastModified, true))
+        {
+            context.Response.StatusCode = StatusCodes.Status200OK;
+            context.Response.ContentType = XmlContentType;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The HTTP caching headers as <c>SMPRestHttpCacheHelper</c> of phoss-SMP. Returns whether the answer is 304.</summary>
+    private bool ApplyCachingHeaders(HttpContext context, SmpPublicUrl url, byte[]? bytes, DateTimeOffset? lastModified, bool withLastModified)
+    {
+        var rest = _options.Rest;
+        var headers = context.Response.Headers;
+        if (!rest.IsAnyHttpCachingEnabled)
+        {
+            return false;
+        }
+
+        headers.CacheControl = rest.HttpCacheMaxAge > TimeSpan.Zero
+            ? "public, max-age=" + ((long)Math.Min(rest.HttpCacheMaxAge.TotalSeconds, int.MaxValue)).ToString(CultureInfo.InvariantCulture)
+            : "no-cache";
+        switch (url.Mode)
+        {
+            case SmpPublicUrlMode.XForwardedHeader:
+                headers.Append(HeaderNames.Vary, "X-Forwarded-Proto, X-Forwarded-Host, X-Forwarded-Port");
+                break;
+            case SmpPublicUrlMode.ForwardedHeader:
+                headers.Append(HeaderNames.Vary, "Forwarded");
+                break;
+        }
+
+        var ifNoneMatch = context.Request.Headers.IfNoneMatch.FirstOrDefault();
+        var notModified = false;
+        if (rest.HttpCacheETag && bytes is not null)
+        {
+            var etag = "\"" + Convert.ToHexStringLower(SHA256.HashData(bytes)) + "\"";
+            headers.ETag = etag;
+            notModified = IsIfNoneMatch(ifNoneMatch, etag);
+        }
+
+        if (rest.HttpCacheLastModified && withLastModified
+            && GetLastModifiedHeaderValue(lastModified, _globalLastModified, _time.GetUtcNow()) is { } value)
+        {
+            headers.LastModified = value.ToString("R", CultureInfo.InvariantCulture);
+            if (ifNoneMatch is null && IsNotModifiedSince(context.Request.Headers.IfModifiedSince.FirstOrDefault(), value))
+            {
+                notModified = true;
+            }
+        }
+
+        if (notModified)
+        {
+            context.Response.StatusCode = StatusCodes.Status304NotModified;
+        }
+
+        return notModified;
+    }
+
+    /// <summary>Whether an <c>If-None-Match</c> header matches the ETag (weak comparison).</summary>
+    public static bool IsIfNoneMatch(string? ifNoneMatch, string etag)
+    {
+        var value = ifNoneMatch?.Trim();
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        if (value == "*")
+        {
+            return true;
+        }
+
+        foreach (var part in value.Split(','))
+        {
+            var candidate = part.Trim();
+            if (candidate.StartsWith("W/", StringComparison.Ordinal))
+            {
+                candidate = candidate[2..];
+            }
+
+            if (candidate == etag)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether an <c>If-Modified-Since</c> header (IMF-fixdate) is not older than the last change.</summary>
+    public static bool IsNotModifiedSince(string? ifModifiedSince, DateTimeOffset lastModified)
+    {
+        var value = ifModifiedSince?.Trim();
+        return !string.IsNullOrEmpty(value)
+            && DateTimeOffset.TryParseExact(value, "R", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var since)
+            && lastModified <= since;
+    }
+
+    /// <summary>
+    /// The <c>Last-Modified</c> value: the later of the last change of the participant and the start of the server,
+    /// in whole seconds; <c>null</c> while it is in the current second (a change in the same second would be missed).
+    /// </summary>
+    public static DateTimeOffset? GetLastModifiedHeaderValue(DateTimeOffset? participantLastModified, DateTimeOffset globalLastModified, DateTimeOffset now)
+    {
+        var effective = participantLastModified is { } p && p > globalLastModified ? p : globalLastModified;
+        var truncated = TruncateToSeconds(effective.ToUniversalTime());
+        return truncated < TruncateToSeconds(now.ToUniversalTime()) ? truncated : null;
+    }
+
+    private static DateTimeOffset TruncateToSeconds(DateTimeOffset value)
+        => new(value.Ticks - (value.Ticks % TimeSpan.TicksPerSecond), value.Offset);
+
+    private async Task WriteErrorAsync(HttpContext context, SmpServerException ex)
+    {
+        var status = ex switch
+        {
+            SmpNotFoundException => StatusCodes.Status404NotFound,
+            SmpBadRequestException => StatusCodes.Status400BadRequest,
+            SmpPreconditionFailedException => StatusCodes.Status412PreconditionFailed,
+            _ => StatusCodes.Status500InternalServerError,
+        };
+        LogQueryFailed(context.Request.Method, LogEscape(context.Request.Path.Value), status, LogEscape(ex.Message));
+        var response = context.Response;
+        response.Clear();
+        response.StatusCode = status;
+        if (_options.Rest.PayloadOnError && !string.IsNullOrEmpty(ex.Message) && !HttpMethods.IsHead(context.Request.Method))
+        {
+            var bytes = Encoding.UTF8.GetBytes(ex.Message);
+            response.ContentType = "text/plain; charset=UTF-8";
+            response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+            response.ContentLength = bytes.Length;
+            await response.Body.WriteAsync(bytes, context.RequestAborted);
+        }
+    }
+
+    /// <summary>A value of the request made safe for a log line (CWE-117).</summary>
+    public static string LogEscape(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        var builder = new StringBuilder(value.Length);
+        foreach (var c in value)
+        {
+            if (char.IsControl(c))
+            {
+                builder.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                builder.Append(c);
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    private void LogQuery(string method, string path) => LogQueryCore(method, LogEscape(path));
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "[REST API] {Method} /{Path}")]
+    private partial void LogQueryCore(string method, string path);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "[REST API] {Method} {Path} answered {Status}: {Reason}")]
+    private partial void LogQueryFailed(string method, string path, int status, string reason);
+}

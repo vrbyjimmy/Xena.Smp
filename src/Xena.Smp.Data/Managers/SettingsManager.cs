@@ -44,6 +44,7 @@ public sealed class SettingsManager(SmpManagerServices services, SmpSettingsDefa
         if (changed)
         {
             await services.Auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.Settings, ["set-all", .. values.Values]);
+            await services.NotifyAsync(l => l.SettingsChangedAsync());
         }
 
         return changed;

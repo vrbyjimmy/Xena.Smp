@@ -29,3 +29,6 @@ public sealed class SmpSmlException(string message, Exception? inner = null) : S
 
 /// <summary>An unexpected failure (HTTP 500).</summary>
 public sealed class SmpInternalErrorException(string message, Exception? inner = null) : SmpServerException(message, inner);
+
+/// <summary>A precondition of the request is not met, e.g. a disabled integration (HTTP 412).</summary>
+public sealed class SmpPreconditionFailedException(string message) : SmpServerException(message);

@@ -29,6 +29,9 @@ public sealed class SmpDatabaseInitializer(IDbContextFactory<SmpDbContext> conte
         new("peppoltest", "Peppol T-SML", "participant.sml.test.tech.peppol.org.", "https://api.sml.test.tech.peppol.org/edelivery-sml", "/manageservicemetadata", "/manageparticipantidentifier", true),
     ];
 
+    /// <summary>The key of the PostgreSQL advisory lock held while the migrations are applied.</summary>
+    public const long MigrationLockKey = 0x58534D50_4D494752; // "XSMPMIGR"
+
     /// <summary>
     /// Applies the pending migrations and creates the predefined transport profiles and SMLs once. What an administrator
     /// deletes later does not come back. Any number of instances may start at the same time.
@@ -36,7 +39,19 @@ public sealed class SmpDatabaseInitializer(IDbContextFactory<SmpDbContext> conte
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-        await db.Database.MigrateAsync(cancellationToken);
+
+        // the lock of the migrations of EF Core ends with the transaction of each migration: a session lock keeps
+        // other instances out until all migrations are applied
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        await db.Database.ExecuteSqlRawAsync($"SELECT pg_advisory_lock({MigrationLockKey})", cancellationToken);
+        try
+        {
+            await db.Database.MigrateAsync(cancellationToken);
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlRawAsync($"SELECT pg_advisory_unlock({MigrationLockKey})", CancellationToken.None);
+        }
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.Database.ExecuteSqlRawAsync("LOCK TABLE smp_sys_migration IN SHARE ROW EXCLUSIVE MODE", cancellationToken);

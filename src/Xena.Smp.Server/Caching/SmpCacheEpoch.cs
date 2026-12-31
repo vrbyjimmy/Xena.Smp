@@ -1,0 +1,209 @@
+// Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
+// Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+using System.Globalization;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using StackExchange.Redis;
+
+namespace Xena.Smp.Server.Caching;
+
+/// <summary>
+/// The epoch is part of every cache key, so that a new epoch drops all cached values at once (a change of the
+/// endpoints of many participants). With Garnet the epoch is a counter there and every node is told of a new one over a
+/// channel; when Garnet can not be reached the node changes its own part of the epoch and makes the change in Garnet
+/// once it is reachable again.
+/// </summary>
+public sealed partial class SmpCacheEpoch : IAsyncDisposable
+{
+    private readonly SmpGarnetConnection _garnet;
+    private readonly ILogger<SmpCacheEpoch> _logger;
+    private readonly RedisKey _key;
+    private readonly RedisChannel _channel;
+    private readonly SemaphoreSlim _lock = new(1, 1);
+    private readonly Lock _gate = new();
+    private readonly string _nodeId = Guid.NewGuid().ToString("N")[..8];
+    private long _shared;
+    private long _local;
+    private volatile bool _pending;
+    private volatile string _current = "0";
+    private IConnectionMultiplexer? _connection;
+    private Task? _started;
+
+    /// <summary>Creates the epoch.</summary>
+    public SmpCacheEpoch(SmpGarnetConnection garnet, IOptions<SmpServerOptions> options, ILogger<SmpCacheEpoch> logger)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        _garnet = garnet;
+        _logger = logger;
+        _key = new RedisKey(options.Value.Cache.KeyPrefix + ":epoch");
+        _channel = RedisChannel.Literal(options.Value.Cache.KeyPrefix + ":epoch");
+    }
+
+    /// <summary>Raised after the epoch changed.</summary>
+    public event Action? Changed;
+
+    /// <summary>The current epoch, as it goes into the cache keys.</summary>
+    public string Current => _current;
+
+    /// <summary>Reads the epoch of Garnet and listens to its changes. Does nothing without Garnet; never fails.</summary>
+    public Task StartAsync() => _started ??= StartCoreAsync();
+
+    /// <summary>Starts a new epoch on all nodes.</summary>
+    public async Task NextAsync()
+    {
+        await StartAsync();
+        await _lock.WaitAsync();
+        try
+        {
+            if (_connection is not null && _connection.IsConnected)
+            {
+                try
+                {
+                    var next = await _connection.GetDatabase().StringIncrementAsync(_key);
+                    await _connection.GetSubscriber().PublishAsync(_channel, next.ToString(CultureInfo.InvariantCulture));
+                    _pending = false;
+                    Interlocked.Exchange(ref _local, 0);
+                    SetShared(next);
+                    Update();
+                    return;
+                }
+                catch (RedisException ex)
+                {
+                    LogGarnetFailed(ex);
+                }
+                catch (TimeoutException ex)
+                {
+                    LogGarnetFailed(ex);
+                }
+            }
+
+            // until Garnet is reachable again this node goes on alone
+            _pending = _garnet.IsConfigured;
+            Interlocked.Increment(ref _local);
+            Update();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask DisposeAsync()
+    {
+        if (_connection is not null)
+        {
+            _connection.ConnectionRestored -= OnConnectionRestored;
+            try
+            {
+                await _connection.GetSubscriber().UnsubscribeAsync(_channel);
+            }
+            catch (RedisException)
+            {
+                // the connection is going away anyway
+            }
+        }
+
+        _lock.Dispose();
+    }
+
+    private async Task StartCoreAsync()
+    {
+        if (!_garnet.IsConfigured)
+        {
+            return;
+        }
+
+        try
+        {
+            _connection = await _garnet.GetAsync();
+            _connection.ConnectionRestored += OnConnectionRestored;
+            await _connection.GetSubscriber().SubscribeAsync(_channel, (_, value) =>
+            {
+                if (long.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var epoch))
+                {
+                    SetShared(epoch);
+                }
+            });
+            await ReadSharedAsync();
+        }
+        catch (RedisException ex)
+        {
+            LogGarnetFailed(ex);
+        }
+        catch (TimeoutException ex)
+        {
+            LogGarnetFailed(ex);
+        }
+    }
+
+    private async Task ReadSharedAsync()
+    {
+        var value = await _connection!.GetDatabase().StringGetAsync(_key);
+        if (value.HasValue && long.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var epoch))
+        {
+            SetShared(epoch);
+        }
+    }
+
+    private void OnConnectionRestored(object? sender, ConnectionFailedEventArgs e)
+        => _ = Task.Run(async () =>
+        {
+            try
+            {
+                await ReadSharedAsync();
+                if (_pending)
+                {
+                    // a new epoch made while Garnet was away is made for all nodes now
+                    await NextAsync();
+                }
+            }
+            catch (RedisException ex)
+            {
+                LogGarnetFailed(ex);
+            }
+            catch (TimeoutException ex)
+            {
+                LogGarnetFailed(ex);
+            }
+        });
+
+    private void SetShared(long epoch)
+    {
+        long current;
+        do
+        {
+            current = Interlocked.Read(ref _shared);
+            if (epoch <= current)
+            {
+                return;
+            }
+        }
+        while (Interlocked.CompareExchange(ref _shared, epoch, current) != current);
+        Update();
+    }
+
+    private void Update()
+    {
+        lock (_gate)
+        {
+            UpdateCore();
+        }
+    }
+
+    private void UpdateCore()
+    {
+        var shared = Interlocked.Read(ref _shared).ToString(CultureInfo.InvariantCulture);
+        var local = Interlocked.Read(ref _local);
+        var next = local == 0 ? shared : string.Create(CultureInfo.InvariantCulture, $"{shared}.{_nodeId}{local}");
+        if (next != _current)
+        {
+            _current = next;
+            Changed?.Invoke();
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Garnet can not be reached for the cache epoch; this node goes on alone until it can")]
+    private partial void LogGarnetFailed(Exception ex);
+}

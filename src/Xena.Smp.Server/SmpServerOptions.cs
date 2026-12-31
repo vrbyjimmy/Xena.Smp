@@ -1,0 +1,161 @@
+// Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp).
+// Copyright (C) 2014-2026 Philip Helger and contributors; .NET port Copyright 2026 Jakub Vrbata.
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL
+// was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+using Xena.Smp.Identifiers;
+using Xena.Smp.Publishing;
+
+namespace Xena.Smp.Server;
+
+/// <summary>
+/// The configuration of the SMP server (section <c>Smp</c>), the counterpart of the <c>smp.*</c> properties of
+/// phoss-SMP. Changes need a restart.
+/// </summary>
+public sealed class SmpServerOptions
+{
+    /// <summary>The name of the configuration section.</summary>
+    public const string SectionName = "Smp";
+
+    /// <summary>The identifier rules: <c>peppol</c>, <c>peppol-lax</c>, <c>simple</c>, <c>bdxr1</c>, <c>bdxr2</c> or <c>dbnalliance</c> (<c>smp.identifiertype</c>).</summary>
+    public string IdentifierType { get; set; } = "peppol";
+
+    /// <summary>The REST API: <c>peppol</c>, <c>bdxr</c> (OASIS BDXR SMP 1) or <c>bdxr2</c> (<c>smp.rest.type</c>).</summary>
+    public string RestType { get; set; } = "peppol";
+
+    /// <summary>The public URL of the SMP, used in the URLs of the responses (<c>smp.publicurl</c>).</summary>
+    public string? PublicUrl { get; set; }
+
+    /// <summary>
+    /// How the URL of the responses is found: <c>default</c> (<see cref="PublicUrl"/>, else the request),
+    /// <c>request</c>, <c>x-forwarded-header</c> or <c>forwarded-header</c> (<c>smp.publicurl.mode</c>).
+    /// </summary>
+    public string PublicUrlMode { get; set; } = "default";
+
+    /// <summary>Whether the URLs of the responses leave out the path base of the application (<c>smp.forceroot</c>).</summary>
+    public bool ForceRoot { get; set; }
+
+    /// <summary>The key that signs the responses.</summary>
+    public SmpKeystoreOptions Keystore { get; set; } = new();
+
+    /// <summary>The REST API.</summary>
+    public SmpRestOptions Rest { get; set; } = new();
+
+    /// <summary>The distributed cache.</summary>
+    public SmpCacheOptions Cache { get; set; } = new();
+
+    /// <summary>The MimeCode of certificates in OASIS BDXR SMP 2 responses (<c>smp.bdxr2.certificate.mimecode</c>).</summary>
+    public string Bdxr2CertificateMimeCode { get; set; } = SmpXmlOptions.DefaultBdxr2CertificateMimeCode;
+
+    /// <summary>The TypeCode of certificates in OASIS BDXR SMP 2 responses (<c>smp.bdxr2.certificate.typecode</c>).</summary>
+    public string Bdxr2CertificateTypeCode { get; set; } = SmpXmlOptions.DefaultBdxr2CertificateTypeCode;
+
+    /// <summary>The identifier rules as a value.</summary>
+    public SmpIdentifierType GetIdentifierType()
+        => SmpIdentifierTypes.FromId(IdentifierType) ?? throw new InvalidOperationException($"Unknown Smp:IdentifierType '{IdentifierType}'");
+
+    /// <summary>The REST API as a value.</summary>
+    public SmpRestType GetRestType()
+        => SmpRestTypes.FromId(RestType) ?? throw new InvalidOperationException($"Unknown Smp:RestType '{RestType}'");
+
+    /// <summary>The URL mode as a value.</summary>
+    public SmpPublicUrlMode GetPublicUrlMode() => PublicUrlMode?.Trim().ToLowerInvariant() switch
+    {
+        null or "" or "default" => SmpPublicUrlMode.Default,
+        "request" => SmpPublicUrlMode.Request,
+        "x-forwarded-header" => SmpPublicUrlMode.XForwardedHeader,
+        "forwarded-header" => SmpPublicUrlMode.ForwardedHeader,
+        _ => throw new InvalidOperationException($"Unknown Smp:PublicUrlMode '{PublicUrlMode}'"),
+    };
+
+    /// <summary>The XML options.</summary>
+    public SmpXmlOptions GetXmlOptions() => new() { Bdxr2CertificateMimeCode = Bdxr2CertificateMimeCode, Bdxr2CertificateTypeCode = Bdxr2CertificateTypeCode };
+}
+
+/// <summary>How the URL of the responses is found.</summary>
+public enum SmpPublicUrlMode
+{
+    /// <summary>The configured public URL, else the request.</summary>
+    Default,
+
+    /// <summary>The request.</summary>
+    Request,
+
+    /// <summary>The headers <c>X-Forwarded-Proto</c>, <c>X-Forwarded-Host</c> and <c>X-Forwarded-Port</c>.</summary>
+    XForwardedHeader,
+
+    /// <summary>The header <c>Forwarded</c> (RFC 7239).</summary>
+    ForwardedHeader,
+}
+
+/// <summary>The key that signs the responses: a PKCS#12 file, or a PEM certificate with its PEM private key.</summary>
+public sealed class SmpKeystoreOptions
+{
+    /// <summary>The path of the PKCS#12 file or of the PEM certificate (<c>smp.keystore.path</c>).</summary>
+    public string? Path { get; set; }
+
+    /// <summary>The password of the PKCS#12 file (<c>smp.keystore.password</c>).</summary>
+    public string? Password { get; set; }
+
+    /// <summary>The alias of the key in the PKCS#12 file; empty = the only key (<c>smp.keystore.key.alias</c>).</summary>
+    public string? KeyAlias { get; set; }
+
+    /// <summary>The path of the PEM private key, when <see cref="Path"/> is a PEM certificate.</summary>
+    public string? PrivateKeyPath { get; set; }
+
+    /// <summary>The password of an encrypted PEM private key.</summary>
+    public string? PrivateKeyPassword { get; set; }
+}
+
+/// <summary>The REST API.</summary>
+public sealed class SmpRestOptions
+{
+    /// <summary>Whether error responses tell the reason in a text body (<c>smp.rest.payload.on.error</c>).</summary>
+    public bool PayloadOnError { get; set; } = true;
+
+    /// <summary>The <c>max-age</c> of the HTTP caching of GET responses; zero = none (<c>smp.rest.cache.http.maxage</c>).</summary>
+    public TimeSpan HttpCacheMaxAge { get; set; }
+
+    /// <summary>Whether GET responses have an <c>ETag</c> and answer <c>If-None-Match</c> (<c>smp.rest.cache.http.etag</c>).</summary>
+    public bool HttpCacheETag { get; set; }
+
+    /// <summary>
+    /// Whether GET responses of service groups and service metadata have a <c>Last-Modified</c> and answer
+    /// <c>If-Modified-Since</c> (<c>smp.rest.cache.http.lastmodified</c>).
+    /// </summary>
+    public bool HttpCacheLastModified { get; set; }
+
+    /// <summary>Whether any HTTP caching is enabled (then HEAD requests are answered too).</summary>
+    public bool IsAnyHttpCachingEnabled => HttpCacheMaxAge > TimeSpan.Zero || HttpCacheETag || HttpCacheLastModified;
+}
+
+/// <summary>
+/// The cache of the public data. Without a Garnet (or Redis) address each node caches in its memory alone; with one,
+/// the nodes share a second level in Garnet and tell each other of every change over it.
+/// </summary>
+public sealed class SmpCacheOptions
+{
+    /// <summary>Whether the public data is cached at all.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>The StackExchange.Redis configuration of Garnet, e.g. <c>garnet:6379</c>; empty = memory alone. Also <c>ConnectionStrings:Garnet</c>.</summary>
+    public string? Garnet { get; set; }
+
+    /// <summary>The prefix of all keys and channels in Garnet, so that several SMPs can share one Garnet.</summary>
+    public string KeyPrefix { get; set; } = "xena-smp";
+
+    /// <summary>How long a value is kept in Garnet.</summary>
+    public TimeSpan Duration { get; set; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>How long a value is kept in the memory of a node. With Garnet it is short, as a missed message can leave it old that long.</summary>
+    public TimeSpan MemoryDuration { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// After this time an invalidation is repeated on all nodes, which removes a value that a read of another node
+    /// started before the change and wrote after it.
+    /// </summary>
+    public TimeSpan SecondInvalidationDelay { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>How long a call to Garnet may take before the database is used instead.</summary>
+    public TimeSpan GarnetTimeout { get; set; } = TimeSpan.FromMilliseconds(500);
+}

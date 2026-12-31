@@ -7,12 +7,17 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="MSTest.TestAdapter" />
     <PackageReference Include="MSTest.TestFramework" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="Microsoft.Garnet" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Resources\*.txt" LogicalName="%(Filename)%(Extension)" />
+    <None Include="Resources\Schemas\**\*.xsd" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Xena.Smp.Core\Xena.Smp.Core.csproj" />
     <ProjectReference Include="..\..\src\Xena.Smp.Data\Xena.Smp.Data.csproj" />
+    <ProjectReference Include="..\..\src\Xena.Smp.Server\Xena.Smp.Server.csproj" />
   </ItemGroup>
 </Project>

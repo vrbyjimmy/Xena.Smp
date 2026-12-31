@@ -1,0 +1,287 @@
+using System.Net;
+using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.DependencyInjection;
+using Xena.Smp.Data.Managers;
+using Xena.Smp.Domain;
+using Xena.Smp.Identifiers;
+using Xena.Smp.Publishing;
+using Xena.Smp.Server.Caching;
+
+namespace Xena.Smp.Tests;
+
+/// <summary>The cache of the public data on one node and on several nodes sharing a Garnet.</summary>
+[TestClass]
+[DoNotParallelize]
+public sealed class CacheTests
+{
+    private static readonly ParticipantIdentifier Participant = SmpXmlTests.Participant;
+    private static readonly string MetadataPath = "/" + SmpUrlCoder.EncodeIdentifier(Participant) + "/services/" + SmpUrlCoder.EncodeIdentifier(SmpXmlTests.Invoice);
+    private const string OldUrl = "https://ap.example.org/as4";
+    private const string NewUrl = "https://new.example.org/as4";
+
+    private TestDatabase _db = null!;
+    private TestGarnet? _garnet;
+    private readonly List<SmpTestHost> _hosts = [];
+
+    [TestInitialize]
+    public async Task CreateDatabaseAsync() => _db = await TestDatabase.CreateAsync();
+
+    [TestCleanup]
+    public async Task CleanupAsync()
+    {
+        foreach (var host in _hosts)
+        {
+            await host.DisposeAsync();
+        }
+
+        _garnet?.Dispose();
+        await _db.DisposeAsync();
+    }
+
+    private async Task<(SmpTestHost Host, TestSource Source)> StartNodeAsync(string? garnet = null, string? secondInvalidationDelay = null)
+    {
+        TestSource? source = null;
+        var settings = new Dictionary<string, string?> { ["Smp:Cache:Garnet"] = garnet };
+        if (secondInvalidationDelay is not null)
+        {
+            settings["Smp:Cache:SecondInvalidationDelay"] = secondInvalidationDelay;
+        }
+
+        var host = await SmpTestHost.StartAsync(_db.ConnectionString, settings, s => s.AddSingleton<ISmpPublicDataSource>(sp =>
+            source = new TestSource(ActivatorUtilities.CreateInstance<SmpPublicDataSource>(sp))));
+        _hosts.Add(host);
+        _ = host.Get<ISmpPublicDataSource>();
+        return (host, source!);
+    }
+
+    private static async Task<string> GetMetadataAsync(SmpTestHost host)
+    {
+        using var response = await host.Client.GetAsync(MetadataPath);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadAsStringAsync();
+    }
+
+    private static Task ChangeUrlAsync(SmpTestHost host, string to)
+        => host.Get<ServiceInformationManager>().MergeAsync(new SmpServiceInformation(Participant, SmpXmlTests.Invoice,
+            [new SmpProcess(new ProcessIdentifier("cenbii-procid-ubl", "urn:fdc:peppol.eu:2017:poacc:billing:01:1.0"),
+                [new SmpEndpoint(SmpEndpoint.CreateUniqueId(), "peppol-transport-as4-v2_0", to, Convert.ToBase64String(TestKeys.Rsa.RawData))])]));
+
+    [TestMethod]
+    public async Task OneNode_ReadsTheDatabaseOnce()
+    {
+        var (host, source) = await StartNodeAsync();
+        await PublicApiTests.CreateParticipantAsync(host, url: OldUrl);
+
+        // after the second invalidation of the changes
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        await GetMetadataAsync(host);
+        await GetMetadataAsync(host);
+        await host.Client.GetAsync("/" + SmpUrlCoder.EncodeIdentifier(Participant));
+        Assert.AreEqual(1, source.Loads);
+    }
+
+    [TestMethod]
+    public async Task OneNode_ReadStartedBeforeAChangeDoesNotPutTheOldValueBack()
+    {
+        var (host, source) = await StartNodeAsync();
+        await PublicApiTests.CreateParticipantAsync(host, url: OldUrl);
+
+        // a read loads the old data, then waits; the change and its invalidation happen meanwhile
+        var gate = source.Arm();
+        var read = GetMetadataAsync(host);
+        await gate.Loaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await ChangeUrlAsync(host, NewUrl);
+        gate.Release.SetResult();
+        Assert.Contains(OldUrl, await read);
+
+        Assert.Contains(NewUrl, await GetMetadataAsync(host));
+    }
+
+    [TestMethod]
+    public async Task TwoNodes_ShareGarnetAndSeeEachOthersChanges()
+    {
+        _garnet = new TestGarnet();
+        var (a, sourceA) = await StartNodeAsync(_garnet.Configuration);
+        var (b, sourceB) = await StartNodeAsync(_garnet.Configuration);
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+
+        Assert.Contains(OldUrl, await GetMetadataAsync(a));
+        Assert.Contains(OldUrl, await GetMetadataAsync(b));
+        Assert.AreEqual(1, sourceA.Loads + sourceB.Loads, "the second node reads what the first stored in Garnet");
+
+        await ChangeUrlAsync(a, NewUrl);
+        Assert.Contains(NewUrl, await GetMetadataAsync(b));
+        Assert.Contains(NewUrl, await GetMetadataAsync(a));
+    }
+
+    [TestMethod]
+    public async Task TwoNodes_ChangeOfManyParticipantsDropsEverything()
+    {
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        var (b, _) = await StartNodeAsync(_garnet.Configuration);
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+        Assert.Contains(OldUrl, await GetMetadataAsync(b));
+
+        // a bulk change tells only "endpoints changed": a new epoch on all nodes
+        await a.Get<ServiceInformationManager>().UpdateAllEndpointUrlsAsync(null, OldUrl, NewUrl);
+        await WaitForAsync(async () => (await GetMetadataAsync(b)).Contains(NewUrl, StringComparison.Ordinal));
+        Assert.Contains(NewUrl, await GetMetadataAsync(a));
+    }
+
+    [TestMethod]
+    public async Task TwoNodes_ReadOfOtherNodeStartedBeforeAChangeDoesNotStayOld()
+    {
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        var (b, sourceB) = await StartNodeAsync(_garnet.Configuration);
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+
+        // node B loads the old data and stores it only after node A changed it and dropped it everywhere
+        var gate = sourceB.Arm();
+        var read = GetMetadataAsync(b);
+        await gate.Loaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await ChangeUrlAsync(a, NewUrl);
+        gate.Release.SetResult();
+        Assert.Contains(OldUrl, await read);
+
+        // at the latest after the second invalidation both nodes serve the change, and keep serving it
+        await WaitForAsync(async () => (await GetMetadataAsync(a)).Contains(NewUrl, StringComparison.Ordinal)
+            && (await GetMetadataAsync(b)).Contains(NewUrl, StringComparison.Ordinal));
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        Assert.Contains(NewUrl, await GetMetadataAsync(a));
+        Assert.Contains(NewUrl, await GetMetadataAsync(b));
+    }
+
+    [TestMethod]
+    public async Task TwoNodes_ReadOfOtherNodeDoesNotStoreWhatWasLoadedBeforeTheMessage()
+    {
+        // without the second invalidation: the message of the change alone keeps node B from storing old data
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration, "01:00:00");
+        var (b, sourceB) = await StartNodeAsync(_garnet.Configuration, "01:00:00");
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+
+        var gate = sourceB.Arm();
+        var read = GetMetadataAsync(b);
+        await gate.Loaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await ChangeUrlAsync(a, NewUrl);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        gate.Release.SetResult();
+        Assert.Contains(OldUrl, await read);
+
+        Assert.Contains(NewUrl, await GetMetadataAsync(a));
+        Assert.Contains(NewUrl, await GetMetadataAsync(b));
+    }
+
+    [TestMethod]
+    public async Task GarnetUnreachable_ServesFromTheDatabase()
+    {
+        var (host, _) = await StartNodeAsync("127.0.0.1:" + TestGarnet.GetFreePort());
+        await PublicApiTests.CreateParticipantAsync(host, url: OldUrl);
+        Assert.Contains(OldUrl, await GetMetadataAsync(host));
+        await ChangeUrlAsync(host, NewUrl);
+        Assert.Contains(NewUrl, await GetMetadataAsync(host));
+        await host.Get<ServiceInformationManager>().UpdateAllEndpointUrlsAsync(null, NewUrl, OldUrl);
+        Assert.Contains(OldUrl, await GetMetadataAsync(host));
+    }
+
+    [TestMethod]
+    public async Task GarnetGoesDown_ServesFromTheDatabase()
+    {
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+        Assert.Contains(OldUrl, await GetMetadataAsync(a));
+
+        _garnet.Stop();
+        await ChangeUrlAsync(a, NewUrl);
+        Assert.Contains(NewUrl, await GetMetadataAsync(a));
+        using var unknown = await a.Client.GetAsync("/" + SmpUrlCoder.EncodeIdentifier(new ParticipantIdentifier("iso6523-actorid-upis", "9915:none")));
+        Assert.AreEqual(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task Settings_ChangeIsSeenOnAllNodes()
+    {
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        var (b, _) = await StartNodeAsync(_garnet.Configuration);
+        Assert.IsTrue((await b.Get<SmpPublicDataCache>().GetSettingsAsync()).DirectoryIntegrationEnabled);
+        var settings = a.Get<SettingsManager>();
+        await settings.UpdateAsync(await settings.GetAsync() with { DirectoryIntegrationEnabled = false });
+        Assert.IsFalse((await b.Get<SmpPublicDataCache>().GetSettingsAsync()).DirectoryIntegrationEnabled);
+    }
+
+    [TestMethod]
+    public async Task DataProtectionKeys_AreSharedByAllNodes()
+    {
+        var (a, _) = await StartNodeAsync();
+        var (b, _) = await StartNodeAsync();
+        var protectedText = a.Get<IDataProtectionProvider>().CreateProtector("test").Protect("secret");
+        Assert.AreEqual("secret", b.Get<IDataProtectionProvider>().CreateProtector("test").Unprotect(protectedText));
+    }
+
+    [TestMethod]
+    public void CachedValue_SurvivesJson()
+    {
+        // what goes to Garnet is JSON of plain records
+        var participant = SmpXmlTests.CreateParticipant();
+        var json = JsonSerializer.Serialize(new SmpCacheEntry<SmpPublicParticipant>(participant));
+        var back = JsonSerializer.Deserialize<SmpCacheEntry<SmpPublicParticipant>>(json)!.Value!;
+        Assert.AreEqual(json, JsonSerializer.Serialize(new SmpCacheEntry<SmpPublicParticipant>(back)));
+        Assert.AreEqual(
+            SmpXmlWriter.ServiceMetadata(SmpRestType.Peppol, participant, SmpXmlTests.Invoice)!.ToString(),
+            SmpXmlWriter.ServiceMetadata(SmpRestType.Peppol, back, SmpXmlTests.Invoice)!.ToString());
+        var nothing = JsonSerializer.Deserialize<SmpCacheEntry<SmpPublicParticipant>>(JsonSerializer.Serialize(new SmpCacheEntry<SmpPublicParticipant>(null)));
+        Assert.IsNotNull(nothing);
+        Assert.IsNull(nothing.Value);
+        var settings = new SmpSettings { DirectoryIntegrationEnabled = false, SmlInfoId = "x" };
+        Assert.AreEqual(settings, JsonSerializer.Deserialize<SmpCacheEntry<SmpSettings>>(JsonSerializer.Serialize(new SmpCacheEntry<SmpSettings>(settings)))!.Value);
+    }
+
+    private static async Task WaitForAsync(Func<Task<bool>> condition)
+    {
+        var until = DateTime.UtcNow.AddSeconds(10);
+        while (!await condition())
+        {
+            Assert.IsLessThan(until, DateTime.UtcNow, "The condition was not met in time");
+            await Task.Delay(50);
+        }
+    }
+
+    /// <summary>Counts the reads of the database and can hold one after it loaded.</summary>
+    internal sealed class TestSource(ISmpPublicDataSource inner) : ISmpPublicDataSource
+    {
+        private Gate? _gate;
+        private int _loads;
+
+        public int Loads => _loads;
+
+        public Gate Arm() => _gate = new Gate();
+
+        public async Task<SmpPublicParticipant?> LoadParticipantAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _loads);
+            var value = await inner.LoadParticipantAsync(participantId, cancellationToken);
+            if (Interlocked.Exchange(ref _gate, null) is { } gate)
+            {
+                gate.Loaded.SetResult();
+                await gate.Release.Task;
+            }
+
+            return value;
+        }
+
+        public Task<SmpSettings> LoadSettingsAsync(CancellationToken cancellationToken) => inner.LoadSettingsAsync(cancellationToken);
+    }
+
+    internal sealed class Gate
+    {
+        public TaskCompletionSource Loaded { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+}
