@@ -144,6 +144,15 @@ public sealed class SmpXmlSigner
         var signed = new SignedXml(xml);
         signed.SafeCanonicalizationMethods.Add(C14N11Url);
         signed.LoadXml((XmlElement)nodes[0]!);
+
+        // only a signature of the whole document counts (one reference to "" with the enveloped transform), else parts
+        // of it could be changed beside a valid signature
+        if (signed.SignedInfo?.References is not { Count: 1 } references || references[0] is not Reference { Uri: "" } reference
+            || !Enumerable.Range(0, reference.TransformChain.Count).Any(i => reference.TransformChain[i] is XmlDsigEnvelopedSignatureTransform))
+        {
+            return false;
+        }
+
         var x509 = signed.KeyInfo.OfType<KeyInfoX509Data>().SelectMany(d => d.Certificates?.OfType<X509Certificate2>() ?? []).FirstOrDefault();
         if (x509 is null)
         {

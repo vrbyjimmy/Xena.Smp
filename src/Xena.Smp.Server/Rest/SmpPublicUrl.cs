@@ -71,23 +71,24 @@ public sealed class SmpPublicUrl
         return builder.ToString();
     }
 
-    private static string? First(HttpRequest request, string header)
+    private static string? Nearest(HttpRequest request, string header)
     {
-        var value = request.Headers[header].FirstOrDefault();
-        if (value is null)
+        // each proxy appends its value: the last one is the proxy next to this server, the first could be the client's
+        var values = string.Join(',', request.Headers[header].Where(v => !string.IsNullOrWhiteSpace(v)));
+        if (values.Length == 0)
         {
             return null;
         }
 
-        // a proxy chain may send several comma separated values: the first is the one of the client
-        var comma = value.IndexOf(',', StringComparison.Ordinal);
-        return (comma >= 0 ? value[..comma] : value).Trim();
+        var comma = values.LastIndexOf(',');
+        var value = (comma >= 0 ? values[(comma + 1)..] : values).Trim();
+        return value.Length == 0 ? null : value;
     }
 
     private static string GetXForwardedServer(HttpRequest request)
     {
         var fallbackToLocalPort = true;
-        var scheme = First(request, "X-Forwarded-Proto");
+        var scheme = Nearest(request, "X-Forwarded-Proto");
         if (!string.IsNullOrEmpty(scheme))
         {
             fallbackToLocalPort = false;
@@ -97,7 +98,7 @@ public sealed class SmpPublicUrl
             scheme = request.Scheme;
         }
 
-        var host = First(request, "X-Forwarded-Host");
+        var host = Nearest(request, "X-Forwarded-Host");
         var hostPort = -1;
         if (!string.IsNullOrEmpty(host))
         {
@@ -109,7 +110,7 @@ public sealed class SmpPublicUrl
             host = request.Host.Host;
         }
 
-        var port = int.TryParse(First(request, "X-Forwarded-Port"), NumberStyles.None, CultureInfo.InvariantCulture, out var p) ? p : -1;
+        var port = int.TryParse(Nearest(request, "X-Forwarded-Port"), NumberStyles.None, CultureInfo.InvariantCulture, out var p) ? p : -1;
         if (port < 0)
         {
             port = hostPort;
@@ -126,7 +127,7 @@ public sealed class SmpPublicUrl
     private static string GetForwardedServer(HttpRequest request)
     {
         // RFC 7239: the hops are searched from the last one (the proxy next to this server) to the first one
-        var hops = ParseForwarded(request.Headers["Forwarded"].FirstOrDefault());
+        var hops = ParseForwarded(string.Join(',', request.Headers["Forwarded"].Where(v => !string.IsNullOrWhiteSpace(v))));
         hops.Reverse();
         var scheme = hops.Select(h => h.GetValueOrDefault("proto")).FirstOrDefault(v => !string.IsNullOrEmpty(v)) ?? request.Scheme;
         var fullHost = hops.Select(h => h.GetValueOrDefault("host")).FirstOrDefault(v => !string.IsNullOrEmpty(v));

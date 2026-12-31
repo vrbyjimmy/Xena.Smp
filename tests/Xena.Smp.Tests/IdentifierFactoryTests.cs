@@ -10,6 +10,7 @@ public sealed class IdentifierFactoryTests
     [TestMethod]
     [DataRow("iso6523-actorid-upis::9915:test", "iso6523-actorid-upis", "9915:test")]
     [DataRow("iso6523-actorid-upis::9915:TEST", "iso6523-actorid-upis", "9915:test")]
+    [DataRow("ISO6523-ActorID-UPIS::0088:ABC", "iso6523-actorid-upis", "0088:abc")]
     public void Peppol_ParseParticipant_NormalizesCase(string uri, string scheme, string value)
         => Assert.AreEqual(new ParticipantIdentifier(scheme, value), Peppol.ParseParticipantIdentifier(uri));
 
@@ -20,6 +21,7 @@ public sealed class IdentifierFactoryTests
     [DataRow("iso6523-actorid-upis::")]
     [DataRow("iso6523:9915:test")]
     [DataRow("iso6523-actorid-upis::9915:t\u0161")]
+    [DataRow("ISO6523-ACTORID-UPIS::x y!")]
     public void Peppol_ParseParticipant_RefusesInvalid(string uri) => Assert.IsNull(Peppol.ParseParticipantIdentifier(uri));
 
     [TestMethod]

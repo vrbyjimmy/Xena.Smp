@@ -1,3 +1,4 @@
+using System.Security.Cryptography.X509Certificates;
 using System.Xml;
 using System.Xml.Linq;
 using System.Xml.Schema;
@@ -86,6 +87,38 @@ public sealed class SmpXmlTests
 
         // a plus of the path stays a plus, a space is %20
         Assert.Contains("https://other.example.org/a%2Bb/x%20y", SmpXmlWriter.ServiceMetadata(SmpRestType.Peppol, participant, Redirected)!.ToString());
+    }
+
+    [TestMethod]
+    [DataRow(SmpRestType.Peppol)]
+    [DataRow(SmpRestType.Bdxr1)]
+    [DataRow(SmpRestType.Bdxr2)]
+    public void Extensions_WithAndWithoutContentAreValid(SmpRestType type)
+    {
+        const string extensions = "[{\"ID\":\"no-content\",\"Reason\":\"only metadata\"},{\"ID\":\"with\",\"Any\":\"<x:a xmlns:x=\\\"urn:x\\\">1</x:a>\"}]";
+        var participant = CreateParticipant() with { Extension = extensions };
+        var document = SmpXmlWriter.ServiceGroup(type, participant, _ => "https://smp.example.org/x");
+        Validate(document);
+        Assert.AreEqual(0, document.Descendants().Count(e => e.Value == "only metadata"), "an extension without content is left out");
+
+        // Peppol has room for the content of the first extension only (as phoss-SMP)
+        Assert.AreEqual(type == SmpRestType.Peppol ? 0 : 1, document.Descendants(XName.Get("a", "urn:x")).Count());
+    }
+
+    [TestMethod]
+    public void Signature_OfAPartOnlyIsRefused()
+    {
+        var xml = new XmlDocument { PreserveWhitespace = true };
+        xml.LoadXml("<root><part Id=\"x\">signed</part><other>changeable</other></root>");
+        var signed = new System.Security.Cryptography.Xml.SignedXml(xml) { SigningKey = TestKeys.Rsa.GetRSAPrivateKey() };
+        signed.AddReference(new System.Security.Cryptography.Xml.Reference("#x") { DigestMethod = System.Security.Cryptography.Xml.SignedXml.XmlDsigSHA256Url });
+        signed.SignedInfo!.SignatureMethod = System.Security.Cryptography.Xml.SignedXml.XmlDsigRSASHA256Url;
+        var keyInfo = new System.Security.Cryptography.Xml.KeyInfo();
+        keyInfo.AddClause(new System.Security.Cryptography.Xml.KeyInfoX509Data(TestKeys.Rsa));
+        signed.KeyInfo = keyInfo;
+        signed.ComputeSignature();
+        xml.DocumentElement!.AppendChild(xml.ImportNode(signed.GetXml(), true));
+        Assert.IsFalse(SmpXmlSigner.Verify(System.Text.Encoding.UTF8.GetBytes(xml.OuterXml), out _));
     }
 
     [TestMethod]

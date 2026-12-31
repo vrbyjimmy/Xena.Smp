@@ -369,8 +369,9 @@ public static partial class SmpXmlWriter
 
     private static IEnumerable<XElement> Bdxr1Extensions(string? extension)
     {
+        // the schema requires the content: an extension without it is left out
         var ns = SmpNamespaces.Bdxr1;
-        return SmpExtensionList.Of(extension).Extensions.Select(e => new XElement(
+        return SmpExtensionList.Of(extension).Extensions.Where(e => e.Any is not null).Select(e => new XElement(
             ns + "Extension",
             Optional(ns + "ExtensionID", e.ExtensionId),
             Optional(ns + "ExtensionName", e.ExtensionName),
@@ -381,7 +382,7 @@ public static partial class SmpXmlWriter
             Optional(ns + "ExtensionURI", e.ExtensionUri),
             Optional(ns + "ExtensionReasonCode", e.ExtensionReasonCode),
             Optional(ns + "ExtensionReason", e.ExtensionReason),
-            e.Any is null ? null : new XElement(e.Any)));
+            new XElement(e.Any!)));
     }
 
     private static XElement Bdxr1ServiceGroup(SmpPublicParticipant participant, List<DocumentTypeIdentifier> referenced, Func<DocumentTypeIdentifier, string> href)
@@ -464,8 +465,9 @@ public static partial class SmpXmlWriter
 
     private static XElement? Bdxr2Extensions(string? extension)
     {
-        var list = SmpExtensionList.Of(extension);
-        if (list.IsEmpty)
+        // the schema requires the content: an extension without it is left out
+        var extensions = SmpExtensionList.Of(extension).Extensions.Where(e => e.Any is not null).ToList();
+        if (extensions.Count == 0)
         {
             return null;
         }
@@ -473,7 +475,7 @@ public static partial class SmpXmlWriter
         var ext = SmpNamespaces.Bdxr2Extension;
         return new XElement(
             ext + "SMPExtensions",
-            list.Extensions.Select(e => new XElement(
+            extensions.Select(e => new XElement(
                 ext + "SMPExtension",
                 Optional(SmpNamespaces.Bdxr2Basic + "ID", e.ExtensionId),
                 Optional(ext + "Name", e.ExtensionName),
@@ -484,7 +486,7 @@ public static partial class SmpXmlWriter
                 Optional(ext + "ExtensionURI", e.ExtensionUri),
                 Optional(ext + "ExtensionReasonCode", e.ExtensionReasonCode),
                 Optional(ext + "ExtensionReason", e.ExtensionReason),
-                e.Any is null ? null : new XElement(ext + "ExtensionContent", new XElement(e.Any)))));
+                new XElement(ext + "ExtensionContent", new XElement(e.Any!)))));
     }
 
     private static XElement Bdxr2ServiceGroup(SmpPublicParticipant participant, List<DocumentTypeIdentifier> referenced)

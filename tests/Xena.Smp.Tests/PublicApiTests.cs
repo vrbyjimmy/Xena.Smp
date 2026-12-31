@@ -346,7 +346,16 @@ public sealed class PublicApiTests
             r.Headers.Add("X-Forwarded-Port", "443");
         }));
 
+        // a value the client sent comes first, the one of the proxy last
+        Assert.AreEqual("https://proxy.example.org" + Path(Participant, Invoice), await GetFirstHrefAsync(forwarded, r =>
+        {
+            r.Headers.Add("X-Forwarded-Proto", "http, https");
+            r.Headers.Add("X-Forwarded-Host", ["evil.example.org", "proxy.example.org"]);
+        }));
+
         var rfc = await StartAsync(new() { ["Smp:PublicUrlMode"] = "forwarded-header" });
+        Assert.AreEqual("https://smp.example.org" + Path(Participant, Invoice), await GetFirstHrefAsync(rfc, r =>
+            r.Headers.TryAddWithoutValidation("Forwarded", ["host=evil.example.org;proto=http", "host=smp.example.org;proto=https"])));
         Assert.AreEqual("https://[::1]:9443" + Path(Participant, Invoice), await GetFirstHrefAsync(rfc, r =>
             r.Headers.Add("Forwarded", "for=1.2.3.4;proto=http;host=client.example.org, for=5.6.7.8;proto=https;host=\"[::1]:9443\"")));
 

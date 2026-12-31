@@ -38,8 +38,9 @@ public abstract class SmpIdentifierFactory
     /// <summary>The participant identifier, or <c>null</c> if scheme or value are invalid.</summary>
     public virtual ParticipantIdentifier? CreateParticipantIdentifier(string? scheme, string? value)
     {
-        var realScheme = NullNotEmpty(scheme);
-        var realValue = NullNotEmpty(IsParticipantIdentifierCaseInsensitive(realScheme) ? GetUnifiedValue(value) : value);
+        var caseInsensitive = IsParticipantIdentifierCaseInsensitive(NullNotEmpty(scheme));
+        var realScheme = caseInsensitive ? GetUnifiedValue(NullNotEmpty(scheme)) : NullNotEmpty(scheme);
+        var realValue = NullNotEmpty(caseInsensitive ? GetUnifiedValue(value) : value);
         return IsParticipantIdentifierSchemeValid(realScheme) && IsParticipantIdentifierValueValid(realScheme, realValue) && realValue is not null
             ? new ParticipantIdentifier(realScheme ?? string.Empty, realValue)
             : null;
@@ -370,7 +371,8 @@ public sealed class PeppolIdentifierFactory : SmpIdentifierFactory
     public override string? DefaultParticipantIdentifierScheme => ParticipantSchemeIso6523ActorIdUpis;
 
     /// <inheritdoc/>
-    public override bool IsParticipantIdentifierCaseInsensitive(string? scheme) => scheme == ParticipantSchemeIso6523ActorIdUpis;
+    public override bool IsParticipantIdentifierCaseInsensitive(string? scheme)
+        => string.Equals(scheme, ParticipantSchemeIso6523ActorIdUpis, StringComparison.OrdinalIgnoreCase);
 
     /// <inheritdoc/>
     public override bool IsParticipantIdentifierSchemeValid(string? scheme)
@@ -392,7 +394,7 @@ public sealed class PeppolIdentifierFactory : SmpIdentifierFactory
             return false;
         }
 
-        if (scheme == ParticipantSchemeIso6523ActorIdUpis)
+        if (string.Equals(scheme, ParticipantSchemeIso6523ActorIdUpis, StringComparison.OrdinalIgnoreCase))
         {
             // at least 0000:X
             if (value.Length < 6)
@@ -429,8 +431,10 @@ public sealed class PeppolIdentifierFactory : SmpIdentifierFactory
     /// <inheritdoc/>
     public override ParticipantIdentifier? CreateParticipantIdentifier(string? scheme, string? value)
     {
-        var realScheme = NullNotEmpty(scheme);
-        var realValue = NullNotEmpty(IsParticipantIdentifierCaseInsensitive(realScheme) ? GetUnifiedValue(value) : value);
+        // a case-insensitive scheme is stored in lower case, as its value
+        var caseInsensitive = IsParticipantIdentifierCaseInsensitive(NullNotEmpty(scheme));
+        var realScheme = caseInsensitive ? GetUnifiedValue(NullNotEmpty(scheme)) : NullNotEmpty(scheme);
+        var realValue = NullNotEmpty(caseInsensitive ? GetUnifiedValue(value) : value);
 
         // peppol-commons checks the values as given, before the case is unified
         return IsParticipantIdentifierSchemeValid(scheme) && IsParticipantIdentifierValueValid(scheme, value) && realScheme is not null && realValue is not null
@@ -562,7 +566,8 @@ public abstract class BdxrIdentifierFactoryBase : SmpIdentifierFactory
     public override bool IsDocumentTypeIdentifierSchemeValid(string? scheme) => IsValidIdentifierScheme(scheme);
 
     /// <inheritdoc/>
-    public override bool IsParticipantIdentifierCaseInsensitive(string? scheme) => scheme == ParticipantSchemeIso6523ActorIdUpis;
+    public override bool IsParticipantIdentifierCaseInsensitive(string? scheme)
+        => string.Equals(scheme, ParticipantSchemeIso6523ActorIdUpis, StringComparison.OrdinalIgnoreCase);
 
     /// <inheritdoc/>
     public override bool IsParticipantIdentifierSchemeValid(string? scheme) => IsValidIdentifierScheme(scheme);

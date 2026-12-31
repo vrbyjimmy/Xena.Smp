@@ -28,10 +28,14 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
     private volatile bool _pending;
     private volatile string _current = "0";
     private IConnectionMultiplexer? _connection;
+    private ITimer? _poll;
     private Task? _started;
     private volatile bool _subscribed;
     private volatile bool _ready;
     private long _lastStart;
+
+    /// <summary>How often the epoch of Garnet is read, in case a message of the channel was lost.</summary>
+    public static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(10);
 
     /// <summary>Creates the epoch.</summary>
     public SmpCacheEpoch(SmpGarnetConnection garnet, IOptions<SmpServerOptions> options, ILogger<SmpCacheEpoch> logger)
@@ -83,11 +87,20 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
                         next = await database.StringIncrementAsync(_key, shared - next + 1);
                     }
 
-                    await _connection.GetSubscriber().PublishAsync(_channel, next.ToString(CultureInfo.InvariantCulture));
+                    // the epoch is in Garnet now: this node takes it, the others hear of it or read it at their next poll
                     _pending = false;
                     Interlocked.Exchange(ref _local, 0);
                     SetShared(next);
                     Update();
+                    try
+                    {
+                        await _connection.GetSubscriber().PublishAsync(_channel, next.ToString(CultureInfo.InvariantCulture));
+                    }
+                    catch (Exception ex) when (ex is RedisException or TimeoutException)
+                    {
+                        LogGarnetFailed(ex);
+                    }
+
                     return;
                 }
                 catch (RedisException ex)
@@ -114,6 +127,11 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
+        if (_poll is not null)
+        {
+            await _poll.DisposeAsync();
+        }
+
         if (_connection is not null)
         {
             _connection.ConnectionRestored -= OnConnectionRestored;
@@ -149,6 +167,9 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
             await SubscribeAsync();
             await ReadSharedAsync();
             _ready = true;
+
+            // a message of the channel can be lost: the epoch of Garnet is read again now and then
+            _poll ??= TimeProvider.System.CreateTimer(_ => _ = PollAsync(), null, PollInterval, PollInterval);
         }
         catch (RedisException ex)
         {
@@ -194,6 +215,27 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
         }
 
         SetShared(remote);
+    }
+
+    private async Task PollAsync()
+    {
+        if (_connection is not { IsConnected: true })
+        {
+            return;
+        }
+
+        try
+        {
+            await ReadSharedAsync();
+            if (_pending)
+            {
+                await NextAsync();
+            }
+        }
+        catch (Exception ex) when (ex is RedisException or TimeoutException or ObjectDisposedException)
+        {
+            LogGarnetFailed(ex);
+        }
     }
 
     private void OnConnectionRestored(object? sender, ConnectionFailedEventArgs e)
