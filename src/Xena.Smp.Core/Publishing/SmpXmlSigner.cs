@@ -122,9 +122,14 @@ public sealed class SmpXmlSigner
     }
 
     /// <summary>
-    /// Checks the enveloped signature of a signed response against the certificate in its <c>KeyInfo</c> (for tests and
-    /// clients). Returns <c>false</c> when there is no valid signature.
+    /// Checks the enveloped signature of a signed response against the certificate in its <c>KeyInfo</c>.
+    /// Returns <c>false</c> when there is no valid signature.
     /// </summary>
+    /// <remarks>
+    /// This proves only that the document was not changed after it was signed by the key of <paramref name="certificate"/>:
+    /// anyone can sign with a key of their own. A client must also check that <paramref name="certificate"/> is the trusted
+    /// certificate of the SMP (or issued by a trusted CA) before it uses the content.
+    /// </remarks>
     public static bool Verify(byte[] signedXml, out X509Certificate2? certificate)
     {
         ArgumentNullException.ThrowIfNull(signedXml);

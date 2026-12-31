@@ -15,6 +15,10 @@ using Xena.Smp.Paging;
 namespace Xena.Smp.Data.Managers;
 
 /// <summary>Reads and changes service groups.</summary>
+/// <remarks>
+/// Identifiers are stored and found exactly as given: callers create them with the configured
+/// <see cref="SmpIdentifierFactory"/>, which brings case-insensitive ones to lower case (as phoss-SMP).
+/// </remarks>
 public sealed partial class ServiceGroupManager(SmpManagerServices services)
 {
     /// <summary>Sort column: the participant identifier (the default).</summary>

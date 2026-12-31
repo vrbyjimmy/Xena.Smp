@@ -126,11 +126,11 @@ public sealed class SmpPublicUrl
 
     private static string GetForwardedServer(HttpRequest request)
     {
-        // RFC 7239: the hops are searched from the last one (the proxy next to this server) to the first one
+        // RFC 7239: only the last hop is the one of the proxy next to this server; an earlier one may be the client's
         var hops = ParseForwarded(string.Join(',', request.Headers["Forwarded"].Where(v => !string.IsNullOrWhiteSpace(v))));
-        hops.Reverse();
-        var scheme = hops.Select(h => h.GetValueOrDefault("proto")).FirstOrDefault(v => !string.IsNullOrEmpty(v)) ?? request.Scheme;
-        var fullHost = hops.Select(h => h.GetValueOrDefault("host")).FirstOrDefault(v => !string.IsNullOrEmpty(v));
+        var nearest = hops.Count > 0 ? hops[^1] : [];
+        var scheme = nearest.GetValueOrDefault("proto") is { Length: > 0 } proto ? proto : request.Scheme;
+        var fullHost = nearest.GetValueOrDefault("host") is { Length: > 0 } forwardedHost ? forwardedHost : null;
         string host;
         int port;
         if (fullHost is not null && SplitHostPort(fullHost, -1) is var (h, hp) && h.Length > 0)

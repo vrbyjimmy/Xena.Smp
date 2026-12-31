@@ -217,6 +217,19 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
         SetShared(remote);
     }
 
+    /// <summary>
+    /// Brings the epoch up to the one of Garnet before a key is built for a removal, so that a node that has not read yet,
+    /// or missed a message, does not remove the key of an old epoch. Never fails.
+    /// </summary>
+    public async Task RefreshAsync()
+    {
+        await StartAsync();
+        if (_ready)
+        {
+            await PollAsync();
+        }
+    }
+
     private async Task PollAsync()
     {
         if (_connection is not { IsConnected: true })

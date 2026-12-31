@@ -41,6 +41,7 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
 
     private readonly ISmpPublicDataSource _source;
     private readonly SmpCacheEpoch _epoch;
+    private readonly SmpIdentifierFactory _identifiers;
     private readonly SmpCacheOptions _options;
     private readonly ILogger<SmpPublicDataCache> _logger;
     private readonly FusionCache? _cache;
@@ -64,6 +65,7 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
         _source = source;
         _epoch = epoch;
         _options = options.Value.Cache;
+        _identifiers = SmpIdentifierFactory.Of(options.Value.GetIdentifierType());
         _logger = loggerFactory.CreateLogger<SmpPublicDataCache>();
         _keyHead = _options.KeyPrefix + ":v1:e";
         if (!_options.Enabled)
@@ -123,7 +125,7 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
     public Task<SmpPublicParticipant?> GetParticipantAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(participantId);
-        return GetOrLoadAsync(ParticipantKind + participantId.UriEncoded, ct => _source.LoadParticipantAsync(participantId, ct), cancellationToken);
+        return GetOrLoadAsync(ParticipantKey(participantId), ct => _source.LoadParticipantAsync(participantId, ct), cancellationToken);
     }
 
     /// <summary>The runtime settings.</summary>
@@ -134,7 +136,7 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
     public Task InvalidateParticipantAsync(ParticipantIdentifier participantId)
     {
         ArgumentNullException.ThrowIfNull(participantId);
-        return InvalidateAsync(ParticipantKind + participantId.UriEncoded);
+        return InvalidateAsync(ParticipantKey(participantId));
     }
 
     /// <summary>Drops the settings on all nodes.</summary>
@@ -157,6 +159,10 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
 
         _stopping.Dispose();
     }
+
+    // a read and a change name the participant in the same form, whatever case the caller used
+    private string ParticipantKey(ParticipantIdentifier participantId)
+        => ParticipantKind + (_identifiers.Normalize(participantId) ?? participantId).UriEncoded;
 
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 
@@ -210,6 +216,7 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
     private async Task RemoveAsync(string name)
     {
         Interlocked.Increment(ref _generations[GetStripe(name)]);
+        await _epoch.RefreshAsync();
         await _cache!.RemoveAsync(_keyHead + _epoch.Current + ":" + name, token: CancellationToken.None);
     }
 

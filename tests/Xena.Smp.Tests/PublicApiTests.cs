@@ -356,6 +356,10 @@ public sealed class PublicApiTests
         var rfc = await StartAsync(new() { ["Smp:PublicUrlMode"] = "forwarded-header" });
         Assert.AreEqual("https://smp.example.org" + Path(Participant, Invoice), await GetFirstHrefAsync(rfc, r =>
             r.Headers.TryAddWithoutValidation("Forwarded", ["host=evil.example.org;proto=http", "host=smp.example.org;proto=https"])));
+
+        // a host only the client named is not taken, even if the proxy's hop has no host
+        Assert.AreEqual("https://localhost" + Path(Participant, Invoice), await GetFirstHrefAsync(rfc, r =>
+            r.Headers.TryAddWithoutValidation("Forwarded", "host=evil.example.org, proto=https")));
         Assert.AreEqual("https://[::1]:9443" + Path(Participant, Invoice), await GetFirstHrefAsync(rfc, r =>
             r.Headers.Add("Forwarded", "for=1.2.3.4;proto=http;host=client.example.org, for=5.6.7.8;proto=https;host=\"[::1]:9443\"")));
 

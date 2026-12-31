@@ -79,6 +79,11 @@ public sealed class CacheTests
         await GetMetadataAsync(host);
         await host.Client.GetAsync("/" + SmpUrlCoder.EncodeIdentifier(Participant));
         Assert.AreEqual(1, source.Loads);
+
+        // a change named in another case drops the same entry
+        await host.Get<SmpPublicDataCache>().InvalidateParticipantAsync(new ParticipantIdentifier(Participant.Scheme.ToUpperInvariant(), Participant.Value.ToUpperInvariant()));
+        await GetMetadataAsync(host);
+        Assert.AreEqual(2, source.Loads);
     }
 
     [TestMethod]
@@ -131,6 +136,28 @@ public sealed class CacheTests
         await a.Get<ServiceInformationManager>().UpdateAllEndpointUrlsAsync(null, OldUrl, NewUrl);
         await WaitForAsync(async () => (await GetMetadataAsync(b)).Contains(NewUrl, StringComparison.Ordinal));
         Assert.Contains(NewUrl, await GetMetadataAsync(a));
+    }
+
+    [TestMethod]
+    public async Task NodeThatChangesBeforeItReads_RemovesTheKeyOfTheCurrentEpoch()
+    {
+        _garnet = new TestGarnet();
+        var (a, sourceA) = await StartNodeAsync(_garnet.Configuration);
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+
+        // a bulk change moves the epoch away from 0; then the old value is cached under the new epoch
+        await a.Get<ServiceInformationManager>().UpdateAllEndpointUrlsAsync(null, OldUrl, OldUrl + "x");
+        await a.Get<ServiceInformationManager>().UpdateAllEndpointUrlsAsync(null, OldUrl + "x", OldUrl);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        Assert.Contains(OldUrl, await GetMetadataAsync(a));
+        var loads = sourceA.Loads;
+        Assert.Contains(OldUrl, await GetMetadataAsync(a));
+        Assert.AreEqual(loads, sourceA.Loads, "the old value is cached");
+
+        // a node that has not answered a read yet (as an administration node) makes the change
+        var (b, _) = await StartNodeAsync(_garnet.Configuration);
+        await ChangeUrlAsync(b, NewUrl);
+        await WaitForAsync(async () => (await GetMetadataAsync(a)).Contains(NewUrl, StringComparison.Ordinal));
     }
 
     [TestMethod]
