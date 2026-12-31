@@ -6,7 +6,7 @@
 
 An SMP tells the senders of an eDelivery network where a participant receives documents: which document types and processes it supports, the URL of its access point and the certificate to encrypt for.
 
-> **The port is in progress.** The storage, the public read REST API with signed responses and the multi-node cache are done. Writing the data (REST API and administration) is not there yet, see [Status](#status). Do not run it as an SMP yet.
+> **The port is in progress.** The storage, the public and the writing REST API, import and export and the multi-node cache are done. The administration, the SML and the Peppol Directory are not there yet, see [Status](#status). Do not run it as an SMP yet.
 
 ---
 
@@ -27,9 +27,10 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | Identifiers of Peppol, OASIS BDXR 1 and 2, DBNAlliance and simple | done |
 | Public REST API: Peppol SMP 1, OASIS BDXR SMP 1.0 and 2.0, signed responses, HTTP caching | done |
 | Multi-node operation with a distributed cache (FusionCache, Garnet), Data Protection keys in PostgreSQL | done |
-| Writing REST API, Access Point REST API, import and export | planned |
+| Writing REST API, Access Point REST API, bulk changes, import and export, status and readiness | done |
 | SML registration, Peppol Directory, participant migration between SMPs | planned |
-| Logins, roles, TOTP, API tokens | tables done, the rest planned |
+| Users (ASP.NET Core Identity), the Administrator role, API tokens of the REST API | done |
+| Logins and TOTP in the administration | planned |
 | Administration (Vue 3) and Docker image | planned |
 | Taking over a phoss-SMP database | planned |
 
@@ -73,7 +74,7 @@ await services.GetRequiredService<ServiceInformationManager>()
 
 ## Running the server
 
-`src/Xena.Smp.Server` migrates the database at start-up and answers the public queries of the configured specification:
+`src/Xena.Smp.Server` migrates the database at start-up (and creates the first administrator, see below) and answers the public queries of the configured specification:
 
 | Query | Peppol SMP 1 and OASIS BDXR SMP 1 | OASIS BDXR SMP 2 |
 | --- | --- | --- |
@@ -97,6 +98,42 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:Rest:PayloadOnError` | `true` | Tell the reason of an error in the body. |
 | `Smp:Cache:Duration`, `MemoryDuration` | 30 min, 1 min | How long a value stays in Garnet and in the memory of a node. |
 | `Smp:Cache:MissDuration`, `MaxMemoryEntries` | 10 s, 100 000 | How long a node remembers an unknown participant (in memory only), and how many values a node keeps. |
+
+| `Smp:Rest:AuthErrorDetails` | `false` | Tell why a login of the REST API failed; else only "Username and/or password are invalid!". |
+| `Smp:Rest:BasicAuthEnabled` | `true` | Accept `Authorization: Basic` (user name and password) beside API tokens. |
+| `Smp:Rest:DeleteNotFoundOk` | `false` | Answer a DELETE of something that does not exist with 204 instead of 404. |
+| `Smp:Rest:MaxRequestBodySize`, `MaxImportBodySize` | 10 MB, 512 MB | The largest request body of the API and of an import. |
+| `Smp:ReadOnly` | `false` | A node that only answers the public queries: no writing API, no import or export. |
+| `Smp:StatusEnabled` | `false` | Answer `/smp-status/` with the versions and the configuration. |
+| `Smp:ReadyTimeout` | 2 s | The time limit of the database check of `/smp-ready`. |
+| `Smp:InitialAdministrator:UserName`, `Password` | empty | In an empty database, the first user, with the role `Administrator`. Remove the password once the server has started. |
+
+### The writing REST API
+
+The REST API of phoss-SMP: the same paths, bodies and answers. A call that changes something needs `Authorization: Bearer <API token>` or `Authorization: Basic <user name:password>`; a service group can be changed only by its owner.
+
+| Call | Who |
+| --- | --- |
+| `PUT`, `DELETE /{participant}` (`?create-in-sml=false`, `?delete-in-sml=false`) | any user; the owner |
+| `PUT`, `DELETE /{participant}/services/{document type}` (endpoints or a redirect), `DELETE /{participant}/services` | the owner |
+| `PUT /{participant}/services/{document type}/{process}` (one endpoint), `DELETE` (the process) | the owner |
+| `GET`, `PUT`, `DELETE /{participant}/customproperties[/{name}]`, `PUT /{participant}/customproperties/{public or private}/{name}` | anyone reads the public ones; the owner |
+| `PUT`, `DELETE /businesscard/{participant}` | the owner, when the Peppol Directory integration is on |
+| `GET /list/{user}`, `GET /servicegroupids/all` | the user |
+| `GET /accesspoint/list`, `GET`, `PUT`, `DELETE /accesspoint/name/{name}`, `POST /accesspoint/name/{name}/use-for-matching-endpoints` | administrators |
+| `POST /endpoints/{url, technicalcontacturl, servicevalidity, certificate}/bulk-change` (JSON; `?wait=true` waits for the result) | administrators |
+| `GET /exchange/export/all/xml/v1`, `/exchange/export/outboundmigip/xml/v1` | administrators |
+| `GET /exchange/export/byowner/{user}/xml/v1`, `/exchange/export/specific/{participant}/xml/v1` | the user or the owner; administrators |
+| `PUT /exchange/import/xml/v1/{default owner}` (`?overwrite-existing=true`, `?dry-run=true`) | administrators |
+| `GET /ping`, `/smp-ready`, `/smp-status/` | anyone |
+
+An endpoint whose address is `accesspoint:{name}` and that has no certificate takes both from that Access Point. The export and import files are those of phoss-SMP (XML version 1.0), so that data moves between the two. Where Xena.Smp differs from phoss-SMP:
+
+*   The user is checked before the body is read, Basic authentication is refused for users with two-factor authentication and can be switched off, and failed passwords lock a user out for a while.
+*   The Access Point API, the bulk changes, the export of all and the import are for administrators only.
+*   A `PUT` of an existing service group keeps its custom properties.
+*   An export, an import and a bulk change run once at a time in the whole cluster (a PostgreSQL advisory lock), not only on one node; a second bulk change is answered 503 while one runs.
+*   A write that conflicts with a concurrent one is answered 409.
 
 ### Several nodes
 

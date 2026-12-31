@@ -181,7 +181,7 @@ public sealed partial class SmpExchangeApi(
         RequireAdministrator(user, "import service groups");
         var ct = context.RequestAborted;
         var defaultOwner = await FindUserAsync(pathUserName);
-        if (defaultOwner is null || defaultOwner.Disabled)
+        if (defaultOwner is null)
         {
             throw new SmpBadRequestException($"The user ID or login name '{pathUserName}' does not exist");
         }

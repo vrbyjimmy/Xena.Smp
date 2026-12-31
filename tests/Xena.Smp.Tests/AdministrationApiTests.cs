@@ -1,0 +1,264 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using System.Xml.Linq;
+using Xena.Smp.Data.Managers;
+using Xena.Smp.Domain;
+using Xena.Smp.Identifiers;
+using Xena.Smp.Publishing;
+
+namespace Xena.Smp.Tests;
+
+[TestClass]
+public sealed class AdministrationApiTests : ManagementApiTestBase
+{
+    private static string AccessPointXml(string url, string? certificate = null)
+        => $"<accesspoint><endpointreference>{url}</endpointreference><certificate>{certificate ?? Certificate}</certificate></accesspoint>";
+
+    [TestMethod]
+    public async Task AccessPoints_OnlyForAdministrators()
+    {
+        await AssertStatusAsync(HttpStatusCode.Forbidden, await AsUserAsync(HttpMethod.Get, "/accesspoint/list"));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, await AsUserAsync(HttpMethod.Put, "/accesspoint/name/main", AccessPointXml("https://ap.example.org/as4")));
+
+        var created = await AsAdminAsync(HttpMethod.Put, "/accesspoint/name/main", AccessPointXml("https://ap.example.org/as4"));
+        await AssertStatusAsync(HttpStatusCode.OK, created);
+        Assert.AreEqual("main", XDocument.Parse(await created.Content.ReadAsStringAsync()).Root!.Element("name")!.Value);
+        await AssertStatusAsync(HttpStatusCode.OK, await AsAdminAsync(HttpMethod.Put, "/accesspoint/name/main", AccessPointXml("https://ap2.example.org/as4")));
+
+        var list = XDocument.Parse(await (await AsAdminAsync(HttpMethod.Get, "/accesspoint/list")).Content.ReadAsStringAsync());
+        Assert.AreEqual("1", list.Root!.Attribute("count")!.Value);
+        var one = XDocument.Parse(await (await AsAdminAsync(HttpMethod.Get, "/accesspoint/name/main")).Content.ReadAsStringAsync());
+        Assert.AreEqual("https://ap2.example.org/as4", one.Root!.Element("endpointreference")!.Value);
+
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await AsAdminAsync(HttpMethod.Put, "/accesspoint/name/bad", "<accesspoint><certificate>x</certificate></accesspoint>"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, await AsAdminAsync(HttpMethod.Get, "/accesspoint/name/none"));
+        await AssertStatusAsync(HttpStatusCode.OK, await AsAdminAsync(HttpMethod.Delete, "/accesspoint/name/main"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, await AsAdminAsync(HttpMethod.Delete, "/accesspoint/name/main"));
+    }
+
+    [TestMethod]
+    public async Task AccessPoints_ReferencedAndAdopted()
+    {
+        await AssertStatusAsync(HttpStatusCode.OK, await AsAdminAsync(HttpMethod.Put, "/accesspoint/name/main", AccessPointXml("https://ap.example.org/as4")));
+        await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Put, Path(Participant), ServiceGroupXml(Participant)));
+
+        // an endpoint referencing an Access Point takes its URL and certificate
+        await AssertStatusAsync(
+            HttpStatusCode.BadRequest,
+            await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice), ServiceMetadataXml(Participant, Invoice, EndpointXml("accesspoint:main"))));
+        await AssertStatusAsync(
+            HttpStatusCode.BadRequest,
+            await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice), ServiceMetadataXml(Participant, Invoice, EndpointXml("accesspoint:none", certificate: string.Empty))));
+        await AssertStatusAsync(
+            HttpStatusCode.OK,
+            await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice), ServiceMetadataXml(Participant, Invoice, EndpointXml("accesspoint:main", certificate: string.Empty))));
+        var metadata = XDocument.Parse(await Host.Client.GetStringAsync(Path(Participant, Invoice)));
+        Assert.AreEqual("https://ap.example.org/as4", metadata.Descendants(SmpNamespaces.Wsa + "Address").Single().Value);
+        await AssertStatusAsync(HttpStatusCode.PreconditionFailed, await AsAdminAsync(HttpMethod.Delete, "/accesspoint/name/main"));
+
+        // a change of the Access Point changes the endpoint
+        await AssertStatusAsync(HttpStatusCode.OK, await AsAdminAsync(HttpMethod.Put, "/accesspoint/name/main", AccessPointXml("https://moved.example.org/as4")));
+        metadata = XDocument.Parse(await Host.Client.GetStringAsync(Path(Participant, Invoice)));
+        Assert.AreEqual("https://moved.example.org/as4", metadata.Descendants(SmpNamespaces.Wsa + "Address").Single().Value);
+
+        // endpoints of the same URL and certificate adopt an Access Point
+        var other = new ParticipantIdentifier("iso6523-actorid-upis", "9915:direct");
+        await CreateByApiAsync(other, url: "https://moved.example.org/as4");
+        await AssertStatusAsync(HttpStatusCode.OK, await AsAdminAsync(HttpMethod.Put, "/accesspoint/name/second", AccessPointXml("https://moved.example.org/as4")));
+        var adopted = await AsAdminAsync(HttpMethod.Post, "/accesspoint/name/second/use-for-matching-endpoints");
+        await AssertStatusAsync(HttpStatusCode.OK, adopted);
+        
+        // only endpoints without an Access Point (as the fork of phoss-SMP)
+        Assert.AreEqual("1", XDocument.Parse(await adopted.Content.ReadAsStringAsync()).Root!.Attribute("changedendpoints")!.Value);
+        await AssertStatusAsync(HttpStatusCode.PreconditionFailed, await AsAdminAsync(HttpMethod.Delete, "/accesspoint/name/second"));
+    }
+
+    [TestMethod]
+    public async Task BulkChange_Url()
+    {
+        await CreateByApiAsync(Participant, url: "https://old.example.org/as4");
+        var body = new JsonObject { ["oldURL"] = "https://old.example.org/as4", ["newURL"] = "https://new.example.org/as4" }.ToJsonString();
+        await AssertStatusAsync(HttpStatusCode.Forbidden, await AsUserAsync(HttpMethod.Post, "/endpoints/url/bulk-change?wait=true", body, "application/json"));
+        await AssertStatusAsync(
+            HttpStatusCode.BadRequest,
+            await AsAdminAsync(HttpMethod.Post, "/endpoints/url/bulk-change?wait=true", "{\"oldURL\":\"https://old.example.org/as4\",\"newURL\":\"not a url\"}", "application/json"));
+
+        var response = await AsAdminAsync(HttpMethod.Post, "/endpoints/url/bulk-change?wait=true", body, "application/json");
+        await AssertStatusAsync(HttpStatusCode.OK, response);
+        Assert.AreEqual(1, JsonNode.Parse(await response.Content.ReadAsStringAsync())!["endpointsChanged"]!.GetValue<int>());
+        var metadata = XDocument.Parse(await Host.Client.GetStringAsync(Path(Participant, Invoice)));
+        Assert.AreEqual("https://new.example.org/as4", metadata.Descendants(SmpNamespaces.Wsa + "Address").Single().Value);
+
+        // without wait it answers at once and works in the background
+        var back = new JsonObject { ["oldURL"] = "https://new.example.org/as4", ["newURL"] = "https://old.example.org/as4" }.ToJsonString();
+        await AssertStatusAsync(HttpStatusCode.Accepted, await AsAdminAsync(HttpMethod.Post, "/endpoints/url/bulk-change", back, "application/json"));
+        for (var i = 0; i < 100 && !(await Host.Client.GetStringAsync(Path(Participant, Invoice))).Contains("https://old.example.org/as4", StringComparison.Ordinal); i++)
+        {
+            await Task.Delay(100);
+        }
+
+        StringAssert.Contains(await Host.Client.GetStringAsync(Path(Participant, Invoice)), "https://old.example.org/as4");
+    }
+
+    [TestMethod]
+    public async Task BulkChange_ValidityAndCertificate()
+    {
+        await CreateByApiAsync(Participant);
+        var validity = new JsonObject
+        {
+            ["documentTypeID"] = Invoice.Scheme + "::" + Invoice.Value,
+            ["serviceActivationDate"] = "2030-01-01",
+            ["serviceExpirationDate"] = null,
+        }.ToJsonString();
+        var response = await AsAdminAsync(HttpMethod.Post, "/endpoints/servicevalidity/bulk-change?wait=true", validity, "application/json");
+        await AssertStatusAsync(HttpStatusCode.OK, response);
+        StringAssert.Contains(await Host.Client.GetStringAsync(Path(Participant, Invoice)), "2030-01-01");
+
+        var ec = Convert.ToBase64String(TestKeys.Ec.RawData);
+        var certificate = new JsonObject { ["oldCertificate"] = Certificate, ["newCertificate"] = ec }.ToJsonString();
+        response = await AsAdminAsync(HttpMethod.Post, "/endpoints/certificate/bulk-change?wait=true", certificate, "application/json");
+        await AssertStatusAsync(HttpStatusCode.OK, response);
+        Assert.AreEqual(1, JsonNode.Parse(await response.Content.ReadAsStringAsync())!["endpointsChanged"]!.GetValue<int>());
+        StringAssert.Contains(await Host.Client.GetStringAsync(Path(Participant, Invoice)), ec[..40]);
+    }
+
+    [TestMethod]
+    public async Task Exchange_RoundTripIntoAnotherDatabase()
+    {
+        await CreateByApiAsync(Participant);
+        await AsUserAsync(HttpMethod.Put, Path(Participant) + "/customproperties/public/color", "blue");
+        await AsUserAsync(HttpMethod.Put, Path(Participant, SmpXmlTests.Redirected), RedirectXml("https://other-smp.example.org/x"));
+        await SetSettingsAsync(s => s with { DirectoryIntegrationAutoUpdate = false });
+        await AsUserAsync(HttpMethod.Put, "/businesscard" + Path(Participant), $"""
+            <BusinessCard xmlns="http://www.peppol.eu/schema/pd/businesscard/20180621/">
+              <ParticipantIdentifier scheme="{Participant.Scheme}">{Participant.Value}</ParticipantIdentifier>
+              <BusinessEntity><Name>Example Ltd.</Name><CountryCode>CZ</CountryCode></BusinessEntity>
+            </BusinessCard>
+            """);
+
+        await AssertStatusAsync(HttpStatusCode.Forbidden, await AsUserAsync(HttpMethod.Get, "/exchange/export/all/xml/v1"));
+        var export = await (await AsAdminAsync(HttpMethod.Get, "/exchange/export/all/xml/v1")).Content.ReadAsStringAsync();
+        var root = XDocument.Parse(export).Root!;
+        Assert.AreEqual("smp-data", root.Name.LocalName);
+        Assert.AreEqual(1, root.Elements("servicegroup").Count());
+        Assert.AreEqual(1, root.Elements("businesscard").Count());
+
+        // the owner may export their own, nobody else's
+        await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Get, "/exchange/export/byowner/" + UserName + "/xml/v1"));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, await AsUserAsync(HttpMethod.Get, "/exchange/export/byowner/" + AdminName + "/xml/v1"));
+        await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Get, "/exchange/export/specific/" + SmpUrlCoder.EncodeIdentifier(Participant) + "/xml/v1"));
+
+        await using var target = await TestDatabase.CreateAsync();
+        var host = await StartAsync(database: target);
+        await CreateUserAsync(host, AdminName, admin: true);
+        var importer = await CreateUserAsync(host, "importer@example.org", admin: true);
+        await host.Get<SettingsManager>().UpdateAsync((await host.Get<SettingsManager>().GetAsync()) with { DirectoryIntegrationAutoUpdate = false });
+
+        // a dry run reports and changes nothing
+        var dry = await SendAsync(HttpMethod.Put, "/exchange/import/xml/v1/importer@example.org?dry-run=true", Basic(AdminName), export, host: host);
+        await AssertStatusAsync(HttpStatusCode.OK, dry);
+        Assert.IsTrue(JsonNode.Parse(await dry.Content.ReadAsStringAsync())!["settings"]!["dryRun"]!.GetValue<bool>());
+        Assert.IsNull(await host.Get<ServiceGroupManager>().GetAsync(Participant));
+
+        var result = await SendAsync(HttpMethod.Put, "/exchange/import/xml/v1/importer@example.org", Basic(AdminName), export, host: host);
+        await AssertStatusAsync(HttpStatusCode.OK, result);
+        var serviceGroup = await host.Get<ServiceGroupManager>().GetAsync(Participant);
+        Assert.IsNotNull(serviceGroup);
+        Assert.AreEqual(importer, serviceGroup.OwnerId, "the owner of another installation is unknown here");
+        Assert.AreEqual("blue", await host.Client.GetStringAsync(Path(Participant) + "/customproperties/color"));
+        StringAssert.Contains(await host.Client.GetStringAsync(Path(Participant, Invoice)), "https://ap.example.org/as4");
+        StringAssert.Contains(await host.Client.GetStringAsync(Path(Participant, SmpXmlTests.Redirected)), "https://other-smp.example.org/x");
+        StringAssert.Contains(await host.Client.GetStringAsync("/businesscard" + Path(Participant)), "Example Ltd.");
+
+        // existing ones are kept unless overwritten
+        result = await SendAsync(HttpMethod.Put, "/exchange/import/xml/v1/importer@example.org", Basic(AdminName), export, "application/xml", host);
+        StringAssert.Contains(await result.Content.ReadAsStringAsync(), "already");
+        result = await SendAsync(HttpMethod.Put, "/exchange/import/xml/v1/importer@example.org?overwrite-existing=true", Basic(AdminName), export, host: host);
+        await AssertStatusAsync(HttpStatusCode.OK, result);
+        StringAssert.Contains(await result.Content.ReadAsStringAsync(), "delete-servicegroup");
+        Assert.IsNotNull(await host.Get<ServiceGroupManager>().GetAsync(Participant));
+    }
+
+    [TestMethod]
+    public async Task Exchange_ImportsAPhossExport()
+    {
+        var phoss = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <smp-data version="1.0" smp-version="8.0.0">
+              <servicegroup ownerid="CreatedDefaultUser" lastmoddt="2024-05-01T10:00:00.123+02:00">
+                <participant scheme="iso6523-actorid-upis" value="9915:PHOSS"/>
+                <customproperties>
+                  <customproperty type="public" name="region" value="EU"/>
+                  <customproperty type="private" name="crm" value="42"/>
+                </customproperties>
+                <serviceinfo servicegroupid="iso6523-actorid-upis::9915:phoss">
+                  <doctypeidentifier scheme="busdox-docid-qns" value="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2::Invoice##urn:cen.eu:en16931:2017::2.1"/>
+                  <process>
+                    <processidentifier scheme="cenbii-procid-ubl" value="urn:fdc:peppol.eu:2017:poacc:billing:01:1.0"/>
+                    <endpoint id="a1b2" transportprofile="peppol-transport-as4-v2_0" endpointref="https://phoss.example.org/as4" reqblsig="false"
+                              activation="2024-01-01T00:00:00Z" techcontacturl="https://phoss.example.org/contact">
+                      <certificate>CERT</certificate>
+                      <svcdescription>From phoss-SMP</svcdescription>
+                    </endpoint>
+                  </process>
+                </serviceinfo>
+              </servicegroup>
+              <businesscard servicegroupid="iso6523-actorid-upis::9915:phoss">
+                <entity id="e1" country="AT" regdate="2020-02-03">
+                  <name name="Phoss GmbH" language="de"/>
+                  <identifier id="i1" scheme="AT:VAT" value="ATU12345678"/>
+                  <website>https://phoss.example.org</website>
+                  <contact id="c1" type="support" name="Help" phone="+43 1" email="help@example.org"/>
+                </entity>
+              </businesscard>
+            </smp-data>
+            """.Replace("CERT", Certificate, StringComparison.Ordinal);
+        await SetSettingsAsync(s => s with { DirectoryIntegrationAutoUpdate = false });
+        var result = await AsAdminAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName, phoss);
+        var text = await result.Content.ReadAsStringAsync();
+        await AssertStatusAsync(HttpStatusCode.OK, result);
+
+        // the participant went through the identifier factory: lower case
+        var participant = new ParticipantIdentifier("iso6523-actorid-upis", "9915:phoss");
+        var serviceGroup = await Host.Get<ServiceGroupManager>().GetAsync(participant);
+        Assert.IsNotNull(serviceGroup, text);
+        Assert.AreEqual(UserId, serviceGroup.OwnerId);
+        Assert.AreEqual(2, serviceGroup.CustomProperties!.Count);
+        var metadata = await Host.Client.GetStringAsync(Path(participant, Invoice));
+        StringAssert.Contains(metadata, "https://phoss.example.org/as4");
+        StringAssert.Contains(metadata, "From phoss-SMP");
+        var card = await Host.Get<BusinessCardManager>().GetAsync(participant);
+        Assert.IsNotNull(card);
+        Assert.AreEqual("Phoss GmbH", card.Entities.Single().Names.Single().Name);
+        Assert.AreEqual("help@example.org", card.Entities.Single().Contacts.Single().Email);
+
+        // XML answer when asked for
+        var request = new HttpRequestMessage(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName + "?dry-run=true")
+        {
+            Content = new StringContent(phoss, System.Text.Encoding.UTF8, "application/xml"),
+        };
+        request.Headers.Authorization = Basic(AdminName);
+        request.Headers.Accept.ParseAdd("application/xml");
+        var xml = await Host.Client.SendAsync(request);
+        Assert.AreEqual("importResult", XDocument.Parse(await xml.Content.ReadAsStringAsync()).Root!.Name.LocalName);
+    }
+
+    [TestMethod]
+    public async Task Exchange_ImportRefusesWhatIsInvalid()
+    {
+        await AssertStatusAsync(HttpStatusCode.Forbidden, await AsUserAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName, "<smp-data version=\"1.0\"/>"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await AsAdminAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName, "<smp-data version=\"9\"/>"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await AsAdminAsync(HttpMethod.Put, "/exchange/import/xml/v1/nobody", "<smp-data version=\"1.0\"/>"));
+
+        // an invalid service group stops the whole import
+        var bad = $"""
+            <smp-data version="1.0">
+              <servicegroup ownerid="x"><participant scheme="iso6523-actorid-upis" value="9915:good"/></servicegroup>
+              <servicegroup ownerid="x"><participant scheme="iso6523-actorid-upis" value="9915:{new string('x', 200)}"/></servicegroup>
+            </smp-data>
+            """;
+        var result = await AsAdminAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName, bad);
+        StringAssert.Contains(await result.Content.ReadAsStringAsync(), "error");
+        Assert.IsNull(await Host.Get<ServiceGroupManager>().GetAsync(new ParticipantIdentifier("iso6523-actorid-upis", "9915:good")));
+    }
+}
