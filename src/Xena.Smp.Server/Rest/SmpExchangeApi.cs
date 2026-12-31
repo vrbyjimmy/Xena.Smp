@@ -278,7 +278,7 @@ public sealed partial class SmpExchangeApi(
                 toDelete.Add(id);
             }
 
-            report.Success(id, contained ? "Will overwrite Service Group - all existing Service Information and Redirects of it will be deleted" : "Will import Service Group");
+            report.Success(id, contained ? "Will overwrite Service Group - all existing Service Information, Redirects, the Business Card and participant migrations of it will be deleted" : "Will import Service Group");
             report.Info(id, $"Read {imported.ServiceInformation.Count} Service Information and {imported.Redirects.Count} Redirect element(s) of Service Group");
         }
 

@@ -134,7 +134,7 @@ public sealed class SmpServiceGroupApi(
             await VerifyOwnershipAsync(pathId, user, cancellationToken);
 
             // the custom properties are not part of the payload: they are kept
-            await serviceGroups.UpdateAsync(pathId, user.Id, payload.Extension, null, true, cancellationToken);
+            await serviceGroups.UpdateAsync(pathId, user.Id, payload.Extension, null, true, requiredOwnerId: user.Id, cancellationToken);
         }
         else
         {

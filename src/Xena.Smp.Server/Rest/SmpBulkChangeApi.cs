@@ -77,17 +77,18 @@ public sealed partial class SmpBulkChangeApi(
         _ = Task.Run(
             async () =>
             {
-                await using (clusterLock)
+                // nothing observes this task: every failure, of the release of the lock too, is logged
+                try
                 {
-                    try
+                    await using (clusterLock)
                     {
                         var changed = await change(stopping);
                         LogFinished(description, changed);
                     }
-                    catch (Exception ex) when (ex is not OutOfMemoryException)
-                    {
-                        LogFailed(ex, description);
-                    }
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    LogFailed(ex, description);
                 }
             },
             CancellationToken.None);

@@ -41,6 +41,18 @@ public sealed partial class SmpIdentityInitializer(
         }
 
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SmpUser>>();
+        if ((await users.GetUsersInRoleAsync(SmpRoles.Administrator)).Count > 0)
+        {
+            return;
+        }
+
+        // the configured user without the role is the remains of a start that failed in between
+        if (await users.FindByNameAsync(admin.UserName.Trim()) is { } existing)
+        {
+            Check(await users.AddToRoleAsync(existing, SmpRoles.Administrator), "make the first user an administrator");
+            return;
+        }
+
         if (await users.Users.AnyAsync(cancellationToken))
         {
             return;

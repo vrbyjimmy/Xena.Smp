@@ -148,6 +148,36 @@ public sealed class ApiAuthenticationTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task InitialAdministrator_RoleIsRepaired()
+    {
+        await using var empty = await TestDatabase.CreateAsync();
+        var settings = new Dictionary<string, string?>
+        {
+            ["Smp:InitialAdministrator:UserName"] = "first@example.org",
+            ["Smp:InitialAdministrator:Password"] = Password,
+        };
+
+        // a start that created the user and failed before the role
+        var host = await StartAsync(database: empty);
+        await CreateUserAsync(host, "first@example.org");
+        await AssertStatusAsync(HttpStatusCode.Forbidden, await SendAsync(HttpMethod.Get, "/accesspoint/list", Basic("first@example.org"), host: host));
+
+        host = await StartAsync(settings, empty);
+        await AssertStatusAsync(HttpStatusCode.OK, await SendAsync(HttpMethod.Get, "/accesspoint/list", Basic("first@example.org"), host: host));
+    }
+
+    [TestMethod]
+    public async Task ServiceGroupUpdate_ChecksTheOwnerInItsTransaction()
+    {
+        await CreateByApiAsync(Participant);
+        var manager = Host.Get<ServiceGroupManager>();
+        await Assert.ThrowsExactlyAsync<SmpUnauthorizedException>(() => manager.UpdateAsync(Participant, AdminId, null, null, true, requiredOwnerId: AdminId));
+        Assert.AreEqual(UserId, (await manager.GetAsync(Participant))!.OwnerId);
+        await manager.UpdateAsync(Participant, UserId, null, null, true, requiredOwnerId: UserId);
+        Assert.AreEqual(UserId, (await manager.GetAsync(Participant))!.OwnerId);
+    }
+
+    [TestMethod]
     public void Headers_AreParsed()
     {
         Assert.AreEqual("abc", Server.Security.SmpApiAuthenticator.GetBearerToken("Bearer abc"));

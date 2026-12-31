@@ -114,12 +114,28 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
     /// whether anything changed.
     /// </summary>
     /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
+    public Task<bool> UpdateAsync(
+        ParticipantIdentifier participantId,
+        string newOwnerId,
+        string? newExtension,
+        SgCustomPropertyList? newCustomProperties,
+        bool keepCustomProperties,
+        CancellationToken cancellationToken = default)
+        => UpdateAsync(participantId, newOwnerId, newExtension, newCustomProperties, keepCustomProperties, null, cancellationToken);
+
+    /// <summary>
+    /// <see cref="UpdateAsync(ParticipantIdentifier, string, string?, SgCustomPropertyList?, bool, CancellationToken)"/>,
+    /// only while <paramref name="requiredOwnerId"/> (if given) owns the service group, checked in the same transaction.
+    /// </summary>
+    /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
+    /// <exception cref="SmpUnauthorizedException">The service group is not of <paramref name="requiredOwnerId"/>.</exception>
     public async Task<bool> UpdateAsync(
         ParticipantIdentifier participantId,
         string newOwnerId,
         string? newExtension,
         SgCustomPropertyList? newCustomProperties,
         bool keepCustomProperties,
+        string? requiredOwnerId,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(newOwnerId);
@@ -131,6 +147,11 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             await services.LockServiceGroupAsync(db, participantId, cancellationToken);
             var row = await db.ServiceGroups.Of(participantId).Include(x => x.Ownerships).SingleOrDefaultAsync(cancellationToken)
                 ?? throw NotFound(participantId);
+            if (requiredOwnerId is not null && !row.Ownerships.Exists(o => o.UserName == requiredOwnerId))
+            {
+                throw new SmpUnauthorizedException($"The service group '{participantId.UriEncoded}' is owned by another user");
+            }
+
             if (row.Ownerships.Count != 1 || row.Ownerships[0].UserName != newOwnerId)
             {
                 // the user is a part of the key, so the row is replaced

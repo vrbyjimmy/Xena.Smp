@@ -90,14 +90,22 @@ public sealed class SmpClusterLock : IAsyncDisposable
     /// <summary>Gives the lock back.</summary>
     public async ValueTask DisposeAsync()
     {
+        var unlocked = false;
         try
         {
             await _db.Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock({_key})");
+            unlocked = true;
         }
         finally
         {
-            // closing the session gives the lock back too
+            var connection = _db.Database.GetDbConnection();
             await _db.Database.CloseConnectionAsync();
+            if (!unlocked && connection is Npgsql.NpgsqlConnection npgsql)
+            {
+                // a pooled session would keep the lock: only the end of the session gives it back
+                Npgsql.NpgsqlConnection.ClearPool(npgsql);
+            }
+
             await _db.DisposeAsync();
         }
     }
