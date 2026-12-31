@@ -16,6 +16,7 @@ using Xena.Smp.Data.Managers;
 using Xena.Smp.Domain;
 using Xena.Smp.Identifiers;
 using Xena.Smp.Server.Security;
+using Xena.Smp.Server.Telemetry;
 
 namespace Xena.Smp.Server.Rest;
 
@@ -66,7 +67,7 @@ public sealed partial class SmpBulkChangeApi(
             int changed;
             await using (clusterLock)
             {
-                changed = await change(ct);
+                changed = await SmpTelemetry.TraceAsync("smp.bulk-change " + kind, () => change(ct));
             }
 
             await SmpRestIo.WriteJsonAsync(context, new JsonObject { ["status"] = "completed", ["endpointsChanged"] = changed });
@@ -84,7 +85,7 @@ public sealed partial class SmpBulkChangeApi(
                 {
                     await using (clusterLock)
                     {
-                        var changed = await change(stopping);
+                        var changed = await SmpTelemetry.TraceAsync("smp.bulk-change " + kind, () => change(stopping));
                         LogFinished(description, changed);
                     }
                 }

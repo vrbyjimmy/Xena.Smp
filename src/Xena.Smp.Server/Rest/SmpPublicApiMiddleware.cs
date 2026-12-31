@@ -15,6 +15,7 @@ using Microsoft.Net.Http.Headers;
 using Xena.Smp.Identifiers;
 using Xena.Smp.Publishing;
 using Xena.Smp.Server.Caching;
+using Xena.Smp.Server.Telemetry;
 
 namespace Xena.Smp.Server.Rest;
 
@@ -98,6 +99,7 @@ public sealed partial class SmpPublicApiMiddleware
             return;
         }
 
+        SmpTelemetry.SetRoute(context, GetRouteTemplate(match.Query));
         try
         {
             switch (match.Query)
@@ -173,6 +175,19 @@ public sealed partial class SmpPublicApiMiddleware
         }
 
         return result;
+    }
+
+    private string GetRouteTemplate(Query query)
+    {
+        var prefix = _restType.GetQueryPathPrefix().Trim('/');
+        var root = prefix.Length == 0 ? string.Empty : "/" + prefix;
+        return query switch
+        {
+            Query.ServiceGroup => root + "/{ServiceGroupId}",
+            Query.ServiceMetadata => root + "/{ServiceGroupId}/services/{DocumentTypeId}",
+            Query.CompleteServiceGroup => "/complete/{ServiceGroupId}",
+            _ => "/businesscard/{ServiceGroupId}",
+        };
     }
 
     private (Query Query, string ServiceGroupId, string? DocumentTypeId)? Match(IReadOnlyList<string> segments, bool isHead)
@@ -290,7 +305,12 @@ public sealed partial class SmpPublicApiMiddleware
 
         var document = SmpXmlWriter.ServiceMetadata(_restType, participant, documentTypeId, _xmlOptions)
             ?? throw new SmpNotFoundException($"Service Information for '{participant.ParticipantId.UriEncoded}' and '{documentTypeId.UriEncoded}' is not registered on this SMP");
-        var bytes = signer.SignToBytes(document, _restType);
+        byte[] bytes;
+        using (SmpTelemetry.Source.StartActivity("smp.sign"))
+        {
+            bytes = signer.SignToBytes(document, _restType);
+        }
+
         lock (signed)
         {
             signed[key] = bytes;

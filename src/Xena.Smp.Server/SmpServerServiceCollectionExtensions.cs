@@ -17,6 +17,7 @@ using Xena.Smp.Hooks;
 using Xena.Smp.Server.Caching;
 using Xena.Smp.Server.Rest;
 using Xena.Smp.Server.Security;
+using Xena.Smp.Server.Telemetry;
 
 namespace Xena.Smp.Server;
 
@@ -45,7 +46,9 @@ public static class SmpServerServiceCollectionExtensions
                 }
             })
             .Validate(o => AreOptionsValid(o), "Smp:IdentifierType, Smp:RestType, Smp:PublicUrlMode or Smp:TrustedProxies is invalid, or Smp:PublicUrl is no https URL")
+            .Validate(o => o.OpenTelemetry.IsValid, "Smp:OpenTelemetry:Endpoint is no http or https URL, or MetricsInterval is not between 1 second and 1 day")
             .ValidateOnStart();
+        services.AddSmpTelemetry(configuration);
 
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<SmpGarnetConnection>();
@@ -113,6 +116,7 @@ public static class SmpServerServiceCollectionExtensions
     public static IApplicationBuilder UseSmpServer(this IApplicationBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
+        app.UseMiddleware<SmpTelemetryMiddleware>();
         app.UseMiddleware<SmpHttpsMiddleware>();
         app.UseResponseCompression();
         var health = app.ApplicationServices.GetRequiredService<SmpHealthEndpoints>();
@@ -123,6 +127,7 @@ public static class SmpServerServiceCollectionExtensions
             {
                 if (path.Equals("/ping", StringComparison.Ordinal) || path.Equals("/ping/", StringComparison.Ordinal))
                 {
+                    SmpTelemetry.SetRoute(context, "/ping");
                     context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
                     await context.Response.WriteAsync("pong", context.RequestAborted);
                     return;
@@ -130,12 +135,14 @@ public static class SmpServerServiceCollectionExtensions
 
                 if (path.Equals("/smp-status", StringComparison.Ordinal) || path.Equals("/smp-status/", StringComparison.Ordinal))
                 {
+                    SmpTelemetry.SetRoute(context, "/smp-status");
                     await health.WriteStatusAsync(context);
                     return;
                 }
 
                 if (path.Equals("/smp-ready", StringComparison.Ordinal) || path.Equals("/smp-ready/", StringComparison.Ordinal))
                 {
+                    SmpTelemetry.SetRoute(context, "/smp-ready");
                     await health.WriteReadyAsync(context);
                     return;
                 }

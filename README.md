@@ -34,7 +34,7 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | Administration (Vue 3) and Docker image | planned |
 | The same database structure as phoss-SMP with the Access Points of the fork, also for users, roles, tokens and two-factor logins; taking over a phoss-SMP database | [planned](docs/port-plan.md#1-the-same-database-structure) |
 | Cache as in the fork of phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | [planned](docs/port-plan.md#2-the-cache-as-in-the-fork) |
-| OpenTelemetry as in the fork of phoss-SMP: traces, metrics and logs by OTLP | [planned](docs/port-plan.md#3-opentelemetry-as-in-the-fork) |
+| OpenTelemetry as in the fork of phoss-SMP: traces, metrics and logs by OTLP | done; the calls to SML and Directory come with these |
 
 ## Projects
 
@@ -109,6 +109,10 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:StatusEnabled` | `false` | Answer `/smp-status/` with the versions and the configuration. |
 | `Smp:ReadyTimeout` | 2 s | The time limit of the database check of `/smp-ready`. |
 | `Smp:InitialAdministrator:UserName`, `Password` | empty | In an empty database, the first user, with the role `Administrator`. Remove the password once the server has started. |
+| `Smp:OpenTelemetry:Enabled` | `false` | Send traces, metrics and logs to an OpenTelemetry collector, see [OpenTelemetry](#opentelemetry). |
+| `Smp:OpenTelemetry:ServiceName` | `xena-smp` | The service name, the same on all nodes. |
+| `Smp:OpenTelemetry:Endpoint` | `http://localhost:4317` | The address of the collector (OTLP over gRPC). |
+| `Smp:OpenTelemetry:MetricsInterval` | 30 s | How often the metrics are sent. |
 
 ### HTTPS
 
@@ -120,6 +124,32 @@ HTTPS is required, as the Peppol SMP specification requires since 1.4.0. A reque
 ### PgBouncer
 
 The server connects to PostgreSQL through [PgBouncer](https://www.pgbouncer.org/) in the transaction mode (`pool_mode = transaction`). It uses nothing that lives longer than a transaction: the locks between the nodes are transaction locks. Create the database before the first start; the tables are made by the server. An import, an export or a bulk change holds one connection of the pool for its lock beside the one it works with, so leave `idle_transaction_timeout` of PgBouncer and `idle_in_transaction_session_timeout` of PostgreSQL off, or longer than an import takes.
+
+### OpenTelemetry
+
+With `Smp:OpenTelemetry:Enabled` a node sends traces, metrics and logs by OTLP over gRPC to a collector, by default on the same machine. A setting that is empty comes from the standard `OTEL_*` variable (`OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_METRIC_EXPORT_INTERVAL`), else it has its default. Without a collector the server works as usual; only an `Endpoint` or `MetricsInterval` that is no valid value stops it at the start, as any wrong setting does.
+
+- **Metrics**: `http.server.request.duration`, `http.server.request.count` and `http.server.active_requests` with the names, attributes and buckets of the fork of phoss-SMP; `smp.cache.invalidations`, `smp.cache.garnet.connected`, and those of FusionCache (hits and misses) and of the .NET runtime. `http.route` is a template such as `/{ServiceGroupId}/services/{DocumentTypeId}`, `not-found` for every 404 and `other` for an unknown path or a request refused because it came by HTTP.
+- **Traces**: each request except `/ping` and `/smp-ready`, continuing the trace of the caller (`traceparent`), with the calls to PostgreSQL and the cache, signing, export, import and bulk changes. The spans have the path, so the identifier of the participant too, and the SQL without the values of its parameters.
+- **Logs** as the `Logging` section selects them, linked to their trace.
+- `service.instance.id` is `host:process id`, which tells the nodes apart.
+
+A collector that prints what it gets:
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: localhost:4317
+exporters:
+  debug:
+service:
+  pipelines:
+    traces: { receivers: [otlp], exporters: [debug] }
+    metrics: { receivers: [otlp], exporters: [debug] }
+    logs: { receivers: [otlp], exporters: [debug] }
+```
 
 ### Compression
 

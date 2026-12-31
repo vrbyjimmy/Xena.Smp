@@ -56,6 +56,9 @@ public sealed class SmpServerOptions
     /// <summary>The distributed cache.</summary>
     public SmpCacheOptions Cache { get; set; } = new();
 
+    /// <summary>Traces, metrics and logs for an OpenTelemetry collector.</summary>
+    public SmpOpenTelemetryOptions OpenTelemetry { get; set; } = new();
+
     /// <summary>
     /// Whether the SMP only answers the public reads (<c>smp.readonly</c>): no write API, no management. For nodes that
     /// only serve the published data.
@@ -105,6 +108,36 @@ public sealed class SmpServerOptions
 
     /// <summary>The XML options.</summary>
     public SmpXmlOptions GetXmlOptions() => new() { Bdxr2CertificateMimeCode = Bdxr2CertificateMimeCode, Bdxr2CertificateTypeCode = Bdxr2CertificateTypeCode };
+}
+
+/// <summary>
+/// Traces, metrics and logs, sent by OTLP to an OpenTelemetry collector. What is empty comes from the standard
+/// <c>OTEL_*</c> environment variables, else it has the default.
+/// </summary>
+public sealed class SmpOpenTelemetryOptions
+{
+    /// <summary>The service name when none is configured.</summary>
+    public const string DefaultServiceName = "xena-smp";
+
+    /// <summary>How often the metrics are sent when nothing is configured.</summary>
+    public static readonly TimeSpan DefaultMetricsInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>Whether telemetry is sent.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>The service name, the same on all nodes (<c>OTEL_SERVICE_NAME</c>, default <see cref="DefaultServiceName"/>).</summary>
+    public string? ServiceName { get; set; }
+
+    /// <summary>The address of the collector (<c>OTEL_EXPORTER_OTLP_ENDPOINT</c>, default <c>http://localhost:4317</c>, gRPC).</summary>
+    public string? Endpoint { get; set; }
+
+    /// <summary>How often the metrics are sent (<c>OTEL_METRIC_EXPORT_INTERVAL</c>, default 30 s).</summary>
+    public TimeSpan? MetricsInterval { get; set; }
+
+    /// <summary>Whether the endpoint and the interval can be used.</summary>
+    public bool IsValid => !Enabled
+        || ((string.IsNullOrWhiteSpace(Endpoint) || (Uri.TryCreate(Endpoint, UriKind.Absolute, out var url) && url.Scheme is "http" or "https"))
+            && (MetricsInterval is not { } interval || (interval >= TimeSpan.FromSeconds(1) && interval <= TimeSpan.FromDays(1))));
 }
 
 /// <summary>How the URL of the responses is found.</summary>
