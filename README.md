@@ -31,9 +31,9 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | SML registration, Peppol Directory, participant migration between SMPs | planned |
 | Logins, roles, TOTP, API tokens | tables done, the rest planned |
 | Administration (Vue 3) and Docker image | planned |
-| The same database structure as phoss-SMP, also for users, roles, tokens and two-factor logins; taking over a phoss-SMP database | [planned](docs/port-plan.md#1-the-same-database-structure) |
-| Cache as in phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | [planned](docs/port-plan.md#2-the-cache-as-in-phoss-smp) |
-| OpenTelemetry as in phoss-SMP: traces, metrics and logs by OTLP | [planned](docs/port-plan.md#3-opentelemetry-as-in-phoss-smp) |
+| The same database structure as phoss-SMP with the Access Points of the fork, also for users, roles, tokens and two-factor logins; taking over a phoss-SMP database | [planned](docs/port-plan.md#1-the-same-database-structure) |
+| Cache as in the fork of phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | [planned](docs/port-plan.md#2-the-cache-as-in-the-fork) |
+| OpenTelemetry as in the fork of phoss-SMP: traces, metrics and logs by OTLP | [planned](docs/port-plan.md#3-opentelemetry-as-in-the-fork) |
 
 ## Projects
 
