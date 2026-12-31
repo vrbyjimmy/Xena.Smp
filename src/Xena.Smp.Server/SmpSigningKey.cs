@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 using System.Formats.Asn1;
+using System.Net.Security;
 using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Logging;
@@ -17,6 +18,7 @@ namespace Xena.Smp.Server;
 public sealed partial class SmpSigningKey : IDisposable
 {
     private readonly X509Certificate2? _certificate;
+    private readonly SmpKeystoreOptions? _keystore;
 
     /// <summary>Loads the configured key.</summary>
     public SmpSigningKey(IOptions<SmpServerOptions> options, ILogger<SmpSigningKey> logger)
@@ -29,6 +31,7 @@ public sealed partial class SmpSigningKey : IDisposable
             return;
         }
 
+        _keystore = keystore;
         _certificate = Load(keystore);
         Signer = new SmpXmlSigner(_certificate);
         LogKeyLoaded(logger, Signer.SubjectName, _certificate.NotAfter);
@@ -44,8 +47,43 @@ public sealed partial class SmpSigningKey : IDisposable
     /// <summary>The signer, or <c>null</c> without a key.</summary>
     public SmpXmlSigner? Signer { get; }
 
+    /// <summary>
+    /// The certificate with its issuers for TLS connections in which the SMP is the client, or <c>null</c> without a
+    /// key. The issuers of the keystore are sent too: the other side may know only the root.
+    /// </summary>
+    public SslStreamCertificateContext? CreateClientCertificateContext()
+    {
+        if (Signer?.Certificate is not { } certificate)
+        {
+            return null;
+        }
+
+        var issuers = new X509Certificate2Collection();
+        if (_keystore is { Path: { } path } keystore)
+        {
+            if (string.IsNullOrWhiteSpace(keystore.PrivateKeyPath))
+            {
+                issuers.AddRange(X509CertificateLoader.LoadPkcs12CollectionFromFile(path, keystore.Password, X509KeyStorageFlags.EphemeralKeySet).Where(c => !c.HasPrivateKey).ToArray());
+            }
+            else
+            {
+                issuers.ImportFromPemFile(path);
+            }
+        }
+
+        // the TLS of Windows can not use a key that is only in memory
+        if (OperatingSystem.IsWindows() && _keystore is not null)
+        {
+            certificate = string.IsNullOrWhiteSpace(_keystore.PrivateKeyPath)
+                ? Load(_keystore, X509KeyStorageFlags.DefaultKeySet)
+                : X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pkcs12), null);
+        }
+
+        return SslStreamCertificateContext.Create(certificate, issuers, offline: true);
+    }
+
     /// <summary>Loads the key of the options.</summary>
-    public static X509Certificate2 Load(SmpKeystoreOptions keystore)
+    public static X509Certificate2 Load(SmpKeystoreOptions keystore, X509KeyStorageFlags storage = X509KeyStorageFlags.EphemeralKeySet)
     {
         ArgumentNullException.ThrowIfNull(keystore);
         var path = keystore.Path ?? throw new InvalidOperationException("Smp:Keystore:Path is not configured");
@@ -56,7 +94,7 @@ public sealed partial class SmpSigningKey : IDisposable
                 : X509Certificate2.CreateFromEncryptedPemFile(path, keystore.PrivateKeyPassword, keystore.PrivateKeyPath);
         }
 
-        var all = X509CertificateLoader.LoadPkcs12CollectionFromFile(path, keystore.Password, X509KeyStorageFlags.EphemeralKeySet);
+        var all = X509CertificateLoader.LoadPkcs12CollectionFromFile(path, keystore.Password, storage);
         var keys = all.Where(c => c.HasPrivateKey).ToList();
         if (!string.IsNullOrWhiteSpace(keystore.KeyAlias))
         {

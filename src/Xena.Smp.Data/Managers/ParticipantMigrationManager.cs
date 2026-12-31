@@ -27,6 +27,58 @@ public sealed class ParticipantMigrationManager(SmpManagerServices services)
     public Task<SmpParticipantMigration> CreateOutboundAsync(ParticipantIdentifier participantId, string migrationKey, CancellationToken cancellationToken = default)
         => CreateAsync(ParticipantMigrationDirection.Outbound, ParticipantMigrationState.InProgress, participantId, migrationKey, cancellationToken);
 
+    /// <summary>
+    /// Records a migration to another SMP in place of one that is in progress: the SML knows only the last key.
+    /// </summary>
+    /// <exception cref="SmpNotFoundException">The service group does not exist (any more).</exception>
+    public async Task<SmpParticipantMigration> ReplaceOutboundAsync(ParticipantIdentifier participantId, string migrationKey, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(participantId);
+        ArgumentException.ThrowIfNullOrEmpty(migrationKey);
+        var pid = participantId.UriEncoded;
+        var migration = NewMigration(ParticipantMigrationDirection.Outbound, ParticipantMigrationState.InProgress, participantId, migrationKey);
+        await using (var db = await services.CreateContextAsync(cancellationToken))
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            if (!await services.LockServiceGroupAsync(db, participantId, cancellationToken))
+            {
+                throw new SmpNotFoundException($"The service group with ID {pid} does not exist!");
+            }
+
+            await Filter(db.ParticipantMigrations, ParticipantMigrationDirection.Outbound, ParticipantMigrationState.InProgress).Where(x => x.ParticipantId == pid).ExecuteDeleteAsync(cancellationToken);
+            db.ParticipantMigrations.Add(ToRow(migration));
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
+        }
+
+        await AuditCreatedAsync(migration);
+        return migration;
+    }
+
+    /// <summary>The outbound migration of the participant that is in progress, or <c>null</c>.</summary>
+    public async Task<SmpParticipantMigration?> GetOutboundInProgressAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(participantId);
+        var pid = participantId.UriEncoded;
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        return await Filter(db.ParticipantMigrations.AsNoTracking(), ParticipantMigrationDirection.Outbound, ParticipantMigrationState.InProgress)
+            .Where(x => x.ParticipantId == pid).OrderByDescending(x => x.InitiationDateTime).FirstOrDefaultAsync(cancellationToken) is { } row ? ToDomain(row) : null;
+    }
+
+    /// <summary>The migrations of a direction and state (<c>null</c> = all) by participant; with an owner only those of the service groups of the owner.</summary>
+    public async Task<IReadOnlyList<SmpParticipantMigration>> GetAllAsync(
+        ParticipantMigrationDirection direction, ParticipantMigrationState? state, string? ownerId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        var query = Filter(db.ParticipantMigrations.AsNoTracking(), direction, state);
+        if (ownerId is not null)
+        {
+            query = query.Where(x => db.Ownerships.Any(o => o.UserName == ownerId && o.ParticipantScheme + SmpIdentifierHelper.UrlSchemeValueSeparator + o.ParticipantValue == x.ParticipantId));
+        }
+
+        return (await query.OrderBy(x => x.ParticipantId).ThenBy(x => x.InitiationDateTime).ThenBy(x => x.Id).ToListAsync(cancellationToken)).ConvertAll(ToDomain);
+    }
+
     /// <summary>Records a migration to this SMP; it is done at once.</summary>
     public Task<SmpParticipantMigration> CreateInboundAsync(ParticipantIdentifier participantId, string migrationKey, CancellationToken cancellationToken = default)
         => CreateAsync(ParticipantMigrationDirection.Inbound, ParticipantMigrationState.Migrated, participantId, migrationKey, cancellationToken);
@@ -111,21 +163,29 @@ public sealed class ParticipantMigrationManager(SmpManagerServices services)
     {
         ArgumentNullException.ThrowIfNull(participantId);
         ArgumentException.ThrowIfNullOrEmpty(migrationKey);
-        var migration = new SmpParticipantMigration(Guid.NewGuid().ToString(), direction, state, participantId, services.UtcNow, migrationKey);
+        var migration = NewMigration(direction, state, participantId, migrationKey);
         await using var db = await services.CreateContextAsync(cancellationToken);
-        db.ParticipantMigrations.Add(new ParticipantMigrationRow
-        {
-            Id = migration.Id,
-            Direction = direction.GetId(),
-            State = state.GetId(),
-            ParticipantId = participantId.UriEncoded,
-            InitiationDateTime = migration.InitiationDateTime,
-            MigrationKey = migrationKey,
-        });
+        db.ParticipantMigrations.Add(ToRow(migration));
         await db.SaveChangesAsync(cancellationToken);
-        await services.Auditor.AuditAsync(AuditActionType.Create, true, AuditObjectTypes.ParticipantMigration, migration.Id, direction.GetId(), participantId.UriEncoded, migration.InitiationDateTime);
+        await AuditCreatedAsync(migration);
         return migration;
     }
+
+    private SmpParticipantMigration NewMigration(ParticipantMigrationDirection direction, ParticipantMigrationState state, ParticipantIdentifier participantId, string migrationKey)
+        => new(Guid.NewGuid().ToString(), direction, state, participantId, services.UtcNow, migrationKey);
+
+    private static ParticipantMigrationRow ToRow(SmpParticipantMigration migration) => new()
+    {
+        Id = migration.Id,
+        Direction = migration.Direction.GetId(),
+        State = migration.State.GetId(),
+        ParticipantId = migration.ParticipantId.UriEncoded,
+        InitiationDateTime = migration.InitiationDateTime,
+        MigrationKey = migration.MigrationKey,
+    };
+
+    private Task AuditCreatedAsync(SmpParticipantMigration migration) => services.Auditor.AuditAsync(
+        AuditActionType.Create, true, AuditObjectTypes.ParticipantMigration, migration.Id, migration.Direction.GetId(), migration.ParticipantId.UriEncoded, migration.InitiationDateTime);
 
     private async Task<bool> ContainsAsync(ParticipantMigrationDirection direction, ParticipantMigrationState? state, ParticipantIdentifier participantId, CancellationToken cancellationToken)
     {

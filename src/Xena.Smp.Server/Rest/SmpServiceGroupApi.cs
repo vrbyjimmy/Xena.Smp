@@ -12,6 +12,7 @@ using Xena.Smp.Domain;
 using Xena.Smp.Identifiers;
 using Xena.Smp.Publishing;
 using Xena.Smp.Server.Caching;
+using Xena.Smp.Server.PeppolDirectory;
 using Xena.Smp.Server.Security;
 
 namespace Xena.Smp.Server.Rest;
@@ -28,6 +29,7 @@ public sealed class SmpServiceGroupApi(
     BusinessCardManager businessCards,
     AccessPointManager accessPoints,
     SmpPublicDataCache cache,
+    SmpDirectoryClient directory,
     IOptions<SmpServerOptions> options)
 {
     private readonly SmpServerOptions _options = options.Value;
@@ -536,6 +538,37 @@ public sealed class SmpServiceGroupApi(
         if (!await businessCards.DeleteAsync(pathId, true, cancellationToken))
         {
             throw new SmpNotFoundException($"No Business Card assigned to Service Group '{pathServiceGroupId}'");
+        }
+    }
+
+    /// <summary>Asks the Peppol Directory to read the business card again (<c>POST /businesscard/{sg}/push</c>) and waits for its answer.</summary>
+    public async Task PushBusinessCardAsync(string pathServiceGroupId, SmpApiUser user, CancellationToken cancellationToken)
+    {
+        var settings = await cache.GetSettingsAsync(cancellationToken);
+        if (!settings.DirectoryIntegrationEnabled)
+        {
+            throw new SmpPreconditionFailedException("The Peppol Directory integration is disabled. pushBusinessCard will not be executed");
+        }
+
+        if (!SmpDirectoryClient.IsConfigured(settings))
+        {
+            throw new SmpPreconditionFailedException("The URL of the Peppol Directory in the settings is invalid. pushBusinessCard will not be executed");
+        }
+
+        var pathId = ParseServiceGroupId(pathServiceGroupId);
+        await VerifyOwnershipAsync(pathId, user, cancellationToken);
+        if (!await businessCards.ContainsAsync(pathId, cancellationToken))
+        {
+            throw new SmpBadRequestException($"The provided Service Group ID '{pathServiceGroupId}' has no BusinessCard on this SMP");
+        }
+
+        try
+        {
+            await directory.AddAsync(settings, pathId, cancellationToken);
+        }
+        catch (SmpDirectoryException ex)
+        {
+            throw new SmpInternalErrorException($"Failed to inform the Directory to index '{pathId.UriEncoded}' - {ex.Message}", ex);
         }
     }
 

@@ -1,9 +1,13 @@
 // Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+using System.Buffers.Binary;
 using System.Data.Common;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Xena.Smp.Identifiers;
 
 namespace Xena.Smp.Data;
 
@@ -36,11 +40,24 @@ public sealed class SmpClusterLock : IAsyncDisposable
     /// <summary>The creation of the first administrator.</summary>
     public const long InitialAdministrator = 0x58534D5008;
 
+    /// <summary>The comparison with the SML and its repair: each would falsify the other.</summary>
+    public const long SmlReconciliation = 0x58534D5009;
+
     private readonly SmpDbContext _db;
 
     private SmpClusterLock(SmpDbContext db)
     {
         _db = db;
+    }
+
+    /// <summary>
+    /// The key of the calls that change where a participant is in the SML: its migration, and the creation and deletion
+    /// of its service group. Two of them must not mix.
+    /// </summary>
+    public static long ParticipantMigration(ParticipantIdentifier participantId)
+    {
+        ArgumentNullException.ThrowIfNull(participantId);
+        return BinaryPrimitives.ReadInt64BigEndian(SHA256.HashData(Encoding.UTF8.GetBytes("migration:" + participantId.UriEncoded)));
     }
 
     /// <summary>Takes the lock if no node holds it; <c>null</c> when another holds it.</summary>
@@ -65,6 +82,17 @@ public sealed class SmpClusterLock : IAsyncDisposable
 
         await db.DisposeAsync();
         return null;
+    }
+
+    /// <summary>
+    /// Takes the lock for the open transaction of a context, which gives it back with its end. Returns whether it was free.
+    /// </summary>
+    public static async Task<bool> TryAcquireInTransactionAsync(SmpDbContext db, long key, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        return db.Database.CurrentTransaction is null
+            ? throw new InvalidOperationException("There is no transaction")
+            : await db.Database.SqlQuery<bool>($"""SELECT pg_try_advisory_xact_lock({key}) AS "Value" """).SingleAsync(cancellationToken);
     }
 
     /// <summary>Waits for the lock.</summary>

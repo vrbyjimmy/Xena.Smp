@@ -22,6 +22,7 @@ using Xena.Smp.Exchange;
 using Xena.Smp.Extensions;
 using Xena.Smp.Paging;
 using Xena.Smp.Publishing;
+using Xena.Smp.Server.PeppolDirectory;
 using Xena.Smp.Server.Security;
 using Xena.Smp.Server.Telemetry;
 
@@ -38,6 +39,7 @@ public sealed partial class SmpExchangeApi(
     BusinessCardManager businessCards,
     ParticipantMigrationManager migrations,
     SmpServiceGroupApi serviceGroupApi,
+    SmpDirectoryUpdater directoryUpdater,
     IDbContextFactory<SmpDbContext> contextFactory,
     IServiceScopeFactory scopeFactory,
     TimeProvider time,
@@ -437,6 +439,11 @@ public sealed partial class SmpExchangeApi(
                 if (overwritten)
                 {
                     await serviceGroups.ReplaceAsync(sg, imported.ServiceInformation, imported.Redirects, card, ct);
+                    if (card is null)
+                    {
+                        // a business card that stays shows the replaced document types
+                        await directoryUpdater.UpdateAsync(sg.ParticipantId);
+                    }
                 }
                 else
                 {

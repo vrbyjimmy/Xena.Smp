@@ -43,6 +43,9 @@ public static class SmpTelemetry
     /// <summary>The attribute of the error: the type of the exception, or the status code from 500 on.</summary>
     public const string ErrorTypeTag = "error.type";
 
+    /// <summary>The attribute of the server that is called.</summary>
+    public const string ServerAddressTag = "server.address";
+
     /// <summary>The route of a path that is none of the application.</summary>
     public const string RouteOther = "other";
 
@@ -79,9 +82,14 @@ public static class SmpTelemetry
     }
 
     /// <summary>Runs the work in a span of its own, which has the status of an error when the work fails.</summary>
-    internal static async Task<T> TraceAsync<T>(string name, Func<Task<T>> work)
+    internal static async Task<T> TraceAsync<T>(string name, Func<Task<T>> work, ActivityKind kind = ActivityKind.Internal, string? server = null)
     {
-        using var activity = Source.StartActivity(name);
+        using var activity = Source.StartActivity(name, kind);
+        if (server is not null)
+        {
+            activity?.SetTag(ServerAddressTag, server);
+        }
+
         try
         {
             return await work();

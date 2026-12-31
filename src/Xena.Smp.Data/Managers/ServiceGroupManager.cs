@@ -73,25 +73,31 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
         CancellationToken cancellationToken)
     {
         var serviceGroup = new SmpServiceGroup(ownerId, participantId, extension, customProperties) { LastModified = services.UtcNow };
-        var registered = false;
+        Func<Task>? undo = null;
+        IRegistration? registration = null;
         try
         {
+            registration = createInSml ? await services.RegistrationHook.PrepareAsync(cancellationToken) : null;
             await using var db = await services.CreateContextAsync(cancellationToken);
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            if (registration is not null)
+            {
+                await LockForSmlAsync(db, participantId, cancellationToken);
+            }
+
             if (await db.ServiceGroups.Of(participantId).AnyAsync(cancellationToken))
             {
                 throw AlreadyExists(participantId);
             }
 
-            if (createInSml)
+            if (registration is not null)
             {
                 // from here on nothing may be cancelled: the SML and the database have to agree
                 cancellationToken.ThrowIfCancellationRequested();
                 cancellationToken = CancellationToken.None;
-                await services.RegistrationHook.CreateServiceGroupAsync(participantId, cancellationToken);
-                registered = true;
+                undo = await registration.CreateServiceGroupAsync(participantId, cancellationToken);
             }
 
-            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             if (content is not null)
             {
                 // the import is no interactive call: it waits for a bulk change as long as that takes
@@ -112,9 +118,9 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
         }
         catch (Exception ex)
         {
-            if (registered)
+            if (undo is not null)
             {
-                await UndoAsync(() => services.RegistrationHook.UndoCreateServiceGroupAsync(participantId, CancellationToken.None), participantId);
+                await UndoAsync(undo, participantId);
             }
 
             await services.Auditor.AuditAsync(AuditActionType.Create, false, AuditObjectTypes.ServiceGroup, participantId.UriEncoded, ownerId, extension, createInSml);
@@ -125,11 +131,15 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
 
             throw ex switch
             {
-                RegistrationHookException => new SmpSmlException($"Failed to create '{participantId.UriEncoded}' in SML", ex),
+                RegistrationHookException => new SmpSmlException($"Failed to create '{participantId.UriEncoded}' in SML - {ex.Message}", ex),
                 DbUpdateException update when update.IsUniqueViolation() => AlreadyExists(participantId),
                 _ when ex.IsInvalidValue() => new SmpBadRequestException("A value of the service group is too long or has an invalid character", ex),
                 _ => new SmpInternalErrorException($"Error creating ServiceGroup '{participantId.UriEncoded}'", ex),
             };
+        }
+        finally
+        {
+            registration?.Dispose();
         }
 
         await services.Auditor.AuditAsync(AuditActionType.Create, true, AuditObjectTypes.ServiceGroup, participantId.UriEncoded, ownerId, extension, createInSml);
@@ -356,26 +366,36 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
 
     /// <summary>
     /// Deletes a service group with its service information, redirects, business card and participant migrations,
-    /// removing the participant from the SML first when asked.
+    /// removing the participant from the SML first when asked. Returns whether there was a business card.
     /// </summary>
+    /// <param name="participantId">The participant.</param>
+    /// <param name="deleteInSml">Whether to remove it from the SML.</param>
+    /// <param name="syncToDirectory">Whether the Peppol Directory is told of the deleted business card.</param>
+    /// <param name="cancellationToken">Cancels until the SML is called.</param>
     /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
     /// <exception cref="SmpSmlException">The SML refused.</exception>
-    public async Task DeleteAsync(ParticipantIdentifier participantId, bool deleteInSml = false, CancellationToken cancellationToken = default)
+    public async Task<bool> DeleteAsync(ParticipantIdentifier participantId, bool deleteInSml, bool syncToDirectory, CancellationToken cancellationToken = default)
     {
-        var unregistered = false;
+        Func<Task>? undo = null;
+        IRegistration? registration = null;
         var cardDeleted = false;
         try
         {
+            registration = deleteInSml ? await services.RegistrationHook.PrepareAsync(cancellationToken) : null;
             await using var db = await services.CreateContextAsync(cancellationToken);
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            if (registration is not null)
+            {
+                await LockForSmlAsync(db, participantId, cancellationToken);
+            }
+
             await services.TouchExistingServiceGroupAsync(db, participantId, cancellationToken);
-            if (deleteInSml)
+            if (registration is not null)
             {
                 // from here on nothing may be cancelled: the SML and the database have to agree
                 cancellationToken.ThrowIfCancellationRequested();
                 cancellationToken = CancellationToken.None;
-                await services.RegistrationHook.DeleteServiceGroupAsync(participantId, cancellationToken);
-                unregistered = true;
+                undo = await registration.DeleteServiceGroupAsync(participantId, cancellationToken);
             }
 
             var pid = participantId.UriEncoded;
@@ -386,9 +406,9 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
         }
         catch (Exception ex)
         {
-            if (unregistered)
+            if (undo is not null)
             {
-                await UndoAsync(() => services.RegistrationHook.UndoDeleteServiceGroupAsync(participantId, CancellationToken.None), participantId);
+                await UndoAsync(undo, participantId);
             }
 
             await services.Auditor.AuditAsync(AuditActionType.Delete, false, AuditObjectTypes.ServiceGroup, participantId.UriEncoded, ex is SmpNotFoundException ? "no-such-id" : "database-error");
@@ -399,20 +419,30 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
 
             throw ex switch
             {
-                RegistrationHookException => new SmpSmlException($"Failed to delete '{participantId.UriEncoded}' in SML", ex),
+                RegistrationHookException => new SmpSmlException($"Failed to delete '{participantId.UriEncoded}' in SML - {ex.Message}", ex),
                 _ => new SmpInternalErrorException($"Failed to delete ServiceGroup '{participantId.UriEncoded}'", ex),
             };
+        }
+        finally
+        {
+            registration?.Dispose();
         }
 
         await services.Auditor.AuditAsync(AuditActionType.Delete, true, AuditObjectTypes.ServiceGroup, participantId.UriEncoded, deleteInSml);
         if (cardDeleted)
         {
             await services.Auditor.AuditAsync(AuditActionType.Delete, true, AuditObjectTypes.BusinessCard, participantId.UriEncoded);
-            await services.NotifyAsync(l => l.BusinessCardDeletedAsync(participantId, true));
+            await services.NotifyAsync(l => l.BusinessCardDeletedAsync(participantId, syncToDirectory));
         }
 
         await services.NotifyAsync(l => l.ServiceGroupDeletedAsync(participantId, deleteInSml));
+        return cardDeleted;
     }
+
+    /// <summary>Deletes a service group and tells the Peppol Directory of its business card.</summary>
+    /// <inheritdoc cref="DeleteAsync(ParticipantIdentifier, bool, bool, CancellationToken)"/>
+    public Task DeleteAsync(ParticipantIdentifier participantId, bool deleteInSml = false, CancellationToken cancellationToken = default)
+        => DeleteAsync(participantId, deleteInSml, true, cancellationToken);
 
     /// <summary>The service group of the participant, or <c>null</c>.</summary>
     public async Task<SmpServiceGroup?> GetAsync(ParticipantIdentifier? participantId, CancellationToken cancellationToken = default)
@@ -442,6 +472,35 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
     /// <summary>All service groups, by participant identifier.</summary>
     public async Task<IReadOnlyList<SmpServiceGroup>> GetAllAsync(CancellationToken cancellationToken = default)
         => (await GetPageAsync(new PagingSpec(0, int.MaxValue), null, SmpServiceGroupFilter.All, cancellationToken)).Items;
+
+    /// <summary>The IDs of all service groups (URI encoded).</summary>
+    public async Task<HashSet<string>> GetAllIdsAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        await foreach (var row in db.ServiceGroups.AsNoTracking().Select(x => new { x.ParticipantScheme, x.ParticipantValue }).AsAsyncEnumerable().WithCancellation(cancellationToken))
+        {
+            ids.Add(SmpIdentifierHelper.GetUriEncoded(row.ParticipantScheme, row.ParticipantValue));
+        }
+
+        return ids;
+    }
+
+    /// <summary>The participants among the given ones that have a service group.</summary>
+    public async Task<HashSet<ParticipantIdentifier>> GetExistingAsync(IReadOnlyCollection<ParticipantIdentifier> participantIds, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(participantIds);
+        var schemes = participantIds.Select(p => p.Scheme).Distinct().ToArray();
+        var values = participantIds.Select(p => p.Value).ToArray();
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        var rows = await db.ServiceGroups.AsNoTracking()
+            .Where(x => schemes.Contains(x.ParticipantScheme) && values.Contains(x.ParticipantValue))
+            .Select(x => new { x.ParticipantScheme, x.ParticipantValue })
+            .ToListAsync(cancellationToken);
+        var existing = rows.Select(r => new ParticipantIdentifier(r.ParticipantScheme, r.ParticipantValue)).ToHashSet();
+        existing.IntersectWith(participantIds);
+        return existing;
+    }
 
     /// <summary>All service groups of an owner, by participant identifier.</summary>
     public async Task<IReadOnlyList<SmpServiceGroup>> GetAllOfOwnerAsync(string ownerId, CancellationToken cancellationToken = default)
@@ -542,6 +601,18 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
     private static SmpNotFoundException NotFound(ParticipantIdentifier id) => new($"The service group with ID {id.UriEncoded} does not exist!");
 
     private static SmpConflictException AlreadyExists(ParticipantIdentifier id) => new($"The service group with ID {id.UriEncoded} already exists!");
+
+    /// <summary>
+    /// Until the end of the transaction no other call changes the participant in the SML: one that takes its own change
+    /// back would take back that of the other.
+    /// </summary>
+    private static async Task LockForSmlAsync(SmpDbContext db, ParticipantIdentifier participantId, CancellationToken cancellationToken)
+    {
+        if (!await SmpClusterLock.TryAcquireInTransactionAsync(db, SmpClusterLock.ParticipantMigration(participantId), cancellationToken))
+        {
+            throw new SmpConflictException($"Another call is changing the participant {participantId.UriEncoded} in the SML. Please try again later");
+        }
+    }
 
     private async Task UndoAsync(Func<Task> undo, ParticipantIdentifier participantId)
     {

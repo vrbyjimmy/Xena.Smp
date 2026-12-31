@@ -23,17 +23,23 @@ public sealed class RegistrationHookException : Exception
 /// </summary>
 public interface IRegistrationHook
 {
-    /// <summary>Registers the participant.</summary>
-    Task CreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Gets ready for a change, before the transaction of the database begins: what follows must not need another
+    /// connection to it, or many changes at once would wait for each other's. Returns <c>null</c> when participants are
+    /// not registered anywhere.
+    /// </summary>
+    /// <exception cref="RegistrationHookException">The registration is not configured.</exception>
+    Task<IRegistration?> PrepareAsync(CancellationToken cancellationToken = default);
+}
 
-    /// <summary>Undoes <see cref="CreateServiceGroupAsync"/> after the database failed.</summary>
-    Task UndoCreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default);
+/// <summary>A registration that is ready for one change; its end lets the next change begin.</summary>
+public interface IRegistration : IDisposable
+{
+    /// <summary>Registers the participant. Returns what takes that back after the database failed; it must not need the database.</summary>
+    Task<Func<Task>> CreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default);
 
-    /// <summary>Unregisters the participant.</summary>
-    Task DeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default);
-
-    /// <summary>Undoes <see cref="DeleteServiceGroupAsync"/> after the database failed.</summary>
-    Task UndoDeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default);
+    /// <summary>Unregisters the participant. Returns what takes that back after the database failed; it must not need the database.</summary>
+    Task<Func<Task>> DeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default);
 }
 
 /// <summary>A registration hook that does nothing (SML integration off).</summary>
@@ -43,14 +49,5 @@ public sealed class NullRegistrationHook : IRegistrationHook
     public static readonly NullRegistrationHook Instance = new();
 
     /// <inheritdoc/>
-    public Task CreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-    /// <inheritdoc/>
-    public Task UndoCreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-    /// <inheritdoc/>
-    public Task DeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-    /// <inheritdoc/>
-    public Task UndoDeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    public Task<IRegistration?> PrepareAsync(CancellationToken cancellationToken = default) => Task.FromResult<IRegistration?>(null);
 }

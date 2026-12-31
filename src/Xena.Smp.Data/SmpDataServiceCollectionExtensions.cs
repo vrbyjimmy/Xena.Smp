@@ -44,6 +44,7 @@ public static class SmpDataServiceCollectionExtensions
         services.TryAddSingleton<AccessPointManager>();
         services.TryAddSingleton<ParticipantMigrationManager>();
         services.TryAddSingleton<SmlInfoManager>();
+        services.TryAddSingleton<LongRunningJobManager>();
         services.TryAddSingleton<SettingsManager>();
         services.TryAddSingleton<SmpDatabaseInitializer>();
         return services;

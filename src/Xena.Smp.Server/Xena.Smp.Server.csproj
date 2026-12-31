@@ -5,6 +5,7 @@
     <Description>The Xena.Smp server: the public SMP REST API (Peppol SMP 1, OASIS BDXR SMP 1 and 2) with signed responses, running on any number of nodes with a distributed cache on FusionCache and Garnet.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="DnsClient" />
     <PackageReference Include="ZiggyCreatures.FusionCache" />
     <PackageReference Include="ZiggyCreatures.FusionCache.Serialization.SystemTextJson" />
     <PackageReference Include="ZiggyCreatures.FusionCache.Backplane.StackExchangeRedis" />

@@ -108,8 +108,14 @@ internal sealed class TestClock : TimeProvider
 }
 
 /// <summary>Records the calls to the SML and fails when told to.</summary>
-internal sealed class TestHook : IRegistrationHook
+internal sealed class TestHook : IRegistrationHook, IRegistration
 {
+    public Task<IRegistration?> PrepareAsync(CancellationToken cancellationToken = default) => Task.FromResult<IRegistration?>(this);
+
+    public void Dispose()
+    {
+    }
+
     public List<string> Calls { get; } = [];
 
     public bool Fail { get; set; }
@@ -119,15 +125,11 @@ internal sealed class TestHook : IRegistrationHook
     /// <summary>Runs inside the registration, e.g. to let the database fail after it.</summary>
     public Func<Task>? DuringCall { get; set; }
 
-    public Task CreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => CallAsync("create", participantId);
+    public Task<Func<Task>> CreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => CallAsync("create", participantId);
 
-    public Task UndoCreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => UndoAsync("undo-create", participantId);
+    public Task<Func<Task>> DeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => CallAsync("delete", participantId);
 
-    public Task DeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => CallAsync("delete", participantId);
-
-    public Task UndoDeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => UndoAsync("undo-delete", participantId);
-
-    private async Task CallAsync(string call, ParticipantIdentifier participantId)
+    private async Task<Func<Task>> CallAsync(string call, ParticipantIdentifier participantId)
     {
         Calls.Add(call + " " + participantId);
         if (Fail)
@@ -139,6 +141,8 @@ internal sealed class TestHook : IRegistrationHook
         {
             await action();
         }
+
+        return () => UndoAsync("undo-" + call, participantId);
     }
 
     private Task UndoAsync(string call, ParticipantIdentifier participantId)

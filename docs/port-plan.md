@@ -82,6 +82,4 @@ Kept as they are, better than in the fork: the generation guard and the second i
 
 ## 3. OpenTelemetry as in the fork
 
-Done, see [OpenTelemetry](../README.md#opentelemetry) in the README. Still to do:
-
-- [ ] Spans for the calls to the SML and to the Peppol Directory, together with these parts.
+Done, see [OpenTelemetry](../README.md#opentelemetry) in the README, with spans for the calls to the SML and to the Peppol Directory.
