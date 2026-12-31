@@ -23,6 +23,7 @@ using Xena.Smp.Extensions;
 using Xena.Smp.Paging;
 using Xena.Smp.Publishing;
 using Xena.Smp.Server.Security;
+using Xena.Smp.Server.Telemetry;
 
 namespace Xena.Smp.Server.Rest;
 
@@ -152,7 +153,10 @@ public sealed partial class SmpExchangeApi(
     private async Task WriteExportAsync(HttpContext context, IEnumerable<SmpServiceGroup> selected)
         => await SmpRestIo.WriteXmlAsync(context, await CreateExportAsync(context, selected));
 
-    private async Task<XDocument> CreateExportAsync(HttpContext context, IEnumerable<SmpServiceGroup> selected)
+    private Task<XDocument> CreateExportAsync(HttpContext context, IEnumerable<SmpServiceGroup> selected)
+        => SmpTelemetry.TraceAsync("smp.export", () => CreateExportCoreAsync(context, selected));
+
+    private async Task<XDocument> CreateExportCoreAsync(HttpContext context, IEnumerable<SmpServiceGroup> selected)
     {
         var ct = context.RequestAborted;
         var includeBusinessCards = SmpRestIo.GetBoolParameter(context, ParamIncludeBusinessCards, await serviceGroupApi.IsDirectoryIntegrationEnabledAsync(ct));
@@ -220,7 +224,11 @@ public sealed partial class SmpExchangeApi(
             ?? throw new SmpServiceUnavailableException("Another Service Group import is already running. Please try again later"))
         {
             // a client that goes away does not stop an import halfway
-            await ImportCoreAsync(root, overwrite, dryRun, defaultOwner, report, CancellationToken.None);
+            await SmpTelemetry.TraceAsync("smp.import", async () =>
+            {
+                await ImportCoreAsync(root, overwrite, dryRun, defaultOwner, report, CancellationToken.None);
+                return true;
+            });
         }
 
         watch.Stop();
