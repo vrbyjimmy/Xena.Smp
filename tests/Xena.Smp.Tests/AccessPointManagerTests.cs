@@ -1,4 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Xena.Smp.Data;
+using Xena.Smp.Data.Managers;
 using Xena.Smp.Domain;
 using Xena.Smp.Paging;
 
@@ -161,5 +164,19 @@ public sealed class AccessPointManagerTests : DatabaseTestBase
         await AccessPoints.CreateAsync("Alpha", "http://two", null);
         CollectionAssert.AreEqual(new[] { "Alpha", "beta" }, (await AccessPoints.GetAllAsync()).Select(x => x.Name).ToArray());
         Assert.AreEqual("beta", (await AccessPoints.GetPageAsync(new PagingSpec(0, 10), "ONE")).Items.Single().Name);
+    }
+
+    [TestMethod]
+    public async Task Create_Refused_WritesItsAuditWithoutHoldingItsConnection()
+    {
+        // one connection only: a second one while the first is held would wait until the timeout
+        await using var services = new ServiceCollection().AddSmpData(Db.ConnectionString + ";Maximum Pool Size=1;Timeout=2").BuildServiceProvider();
+        var accessPoints = services.GetRequiredService<AccessPointManager>();
+        var other = await accessPoints.CreateAsync("Other", null, null);
+        await accessPoints.CreateAsync("Main", null, null);
+        await Assert.ThrowsExactlyAsync<SmpConflictException>(() => accessPoints.CreateAsync("MAIN", null, null));
+        await Assert.ThrowsExactlyAsync<SmpConflictException>(() => accessPoints.UpdateAsync(other.Id, "main", null, null));
+        await Assert.ThrowsExactlyAsync<SmpNotFoundException>(() => accessPoints.UpdateAsync("missing", "x", null, null));
+        Assert.AreEqual(3, (await Db.GetAuditAsync()).Count(a => a.StartsWith('!')));
     }
 }

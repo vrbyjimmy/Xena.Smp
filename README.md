@@ -15,7 +15,8 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 *   **PostgreSQL only, through Entity Framework Core.** phoss-SMP can keep its data in XML files, MongoDB or five SQL databases; Xena.Smp has one storage. The tables and columns are those of phoss-SMP on PostgreSQL, so that an existing database can be taken over (planned).
 *   **Access Points as records of their own.** An endpoint can reference an Access Point instead of keeping a URL and a certificate itself. A new certificate or URL is then changed once and holds for every participant. This extension comes from the [fork of phoss-SMP](https://github.com/vrbyjimmy/phoss-smp).
 *   **ASP.NET Core Identity** for the users of the administration, with two-factor authentication (TOTP), and tokens for the REST API.
-*   **Administration in Vue 3 and TypeScript.**
+*   **Several nodes** (planned): any number of servers on one database, with a distributed cache on [FusionCache](https://github.com/ZiggyCreatures/FusionCache) and [Garnet](https://github.com/microsoft/garnet).
+*   **Administration in Vue 3 and TypeScript** (planned).
 
 ## Status
 
@@ -24,6 +25,7 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | Domain model: service groups, service information, redirects, business cards, Access Points, transport profiles, SMLs, participant migrations, settings | done |
 | PostgreSQL schema (EF Core migrations), managers, audit trail | done |
 | Public REST API: Peppol SMP 1, OASIS BDXR SMP 1.0 and 2.0, signed responses | planned |
+| Multi-node operation with a distributed cache (FusionCache, Garnet) | planned |
 | Writing REST API, Access Point REST API, import and export | planned |
 | SML registration, Peppol Directory, participant migration between SMPs | planned |
 | Logins, roles, TOTP, API tokens | tables done, the rest planned |

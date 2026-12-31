@@ -32,6 +32,8 @@ public sealed class AccessPointManager(SmpManagerServices services, ServiceInfor
         await using var transaction = await BeginChangeAsync(db, cancellationToken);
         if (await FindByNameAsync(db, name, cancellationToken) is not null)
         {
+            // the audit takes a connection of its own: the lock and this connection are given back first
+            await transaction.RollbackAsync(cancellationToken);
             await services.Auditor.AuditAsync(AuditActionType.Create, false, AuditObjectTypes.AccessPoint, "name-already-in-use", name);
             throw NameInUse(name);
         }
@@ -58,12 +60,14 @@ public sealed class AccessPointManager(SmpManagerServices services, ServiceInfor
             var row = await db.AccessPoints.SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
             if (row is null)
             {
+                await transaction.RollbackAsync(cancellationToken);
                 await services.Auditor.AuditAsync(AuditActionType.Modify, false, AuditObjectTypes.AccessPoint, "set-all", id, "no-such-id");
                 throw NotFound(id);
             }
 
             if (await FindByNameAsync(db, name, cancellationToken) is { } other && other.Id != id)
             {
+                await transaction.RollbackAsync(cancellationToken);
                 await services.Auditor.AuditAsync(AuditActionType.Modify, false, AuditObjectTypes.AccessPoint, "set-all", id, "name-already-in-use", name);
                 throw NameInUse(name);
             }

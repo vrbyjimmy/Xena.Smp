@@ -3,6 +3,7 @@
 // Copyright Philip Helger. Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 using System.Text.Json.Nodes;
+using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -49,7 +50,32 @@ public sealed class SmpExtension : IEquatable<SmpExtension>
     public XElement? Any { get; set; }
 
     /// <summary>The XML of <see cref="Any"/> without indentation, or <c>null</c>.</summary>
-    public string? AnyAsString => Any?.ToString(SaveOptions.DisableFormatting | SaveOptions.OmitDuplicateNamespaces);
+    public string? AnyAsString
+    {
+        get
+        {
+            if (Any is null)
+            {
+                return null;
+            }
+
+            // XElement.ToString would turn a carriage return into a line feed
+            var text = new StringBuilder();
+            using (var writer = XmlWriter.Create(text, WriterSettings))
+            {
+                Any.WriteTo(writer);
+            }
+
+            return text.ToString();
+        }
+    }
+
+    private static readonly XmlWriterSettings WriterSettings = new()
+    {
+        OmitXmlDeclaration = true,
+        NewLineHandling = NewLineHandling.Entitize,
+        NamespaceHandling = NamespaceHandling.OmitDuplicates,
+    };
 
     /// <summary>The JSON object of this extension, or <c>null</c> when no property is set.</summary>
     public JsonObject? ToJson()

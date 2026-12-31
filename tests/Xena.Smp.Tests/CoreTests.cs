@@ -10,7 +10,7 @@ public sealed class CoreTests
     [TestMethod]
     public void Extension_KeepsItsWhiteSpace()
     {
-        const string xml = "<a><b> </b>\n<c /></a>";
+        const string xml = "<a><b> </b>\n<c />x&#xD;y</a>";
         var json = SmpExtensionList.Of(xml).ToJsonString();
         Assert.AreEqual(xml, SmpExtensionList.Of(json).FirstExtensionXml);
     }

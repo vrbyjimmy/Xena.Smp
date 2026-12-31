@@ -56,6 +56,7 @@ public sealed class TransportProfileManager(SmpManagerServices services)
         await services.LockSharedEndpointDataAsync(db, cancellationToken);
         if (await db.Endpoints.AnyAsync(x => x.TransportProfile == id, cancellationToken))
         {
+            await transaction.RollbackAsync(cancellationToken);
             await services.Auditor.AuditAsync(AuditActionType.Delete, false, AuditObjectTypes.TransportProfile, id, "in-use");
             throw new SmpConflictException($"The transport profile '{id}' is used by endpoints and can not be deleted");
         }
