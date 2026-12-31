@@ -1,0 +1,60 @@
+// Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
+// Ports the JDBC managers of phoss-smp-backend-sql, Copyright Philip Helger and contributors.
+// Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+using Microsoft.EntityFrameworkCore;
+using Xena.Smp.Data.Entities;
+using Xena.Smp.Data.Managers;
+using Xena.Smp.Domain;
+
+namespace Xena.Smp.Data;
+
+/// <summary>Brings the database up to date when the application starts.</summary>
+public sealed class SmpDatabaseInitializer(IDbContextFactory<SmpDbContext> contextFactory, TimeProvider timeProvider)
+{
+    /// <summary>The ID under which the creation of the predefined data is recorded in <c>smp_sys_migration</c>.</summary>
+    public const string PredefinedDataMigrationId = "xena-smp-predefined-data";
+
+    /// <summary>The transport profiles a new database starts with.</summary>
+    public static IReadOnlyList<SmpTransportProfile> PredefinedTransportProfiles { get; } =
+    [
+        new("bdxr-transport-ebms3-as4-v1p0", "CEF AS4", false),
+        new("peppol-transport-as4-v2_0", "Peppol AS4 v2", false),
+    ];
+
+    /// <summary>The SMLs a new database starts with.</summary>
+    public static IReadOnlyList<SmlInfo> PredefinedSmlInfos { get; } =
+    [
+        new("peppolprod", "Peppol SML", "participant.sml.prod.tech.peppol.org.", "https://api.sml.prod.tech.peppol.org/edelivery-sml", "/manageservicemetadata", "/manageparticipantidentifier", true),
+        new("peppoltest", "Peppol T-SML", "participant.sml.test.tech.peppol.org.", "https://api.sml.test.tech.peppol.org/edelivery-sml", "/manageservicemetadata", "/manageparticipantidentifier", true),
+    ];
+
+    /// <summary>
+    /// Applies the pending migrations and creates the predefined transport profiles and SMLs once. What an administrator
+    /// deletes later does not come back. Any number of instances may start at the same time.
+    /// </summary>
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await db.Database.MigrateAsync(cancellationToken);
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await db.Database.ExecuteSqlRawAsync("LOCK TABLE smp_sys_migration IN SHARE ROW EXCLUSIVE MODE", cancellationToken);
+        if (await db.SysMigrations.AnyAsync(x => x.MigrationId == PredefinedDataMigrationId && x.Success, cancellationToken))
+        {
+            return;
+        }
+
+        var profiles = await db.TransportProfiles.Select(x => x.Id).ToListAsync(cancellationToken);
+        db.TransportProfiles.AddRange(PredefinedTransportProfiles.Where(p => !profiles.Contains(p.Id))
+            .Select(p => new TransportProfileRow { Id = p.Id, Name = p.Name, IsDeprecated = p.IsDeprecated }));
+        if (!await db.SmlInfos.AnyAsync(cancellationToken))
+        {
+            db.SmlInfos.AddRange(PredefinedSmlInfos.Select(SmlInfoManager.ToRow));
+        }
+
+        db.SysMigrations.Add(new SysMigrationRow { MigrationId = PredefinedDataMigrationId, ExecutionDateTime = timeProvider.GetUtcNow(), Success = true });
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+}
