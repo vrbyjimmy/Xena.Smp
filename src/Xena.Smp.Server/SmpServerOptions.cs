@@ -50,6 +50,23 @@ public sealed class SmpServerOptions
     /// <summary>The distributed cache.</summary>
     public SmpCacheOptions Cache { get; set; } = new();
 
+    /// <summary>
+    /// Whether the SMP only answers the public reads (<c>smp.readonly</c>): no write API, no management. For nodes that
+    /// only serve the published data.
+    /// </summary>
+    public bool ReadOnly { get; set; }
+
+    /// <summary>Whether <c>/smp-status/</c> tells the configuration (<c>smp.status.enabled</c>).</summary>
+    public bool StatusEnabled { get; set; }
+
+    /// <summary>How long the checks of <c>/smp-ready</c> may take (<c>smp.ready.timeout</c>); zero = no limit.</summary>
+    public TimeSpan ReadyTimeout { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// The first administrator, created at the start when the database has no user yet. Leave empty once it exists.
+    /// </summary>
+    public SmpInitialAdministratorOptions InitialAdministrator { get; set; } = new();
+
     /// <summary>The MimeCode of certificates in OASIS BDXR SMP 2 responses (<c>smp.bdxr2.certificate.mimecode</c>).</summary>
     public string Bdxr2CertificateMimeCode { get; set; } = SmpXmlOptions.DefaultBdxr2CertificateMimeCode;
 
@@ -131,6 +148,27 @@ public sealed class SmpRestOptions
     /// </summary>
     public bool HttpCacheLastModified { get; set; }
 
+    /// <summary>
+    /// Whether a failed authentication tells why (<c>webapp.security.login.errordetails</c>); otherwise every failure
+    /// says "Username and/or password are invalid!".
+    /// </summary>
+    public bool AuthErrorDetails { get; set; }
+
+    /// <summary>
+    /// Whether the REST API takes Basic authentication with the login name and password. Users with two-factor
+    /// authentication always need an API token.
+    /// </summary>
+    public bool BasicAuthEnabled { get; set; } = true;
+
+    /// <summary>Whether a DELETE of something that does not exist answers 204 instead of 404 (<c>smp.rest.delete.notfound.ok</c>).</summary>
+    public bool DeleteNotFoundOk { get; set; }
+
+    /// <summary>The largest body of a write request, in bytes.</summary>
+    public long MaxRequestBodySize { get; set; } = 10 * 1024 * 1024;
+
+    /// <summary>The largest body of an import, in bytes.</summary>
+    public long MaxImportBodySize { get; set; } = 512L * 1024 * 1024;
+
     /// <summary>Whether any HTTP caching is enabled (then HEAD requests are answered too).</summary>
     public bool IsAnyHttpCachingEnabled => HttpCacheMaxAge > TimeSpan.Zero || HttpCacheETag || HttpCacheLastModified;
 }
@@ -170,4 +208,14 @@ public sealed class SmpCacheOptions
 
     /// <summary>How long a call to Garnet may take before the database is used instead.</summary>
     public TimeSpan GarnetTimeout { get; set; } = TimeSpan.FromMilliseconds(500);
+}
+
+/// <summary>The first administrator, created when the database has no user.</summary>
+public sealed class SmpInitialAdministratorOptions
+{
+    /// <summary>The login name (and e-mail address).</summary>
+    public string? UserName { get; set; }
+
+    /// <summary>The password; it must meet the password rules of ASP.NET Core Identity.</summary>
+    public string? Password { get; set; }
 }

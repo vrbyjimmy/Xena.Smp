@@ -62,8 +62,7 @@ internal sealed class SmpTestHost : IAsyncDisposable
             app.UsePathBase(pathBase);
         }
 
-        app.MapGet("/ping", () => "pong");
-        app.UseSmpPublicApi();
+        app.UseSmpServer();
         await app.StartAsync();
         return new SmpTestHost(app);
     }

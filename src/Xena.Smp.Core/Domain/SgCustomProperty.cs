@@ -182,3 +182,22 @@ public sealed class SgCustomPropertyList : IEquatable<SgCustomPropertyList>, IEn
     /// <inheritdoc/>
     public override int GetHashCode() => _list.Count;
 }
+
+/// <summary>A custom property of a known meaning, whose value must follow a rule (<c>ESGPredefinedCustomProperty</c> of phoss-SMP).</summary>
+public sealed partial record SgPredefinedCustomProperty(string Name, string DisplayName, string ValueRule, Func<string, bool> IsSpecificValueValid)
+{
+    /// <summary>The Croatian OIB number (<c>hr.oib</c>): 11 digits.</summary>
+    public static readonly SgPredefinedCustomProperty HrOib = new("hr.oib", "Croatian OIB number", "Must be 11 digit numerical", v => OibRegex().IsMatch(v));
+
+    /// <summary>All predefined properties.</summary>
+    public static IReadOnlyList<SgPredefinedCustomProperty> All { get; } = [HrOib];
+
+    /// <summary>The predefined property of the name, or <c>null</c>.</summary>
+    public static SgPredefinedCustomProperty? Of(string? name) => All.FirstOrDefault(p => p.Name == name);
+
+    /// <summary>Whether the value is valid for a custom property at all and for this one.</summary>
+    public bool IsValueValid(string? value) => SgCustomProperty.IsValidValue(value) && IsSpecificValueValid(value!);
+
+    [GeneratedRegex("^[0-9]{11}\\z")]
+    private static partial Regex OibRegex();
+}

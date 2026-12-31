@@ -6,4 +6,7 @@
   <ItemGroup>
     <PackageReference Include="System.Security.Cryptography.Xml" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\Schemas\**\*.xsd" LogicalName="Xena.Smp.Schemas/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

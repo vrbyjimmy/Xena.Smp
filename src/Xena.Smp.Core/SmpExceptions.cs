@@ -32,3 +32,9 @@ public sealed class SmpInternalErrorException(string message, Exception? inner =
 
 /// <summary>A precondition of the request is not met, e.g. a disabled integration (HTTP 412).</summary>
 public sealed class SmpPreconditionFailedException(string message) : SmpServerException(message);
+
+/// <summary>The credentials are missing, invalid or not allowed to do this (HTTP 403, as phoss-SMP).</summary>
+public sealed class SmpUnauthorizedException(string message) : SmpServerException(message);
+
+/// <summary>The SMP can not do it now, e.g. another bulk change runs (HTTP 503 with Retry-After).</summary>
+public sealed class SmpServiceUnavailableException(string message) : SmpServerException(message);

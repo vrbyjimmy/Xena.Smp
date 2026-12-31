@@ -10,7 +10,7 @@ namespace Xena.Smp.Tests;
 [TestClass]
 public sealed class SmpXmlTests
 {
-    private static readonly Lazy<XmlSchemaSet> Schemas = new(LoadSchemas);
+    private static readonly Lazy<XmlSchemaSet> Schemas = new(() => SmpXmlSchemas.All);
 
     internal static readonly ParticipantIdentifier Participant = new("iso6523-actorid-upis", "9915:xml");
     internal static readonly DocumentTypeIdentifier Invoice = new("busdox-docid-qns", "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2::Invoice##urn:cen.eu:en16931:2017::2.1");
@@ -211,22 +211,5 @@ public sealed class SmpXmlTests
 
         // an element of no known schema is only a warning: make sure the document was really validated
         Assert.AreEqual(XmlSchemaValidity.Valid, document.Root!.GetSchemaInfo()?.Validity, document.Root!.Name.ToString());
-    }
-
-    private static XmlSchemaSet LoadSchemas()
-    {
-        var directory = Path.Combine(AppContext.BaseDirectory, "Resources", "Schemas");
-        var set = new XmlSchemaSet { XmlResolver = new XmlUrlResolver() };
-        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Parse, XmlResolver = null };
-        foreach (var file in Directory.GetFiles(directory, "*.xsd", SearchOption.AllDirectories)
-            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "common" + Path.DirectorySeparatorChar, StringComparison.Ordinal)))
-        {
-            // the common files of OASIS BDXR SMP 2 come in by their schemaLocation
-            using var reader = XmlReader.Create(file, settings);
-            set.Add(null, reader);
-        }
-
-        set.Compile();
-        return set;
     }
 }

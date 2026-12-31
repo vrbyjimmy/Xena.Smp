@@ -13,7 +13,6 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Resources\*.txt" LogicalName="%(Filename)%(Extension)" />
-    <None Include="Resources\Schemas\**\*.xsd" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Xena.Smp.Core\Xena.Smp.Core.csproj" />

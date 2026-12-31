@@ -31,7 +31,36 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     public async Task<bool> MergeAsync(SmpServiceInformation serviceInformation, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(serviceInformation);
-        var participantId = serviceInformation.ParticipantId;
+        return (await SaveAsync(serviceInformation.ParticipantId, serviceInformation.DocumentTypeId, _ => serviceInformation, cancellationToken)).Created;
+    }
+
+    /// <summary>
+    /// Changes the service information of a service group and document type in one transaction: the change gets the
+    /// current one (<c>null</c> if there is none or it has no endpoint) and returns the one to save, which replaces it
+    /// completely. Concurrent changes of the same service group wait for each other, so none is lost. An exception
+    /// of the change rolls back. Returns the saved service information and whether it is new.
+    /// </summary>
+    /// <exception cref="SmpNotFoundException">The service group or a referenced Access Point does not exist.</exception>
+    public async Task<(SmpServiceInformation Saved, bool Created)> UpdateAsync(
+        ParticipantIdentifier participantId,
+        DocumentTypeIdentifier documentTypeId,
+        Func<SmpServiceInformation?, SmpServiceInformation> change,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        return await SaveAsync(participantId, documentTypeId, change, cancellationToken);
+    }
+
+    private async Task<(SmpServiceInformation Saved, bool Created)> SaveAsync(
+        ParticipantIdentifier participantId,
+        DocumentTypeIdentifier documentTypeId,
+        Func<SmpServiceInformation?, SmpServiceInformation> change,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(participantId);
+        ArgumentNullException.ThrowIfNull(documentTypeId);
+        var id = participantId.UriEncoded + "-" + documentTypeId.UriEncoded;
+        SmpServiceInformation serviceInformation;
         bool created;
         try
         {
@@ -39,15 +68,22 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             await services.LockForSavingEndpointsAsync(db, cancellationToken);
             await services.TouchExistingServiceGroupAsync(db, participantId, cancellationToken);
-            created = await db.ServiceMetadata.Of(participantId).Of(serviceInformation.DocumentTypeId).ExecuteDeleteAsync(cancellationToken) == 0;
+            var current = await Load(WithEndpoints(db.ServiceMetadata).Of(participantId).Of(documentTypeId)).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
+            serviceInformation = change(current is null ? null : ToDomain(current));
+            if (serviceInformation.ParticipantId != participantId || serviceInformation.DocumentTypeId != documentTypeId)
+            {
+                throw new ArgumentException("The changed service information is of another service group or document type", nameof(change));
+            }
+
+            created = await db.ServiceMetadata.Of(participantId).Of(documentTypeId).ExecuteDeleteAsync(cancellationToken) == 0;
             db.ServiceMetadata.Add(ToRow(serviceInformation));
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
         catch (Exception ex)
         {
-            await services.Auditor.AuditAsync(AuditActionType.Modify, false, AuditObjectTypes.ServiceInformation, "set-all", serviceInformation.Id);
-            if (ex is SmpServerException or OperationCanceledException)
+            await services.Auditor.AuditAsync(AuditActionType.Modify, false, AuditObjectTypes.ServiceInformation, "set-all", id);
+            if (ex is SmpServerException or OperationCanceledException or ArgumentException)
             {
                 throw;
             }
@@ -56,7 +92,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
             {
                 _ when ex.IsForeignKeyViolation() => new SmpNotFoundException("An Access Point referenced by an endpoint does not exist"),
                 _ when ex.IsInvalidValue() => new SmpBadRequestException("A value of the service information is too long or has an invalid character", ex),
-                _ => new SmpInternalErrorException($"Failed to save the service information '{serviceInformation.Id}'", ex),
+                _ => new SmpInternalErrorException($"Failed to save the service information '{id}'", ex),
             };
         }
 
@@ -69,7 +105,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
             ? services.Auditor.AuditAsync(AuditActionType.Create, true, AuditObjectTypes.ServiceInformation, details)
             : services.Auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.ServiceInformation, ["set-all", .. details]));
         await services.NotifyAsync(l => l.ServiceInformationSavedAsync(serviceInformation, created));
-        return created;
+        return (serviceInformation, created);
     }
 
     /// <summary>Deletes a service information. Returns whether it was there.</summary>

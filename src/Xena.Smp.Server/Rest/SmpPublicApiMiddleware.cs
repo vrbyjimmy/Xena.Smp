@@ -458,22 +458,46 @@ public sealed partial class SmpPublicApiMiddleware
 
     private async Task WriteErrorAsync(HttpContext context, SmpServerException ex)
     {
-        var status = ex switch
-        {
-            SmpNotFoundException => StatusCodes.Status404NotFound,
-            SmpBadRequestException => StatusCodes.Status400BadRequest,
-            SmpPreconditionFailedException => StatusCodes.Status412PreconditionFailed,
-            _ => StatusCodes.Status500InternalServerError,
-        };
+        var status = GetStatusCode(ex, context.Request.Method, _options.Rest.DeleteNotFoundOk);
         LogQueryFailed(context.Request.Method, LogEscape(context.Request.Path.Value), status, LogEscape(ex.Message));
+        await WriteErrorAsync(context, ex, status, _options.Rest.PayloadOnError);
+    }
+
+    /// <summary>
+    /// The HTTP status of an error, as the <c>SMPRestExceptionMapper</c> of phoss-SMP: 403 for failed authentication,
+    /// 404 (or 204 for a DELETE when <paramref name="deleteNotFoundOk"/>), 400, 409, 412, 503 and else 500.
+    /// </summary>
+    public static int GetStatusCode(SmpServerException exception, string method, bool deleteNotFoundOk) => exception switch
+    {
+        SmpUnauthorizedException => StatusCodes.Status403Forbidden,
+        SmpNotFoundException when deleteNotFoundOk && HttpMethods.IsDelete(method) => StatusCodes.Status204NoContent,
+        SmpNotFoundException => StatusCodes.Status404NotFound,
+        SmpBadRequestException => StatusCodes.Status400BadRequest,
+        SmpConflictException => StatusCodes.Status409Conflict,
+        SmpPreconditionFailedException => StatusCodes.Status412PreconditionFailed,
+        SmpServiceUnavailableException => StatusCodes.Status503ServiceUnavailable,
+        _ => StatusCodes.Status500InternalServerError,
+    };
+
+    /// <summary>Writes an error response: the status and, when <paramref name="payloadOnError"/>, the message as text.</summary>
+    public static async Task WriteErrorAsync(HttpContext context, SmpServerException exception, int status, bool payloadOnError)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(exception);
         var response = context.Response;
         response.Clear();
         response.StatusCode = status;
-        if (_options.Rest.PayloadOnError && !string.IsNullOrEmpty(ex.Message) && !HttpMethods.IsHead(context.Request.Method))
+        response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+        if (status == StatusCodes.Status503ServiceUnavailable)
         {
-            var bytes = Encoding.UTF8.GetBytes(ex.Message);
+            response.Headers.RetryAfter = "60";
+        }
+
+        if (payloadOnError && status != StatusCodes.Status204NoContent && !string.IsNullOrEmpty(exception.Message)
+            && !HttpMethods.IsHead(context.Request.Method))
+        {
+            var bytes = Encoding.UTF8.GetBytes(exception.Message);
             response.ContentType = "text/plain; charset=UTF-8";
-            response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
             response.ContentLength = bytes.Length;
             await response.Body.WriteAsync(bytes, context.RequestAborted);
         }

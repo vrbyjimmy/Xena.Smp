@@ -100,11 +100,26 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
 
     /// <summary>Changes owner, extension and custom properties. Returns whether anything changed.</summary>
     /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
+    public Task<bool> UpdateAsync(
+        ParticipantIdentifier participantId,
+        string newOwnerId,
+        string? newExtension,
+        SgCustomPropertyList? newCustomProperties,
+        CancellationToken cancellationToken = default)
+        => UpdateAsync(participantId, newOwnerId, newExtension, newCustomProperties, false, cancellationToken);
+
+    /// <summary>
+    /// Changes owner and extension, and the custom properties unless <paramref name="keepCustomProperties"/> (then
+    /// <paramref name="newCustomProperties"/> is not used and concurrent changes of the properties are kept). Returns
+    /// whether anything changed.
+    /// </summary>
+    /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
     public async Task<bool> UpdateAsync(
         ParticipantIdentifier participantId,
         string newOwnerId,
         string? newExtension,
         SgCustomPropertyList? newCustomProperties,
+        bool keepCustomProperties,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(newOwnerId);
@@ -136,7 +151,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             }
 
             var newProperties = SgCustomPropertyList.ToDatabaseString(newCustomProperties);
-            if (newProperties != SgCustomPropertyList.ToDatabaseString(SgCustomPropertyList.FromDatabaseString(row.CustomProperties)))
+            if (!keepCustomProperties && newProperties != SgCustomPropertyList.ToDatabaseString(SgCustomPropertyList.FromDatabaseString(row.CustomProperties)))
             {
                 row.CustomProperties = newProperties;
                 changed = true;
@@ -167,6 +182,64 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
         }
 
         return changed;
+    }
+
+    /// <summary>
+    /// Changes the custom properties of a service group in one transaction: the change gets a copy of the current ones
+    /// (empty if there are none) and returns the new ones. Concurrent changes wait for each other, so none is lost; an
+    /// exception of the change rolls back. Returns the new properties and whether they differ from the old ones.
+    /// </summary>
+    /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
+    public async Task<(SgCustomPropertyList Properties, bool Changed)> UpdateCustomPropertiesAsync(
+        ParticipantIdentifier participantId,
+        Func<SgCustomPropertyList, SgCustomPropertyList> change,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(participantId);
+        ArgumentNullException.ThrowIfNull(change);
+        SgCustomPropertyList properties;
+        bool changed;
+        try
+        {
+            await using var db = await services.CreateContextAsync(cancellationToken);
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await services.LockServiceGroupAsync(db, participantId, cancellationToken);
+            var row = await db.ServiceGroups.Of(participantId).SingleOrDefaultAsync(cancellationToken)
+                ?? throw NotFound(participantId);
+            var old = SgCustomPropertyList.ToDatabaseString(SgCustomPropertyList.FromDatabaseString(row.CustomProperties));
+            properties = change(SgCustomPropertyList.FromDatabaseString(row.CustomProperties) ?? new SgCustomPropertyList());
+            var value = SgCustomPropertyList.ToDatabaseString(properties);
+            changed = value != old;
+            if (changed)
+            {
+                row.CustomProperties = value;
+                row.LastModified = services.UtcNow;
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+        }
+        catch (Exception ex)
+        {
+            await services.Auditor.AuditAsync(AuditActionType.Modify, false, AuditObjectTypes.ServiceGroup, "custom-properties", participantId.UriEncoded);
+            if (ex is SmpServerException or OperationCanceledException)
+            {
+                throw;
+            }
+
+            throw ex switch
+            {
+                _ when ex.IsInvalidValue() => new SmpBadRequestException("A custom property has an invalid character", ex),
+                _ => new SmpInternalErrorException($"Failed to update ServiceGroup '{participantId.UriEncoded}'", ex),
+            };
+        }
+
+        if (changed)
+        {
+            await services.Auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.ServiceGroup, "custom-properties", participantId.UriEncoded, SgCustomPropertyList.ToDatabaseString(properties));
+            await services.NotifyAsync(l => l.ServiceGroupUpdatedAsync(participantId));
+        }
+
+        return (properties, changed);
     }
 
     /// <summary>
