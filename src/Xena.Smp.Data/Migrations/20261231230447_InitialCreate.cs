@@ -6,60 +6,14 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 
 namespace Xena.Smp.Data.Migrations;
 
-/// <inheritdoc />
-public partial class _20261231151324_InitialCreate : Migration
+/// <summary>
+/// The database of phoss-SMP with the Access Points. The model can not say ON UPDATE CASCADE: it was added here by hand.
+/// </summary>
+public partial class _20261231230447_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.CreateTable(
-            name: "AspNetRoles",
-            columns: table => new
-            {
-                Id = table.Column<string>(type: "text", nullable: false),
-                Description = table.Column<string>(type: "text", nullable: true),
-                Name = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
-                NormalizedName = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
-                ConcurrencyStamp = table.Column<string>(type: "text", nullable: true)
-            },
-            constraints: table =>
-            {
-                table.PrimaryKey("PK_AspNetRoles", x => x.Id);
-            });
-
-        migrationBuilder.CreateTable(
-            name: "AspNetUsers",
-            columns: table => new
-            {
-                Id = table.Column<string>(type: "text", nullable: false),
-                FirstName = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
-                LastName = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
-                Description = table.Column<string>(type: "text", nullable: true),
-                Locale = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: true),
-                CreationDateTime = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
-                LastLoginDateTime = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                LoginCount = table.Column<int>(type: "integer", nullable: false),
-                Disabled = table.Column<bool>(type: "boolean", nullable: false),
-                UserName = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
-                NormalizedUserName = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
-                Email = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
-                NormalizedEmail = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
-                EmailConfirmed = table.Column<bool>(type: "boolean", nullable: false),
-                PasswordHash = table.Column<string>(type: "text", nullable: true),
-                SecurityStamp = table.Column<string>(type: "text", nullable: true),
-                ConcurrencyStamp = table.Column<string>(type: "text", nullable: true),
-                PhoneNumber = table.Column<string>(type: "text", nullable: true),
-                PhoneNumberConfirmed = table.Column<bool>(type: "boolean", nullable: false),
-                TwoFactorEnabled = table.Column<bool>(type: "boolean", nullable: false),
-                LockoutEnd = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                LockoutEnabled = table.Column<bool>(type: "boolean", nullable: false),
-                AccessFailedCount = table.Column<int>(type: "integer", nullable: false)
-            },
-            constraints: table =>
-            {
-                table.PrimaryKey("PK_AspNetUsers", x => x.Id);
-            });
-
         migrationBuilder.CreateTable(
             name: "smp_access_point",
             columns: table => new
@@ -113,6 +67,20 @@ public partial class _20261231151324_InitialCreate : Migration
             });
 
         migrationBuilder.CreateTable(
+            name: "smp_data_protection_key",
+            columns: table => new
+            {
+                id = table.Column<int>(type: "integer", nullable: false)
+                    .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                friendlyname = table.Column<string>(type: "text", nullable: true),
+                xml = table.Column<string>(type: "text", nullable: true)
+            },
+            constraints: table =>
+            {
+                table.PrimaryKey("smp_data_protection_key_pkey", x => x.id);
+            });
+
+        migrationBuilder.CreateTable(
             name: "smp_long_running_job",
             columns: table => new
             {
@@ -140,6 +108,132 @@ public partial class _20261231151324_InitialCreate : Migration
             constraints: table =>
             {
                 table.PrimaryKey("smp_pmigration_pkey", x => x.id);
+            });
+
+        migrationBuilder.CreateTable(
+            name: "smp_secrole",
+            columns: table => new
+            {
+                id = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: false),
+                name = table.Column<string>(type: "character varying(255)", maxLength: 255, nullable: false),
+                description = table.Column<string>(type: "text", nullable: true),
+                creationdt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                creationuserid = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: true),
+                lastmoddt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                lastmoduserid = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: true),
+                deletedt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                deleteuserid = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: true),
+                attrs = table.Column<string>(type: "text", nullable: true)
+            },
+            constraints: table =>
+            {
+                table.PrimaryKey("smp_secrole_pkey", x => x.id);
+            });
+
+        migrationBuilder.CreateTable(
+            name: "smp_sectotp",
+            columns: table => new
+            {
+                userid = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: false),
+                secret = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: false),
+                enabled = table.Column<bool>(type: "boolean", nullable: false),
+                regdt = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                lastslot = table.Column<long>(type: "bigint", nullable: true),
+                reccodes = table.Column<string>(type: "character varying(4000)", maxLength: 4000, nullable: true),
+                confdt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true)
+            },
+            constraints: table =>
+            {
+                table.PrimaryKey("smp_sectotp_pkey", x => x.userid);
+            });
+
+        migrationBuilder.CreateTable(
+            name: "smp_secuser",
+            columns: table => new
+            {
+                id = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: false),
+                loginname = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
+                email = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
+                pwalgo = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                pwsalt = table.Column<string>(type: "text", nullable: false),
+                pwhash = table.Column<string>(type: "text", nullable: false),
+                firstname = table.Column<string>(type: "text", nullable: true),
+                lastname = table.Column<string>(type: "text", nullable: true),
+                description = table.Column<string>(type: "text", nullable: true),
+                locale = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: true),
+                lastlogindt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                logincount = table.Column<int>(type: "integer", nullable: true),
+                failedlogins = table.Column<int>(type: "integer", nullable: true),
+                disabled = table.Column<bool>(type: "boolean", nullable: false),
+                creationdt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                creationuserid = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: true),
+                lastmoddt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                lastmoduserid = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: true),
+                deletedt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                deleteuserid = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: true),
+                attrs = table.Column<string>(type: "text", nullable: true)
+            },
+            constraints: table =>
+            {
+                table.PrimaryKey("smp_secuser_pkey", x => x.id);
+            });
+
+        migrationBuilder.CreateTable(
+            name: "smp_secusergroup",
+            columns: table => new
+            {
+                id = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: false),
+                name = table.Column<string>(type: "character varying(255)", maxLength: 255, nullable: false),
+                description = table.Column<string>(type: "text", nullable: true),
+                userids = table.Column<string>(type: "text", nullable: true),
+                roleids = table.Column<string>(type: "text", nullable: true),
+                creationdt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                creationuserid = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: true),
+                lastmoddt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                lastmoduserid = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: true),
+                deletedt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                deleteuserid = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: true),
+                attrs = table.Column<string>(type: "text", nullable: true)
+            },
+            constraints: table =>
+            {
+                table.PrimaryKey("smp_secusergroup_pkey", x => x.id);
+            });
+
+        migrationBuilder.CreateTable(
+            name: "smp_secusersetting",
+            columns: table => new
+            {
+                userid = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: false),
+                settingkey = table.Column<string>(type: "character varying(255)", maxLength: 255, nullable: false),
+                settingvalue = table.Column<string>(type: "text", nullable: true),
+                lastmoddt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                lastmoduserid = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: true)
+            },
+            constraints: table =>
+            {
+                table.PrimaryKey("smp_secusersetting_pkey", x => new { x.userid, x.settingkey });
+            });
+
+        migrationBuilder.CreateTable(
+            name: "smp_secusertoken",
+            columns: table => new
+            {
+                id = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: false),
+                accesstokens = table.Column<string>(type: "text", nullable: true),
+                userid = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: false),
+                description = table.Column<string>(type: "text", nullable: true),
+                creationdt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                creationuserid = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: true),
+                lastmoddt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                lastmoduserid = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: true),
+                deletedt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                deleteuserid = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: true),
+                attrs = table.Column<string>(type: "text", nullable: true)
+            },
+            constraints: table =>
+            {
+                table.PrimaryKey("smp_secusertoken_pkey", x => x.id);
             });
 
         migrationBuilder.CreateTable(
@@ -231,133 +325,19 @@ public partial class _20261231151324_InitialCreate : Migration
             });
 
         migrationBuilder.CreateTable(
-            name: "AspNetRoleClaims",
+            name: "tomcat_sessions",
             columns: table => new
             {
-                Id = table.Column<int>(type: "integer", nullable: false)
-                    .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                RoleId = table.Column<string>(type: "text", nullable: false),
-                ClaimType = table.Column<string>(type: "text", nullable: true),
-                ClaimValue = table.Column<string>(type: "text", nullable: true)
+                session_id = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                valid_session = table.Column<string>(type: "character(1)", nullable: false, defaultValue: "1"),
+                max_inactive = table.Column<int>(type: "integer", nullable: false),
+                last_access = table.Column<long>(type: "bigint", nullable: false),
+                app_name = table.Column<string>(type: "character varying(255)", maxLength: 255, nullable: true),
+                session_data = table.Column<byte[]>(type: "bytea", nullable: true)
             },
             constraints: table =>
             {
-                table.PrimaryKey("PK_AspNetRoleClaims", x => x.Id);
-                table.ForeignKey(
-                    name: "FK_AspNetRoleClaims_AspNetRoles_RoleId",
-                    column: x => x.RoleId,
-                    principalTable: "AspNetRoles",
-                    principalColumn: "Id",
-                    onDelete: ReferentialAction.Cascade);
-            });
-
-        migrationBuilder.CreateTable(
-            name: "AspNetUserClaims",
-            columns: table => new
-            {
-                Id = table.Column<int>(type: "integer", nullable: false)
-                    .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                UserId = table.Column<string>(type: "text", nullable: false),
-                ClaimType = table.Column<string>(type: "text", nullable: true),
-                ClaimValue = table.Column<string>(type: "text", nullable: true)
-            },
-            constraints: table =>
-            {
-                table.PrimaryKey("PK_AspNetUserClaims", x => x.Id);
-                table.ForeignKey(
-                    name: "FK_AspNetUserClaims_AspNetUsers_UserId",
-                    column: x => x.UserId,
-                    principalTable: "AspNetUsers",
-                    principalColumn: "Id",
-                    onDelete: ReferentialAction.Cascade);
-            });
-
-        migrationBuilder.CreateTable(
-            name: "AspNetUserLogins",
-            columns: table => new
-            {
-                LoginProvider = table.Column<string>(type: "text", nullable: false),
-                ProviderKey = table.Column<string>(type: "text", nullable: false),
-                ProviderDisplayName = table.Column<string>(type: "text", nullable: true),
-                UserId = table.Column<string>(type: "text", nullable: false)
-            },
-            constraints: table =>
-            {
-                table.PrimaryKey("PK_AspNetUserLogins", x => new { x.LoginProvider, x.ProviderKey });
-                table.ForeignKey(
-                    name: "FK_AspNetUserLogins_AspNetUsers_UserId",
-                    column: x => x.UserId,
-                    principalTable: "AspNetUsers",
-                    principalColumn: "Id",
-                    onDelete: ReferentialAction.Cascade);
-            });
-
-        migrationBuilder.CreateTable(
-            name: "AspNetUserRoles",
-            columns: table => new
-            {
-                UserId = table.Column<string>(type: "text", nullable: false),
-                RoleId = table.Column<string>(type: "text", nullable: false)
-            },
-            constraints: table =>
-            {
-                table.PrimaryKey("PK_AspNetUserRoles", x => new { x.UserId, x.RoleId });
-                table.ForeignKey(
-                    name: "FK_AspNetUserRoles_AspNetRoles_RoleId",
-                    column: x => x.RoleId,
-                    principalTable: "AspNetRoles",
-                    principalColumn: "Id",
-                    onDelete: ReferentialAction.Cascade);
-                table.ForeignKey(
-                    name: "FK_AspNetUserRoles_AspNetUsers_UserId",
-                    column: x => x.UserId,
-                    principalTable: "AspNetUsers",
-                    principalColumn: "Id",
-                    onDelete: ReferentialAction.Cascade);
-            });
-
-        migrationBuilder.CreateTable(
-            name: "AspNetUserTokens",
-            columns: table => new
-            {
-                UserId = table.Column<string>(type: "text", nullable: false),
-                LoginProvider = table.Column<string>(type: "text", nullable: false),
-                Name = table.Column<string>(type: "text", nullable: false),
-                Value = table.Column<string>(type: "text", nullable: true)
-            },
-            constraints: table =>
-            {
-                table.PrimaryKey("PK_AspNetUserTokens", x => new { x.UserId, x.LoginProvider, x.Name });
-                table.ForeignKey(
-                    name: "FK_AspNetUserTokens_AspNetUsers_UserId",
-                    column: x => x.UserId,
-                    principalTable: "AspNetUsers",
-                    principalColumn: "Id",
-                    onDelete: ReferentialAction.Cascade);
-            });
-
-        migrationBuilder.CreateTable(
-            name: "smp_api_token",
-            columns: table => new
-            {
-                id = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: false),
-                userid = table.Column<string>(type: "character varying(450)", maxLength: 450, nullable: false),
-                tokenhash = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: false),
-                description = table.Column<string>(type: "text", nullable: true),
-                creationdt = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
-                expirationdt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                lastusedt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
-                revocationdt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true)
-            },
-            constraints: table =>
-            {
-                table.PrimaryKey("smp_api_token_pkey", x => x.id);
-                table.ForeignKey(
-                    name: "fk_smp_api_token_userid",
-                    column: x => x.userid,
-                    principalTable: "AspNetUsers",
-                    principalColumn: "Id",
-                    onDelete: ReferentialAction.Cascade);
+                table.PrimaryKey("tomcat_sessions_pkey", x => x.session_id);
             });
 
         migrationBuilder.CreateTable(
@@ -376,6 +356,7 @@ public partial class _20261231151324_InitialCreate : Migration
                     columns: x => new { x.businessidentifierscheme, x.businessidentifier },
                     principalTable: "smp_service_group",
                     principalColumns: new[] { "businessidentifierscheme", "businessidentifier" },
+                    onUpdate: ReferentialAction.Cascade,
                     onDelete: ReferentialAction.Cascade);
             });
 
@@ -397,6 +378,7 @@ public partial class _20261231151324_InitialCreate : Migration
                     columns: x => new { x.businessidentifierscheme, x.businessidentifier },
                     principalTable: "smp_service_group",
                     principalColumns: new[] { "businessidentifierscheme", "businessidentifier" },
+                    onUpdate: ReferentialAction.Cascade,
                     onDelete: ReferentialAction.Cascade);
             });
 
@@ -421,6 +403,7 @@ public partial class _20261231151324_InitialCreate : Migration
                     columns: x => new { x.businessidentifierscheme, x.businessidentifier },
                     principalTable: "smp_service_group",
                     principalColumns: new[] { "businessidentifierscheme", "businessidentifier" },
+                    onUpdate: ReferentialAction.Cascade,
                     onDelete: ReferentialAction.Cascade);
             });
 
@@ -444,6 +427,7 @@ public partial class _20261231151324_InitialCreate : Migration
                     columns: x => new { x.businessidentifierscheme, x.businessidentifier, x.documentidentifierscheme, x.documentidentifier },
                     principalTable: "smp_service_metadata",
                     principalColumns: new[] { "businessidentifierscheme", "businessidentifier", "documentidentifierscheme", "documentidentifier" },
+                    onUpdate: ReferentialAction.Cascade,
                     onDelete: ReferentialAction.Cascade);
             });
 
@@ -451,7 +435,7 @@ public partial class _20261231151324_InitialCreate : Migration
             name: "smp_endpoint",
             columns: table => new
             {
-                id = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: false),
+                id = table.Column<string>(type: "character varying(45)", maxLength: 45, nullable: false, defaultValue: ""),
                 businessidentifierscheme = table.Column<string>(type: "character varying(25)", maxLength: 25, nullable: false),
                 businessidentifier = table.Column<string>(type: "character varying(135)", maxLength: 135, nullable: false),
                 documentidentifierscheme = table.Column<string>(type: "character varying(25)", maxLength: 25, nullable: false),
@@ -475,71 +459,18 @@ public partial class _20261231151324_InitialCreate : Migration
             {
                 table.PrimaryKey("smp_endpoint_pkey", x => x.id);
                 table.ForeignKey(
-                    name: "fk_smp_endpoint_accesspointid",
-                    column: x => x.accesspointid,
-                    principalTable: "smp_access_point",
-                    principalColumn: "id",
-                    onDelete: ReferentialAction.Restrict);
-                table.ForeignKey(
                     name: "fk_smp_endpoint_documentidentifierscheme",
                     columns: x => new { x.businessidentifierscheme, x.businessidentifier, x.documentidentifierscheme, x.documentidentifier, x.processidentifiertype, x.processidentifier },
                     principalTable: "smp_process",
                     principalColumns: new[] { "businessidentifierscheme", "businessidentifier", "documentidentifierscheme", "documentidentifier", "processidentifiertype", "processidentifier" },
+                    onUpdate: ReferentialAction.Cascade,
                     onDelete: ReferentialAction.Cascade);
             });
-
-        migrationBuilder.CreateIndex(
-            name: "IX_AspNetRoleClaims_RoleId",
-            table: "AspNetRoleClaims",
-            column: "RoleId");
-
-        migrationBuilder.CreateIndex(
-            name: "RoleNameIndex",
-            table: "AspNetRoles",
-            column: "NormalizedName",
-            unique: true);
-
-        migrationBuilder.CreateIndex(
-            name: "IX_AspNetUserClaims_UserId",
-            table: "AspNetUserClaims",
-            column: "UserId");
-
-        migrationBuilder.CreateIndex(
-            name: "IX_AspNetUserLogins_UserId",
-            table: "AspNetUserLogins",
-            column: "UserId");
-
-        migrationBuilder.CreateIndex(
-            name: "IX_AspNetUserRoles_RoleId",
-            table: "AspNetUserRoles",
-            column: "RoleId");
-
-        migrationBuilder.CreateIndex(
-            name: "EmailIndex",
-            table: "AspNetUsers",
-            column: "NormalizedEmail");
-
-        migrationBuilder.CreateIndex(
-            name: "UserNameIndex",
-            table: "AspNetUsers",
-            column: "NormalizedUserName",
-            unique: true);
 
         migrationBuilder.CreateIndex(
             name: "ux_smp_access_point_name",
             table: "smp_access_point",
             column: "name",
-            unique: true);
-
-        migrationBuilder.CreateIndex(
-            name: "ix_smp_api_token_userid",
-            table: "smp_api_token",
-            column: "userid");
-
-        migrationBuilder.CreateIndex(
-            name: "ux_smp_api_token_tokenhash",
-            table: "smp_api_token",
-            column: "tokenhash",
             unique: true);
 
         migrationBuilder.CreateIndex(
@@ -593,6 +524,21 @@ public partial class _20261231151324_InitialCreate : Migration
             column: "pid");
 
         migrationBuilder.CreateIndex(
+            name: "ix_smp_secuser_email",
+            table: "smp_secuser",
+            column: "email");
+
+        migrationBuilder.CreateIndex(
+            name: "ix_smp_secuser_loginname",
+            table: "smp_secuser",
+            column: "loginname");
+
+        migrationBuilder.CreateIndex(
+            name: "ix_smp_secusertoken_userid",
+            table: "smp_secusertoken",
+            column: "userid");
+
+        migrationBuilder.CreateIndex(
             name: "ix_smp_smr_participant",
             table: "smp_service_metadata_red",
             columns: new[] { "businessidentifierscheme", "businessidentifier" });
@@ -601,34 +547,24 @@ public partial class _20261231151324_InitialCreate : Migration
             name: "idx_smp_sys_migration_mid",
             table: "smp_sys_migration",
             column: "migration_id");
+
+        migrationBuilder.CreateIndex(
+            name: "idx_app_name",
+            table: "tomcat_sessions",
+            column: "app_name");
     }
 
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.DropTable(
-            name: "AspNetRoleClaims");
-
-        migrationBuilder.DropTable(
-            name: "AspNetUserClaims");
-
-        migrationBuilder.DropTable(
-            name: "AspNetUserLogins");
-
-        migrationBuilder.DropTable(
-            name: "AspNetUserRoles");
-
-        migrationBuilder.DropTable(
-            name: "AspNetUserTokens");
-
-        migrationBuilder.DropTable(
-            name: "smp_api_token");
-
-        migrationBuilder.DropTable(
             name: "smp_audit");
 
         migrationBuilder.DropTable(
             name: "smp_bce");
+
+        migrationBuilder.DropTable(
+            name: "smp_data_protection_key");
 
         migrationBuilder.DropTable(
             name: "smp_endpoint");
@@ -641,6 +577,24 @@ public partial class _20261231151324_InitialCreate : Migration
 
         migrationBuilder.DropTable(
             name: "smp_pmigration");
+
+        migrationBuilder.DropTable(
+            name: "smp_secrole");
+
+        migrationBuilder.DropTable(
+            name: "smp_sectotp");
+
+        migrationBuilder.DropTable(
+            name: "smp_secuser");
+
+        migrationBuilder.DropTable(
+            name: "smp_secusergroup");
+
+        migrationBuilder.DropTable(
+            name: "smp_secusersetting");
+
+        migrationBuilder.DropTable(
+            name: "smp_secusertoken");
 
         migrationBuilder.DropTable(
             name: "smp_service_metadata_red");
@@ -661,10 +615,7 @@ public partial class _20261231151324_InitialCreate : Migration
             name: "smp_tprofile");
 
         migrationBuilder.DropTable(
-            name: "AspNetRoles");
-
-        migrationBuilder.DropTable(
-            name: "AspNetUsers");
+            name: "tomcat_sessions");
 
         migrationBuilder.DropTable(
             name: "smp_access_point");

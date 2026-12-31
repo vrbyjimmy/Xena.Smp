@@ -12,9 +12,9 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 
 ## What it is
 
-*   **PostgreSQL only, through Entity Framework Core.** phoss-SMP can keep its data in XML files, MongoDB or five SQL databases; Xena.Smp has one storage. The tables and columns are those of phoss-SMP on PostgreSQL, so that an existing database can be taken over (planned).
+*   **PostgreSQL only, through Entity Framework Core.** phoss-SMP can keep its data in XML files, MongoDB or five SQL databases; Xena.Smp has one storage. The database has the structure of phoss-SMP on PostgreSQL, so that an existing database can be taken over (planned).
 *   **Access Points as records of their own.** An endpoint can reference an Access Point instead of keeping a URL and a certificate itself. A new certificate or URL is then changed once and holds for every participant. This extension comes from the [fork of phoss-SMP](https://github.com/vrbyjimmy/phoss-smp).
-*   **ASP.NET Core Identity** for the users of the administration, with two-factor authentication (TOTP), and tokens for the REST API.
+*   **ASP.NET Core Identity** for the users of the administration, with two-factor authentication (TOTP), and tokens for the REST API. They are stored in the tables and formats of phoss-SMP: its users keep their passwords, API tokens, two-factor logins and recovery codes.
 *   **Several nodes**: any number of servers on one database, with a distributed cache on [FusionCache](https://github.com/ZiggyCreatures/FusionCache) and [Garnet](https://github.com/microsoft/garnet).
 *   **Administration in Vue 3 and TypeScript** (planned), served by the same application as the public API: one process, one image.
 
@@ -29,10 +29,11 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | Multi-node operation with a distributed cache (FusionCache, Garnet), Data Protection keys in PostgreSQL | done |
 | Writing REST API, Access Point REST API, bulk changes, import and export, status and readiness | done |
 | SML: registration of participants and of the SMP, change of the certificate, comparison and repair, DNS check; Peppol Directory; participant migration between SMPs | done; what has no REST call comes with the administration |
-| Users (ASP.NET Core Identity), the Administrator role, API tokens of the REST API | done |
+| Users, roles, user groups, API tokens and two-factor logins (ASP.NET Core Identity on the tables of phoss-SMP) | done; their administration comes with the web application |
 | Logins and TOTP in the administration | planned |
 | Administration (Vue 3) and Docker image | planned |
-| The same database structure as phoss-SMP with the Access Points of the fork, also for users, roles, tokens and two-factor logins; taking over a phoss-SMP database | [planned](docs/port-plan.md#1-the-same-database-structure) |
+| The same database structure as phoss-SMP with the Access Points of the fork | done |
+| Taking over a phoss-SMP database | [planned](docs/port-plan.md#1-the-same-database-structure) |
 | Cache as in the fork of phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | [planned](docs/port-plan.md#2-the-cache-as-in-the-fork) |
 | OpenTelemetry as in the fork of phoss-SMP: traces, metrics and logs by OTLP | done |
 
@@ -108,7 +109,7 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:ReadOnly` | `false` | A node that only answers the public queries: no writing API, no import or export. |
 | `Smp:StatusEnabled` | `false` | Answer `/smp-status/` with the versions and the configuration. |
 | `Smp:ReadyTimeout` | 2 s | The time limit of the database check of `/smp-ready`. |
-| `Smp:InitialAdministrator:UserName`, `Password` | empty | In an empty database, the first user, with the role `Administrator`. Remove the password once the server has started. |
+| `Smp:InitialAdministrator:UserName`, `Password` | empty | In an empty database, the first user, in the user group "Administrators". Remove the password once the server has started. |
 | `Smp:Sml:SmpId`, `LogicalAddress` | empty | The ID of this SMP in the SML, and the URL it is registered with (empty: `Smp:PublicUrl`). See [SML and Peppol Directory](#sml-and-peppol-directory). |
 | `Smp:Sml:RequestTimeout` | 30 s | The time limit of a call to the SML; `00:00:00` = none. |
 | `Smp:Sml:Parallelism` | 4 | How many participants a node registers, removes or migrates at a time; the others wait, after a minute they are answered 503. Each keeps a database connection during the call, a migration up to two: over all nodes stay well below `default_pool_size` of PgBouncer. |

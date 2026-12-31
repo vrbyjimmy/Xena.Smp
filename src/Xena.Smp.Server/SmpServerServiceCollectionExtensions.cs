@@ -8,11 +8,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.ResponseCompression;
 using Xena.Smp.Data;
 using Xena.Smp.Data.Entities;
 using Xena.Smp.Data.Managers;
+using Xena.Smp.Data.Security;
 using Xena.Smp.Hooks;
 using Xena.Smp.Server.Caching;
 using Xena.Smp.Server.PeppolDirectory;
@@ -80,17 +80,7 @@ public static class SmpServerServiceCollectionExtensions
         services.AddHttpContextAccessor();
         services.TryAddSingleton<ICurrentUserProvider, SmpHttpCurrentUserProvider>();
         services.AddSmpData(connectionString);
-        services.TryAddSingleton<ApiTokenManager>();
-        services.AddIdentityCore<SmpUser>(o =>
-            {
-                o.User.RequireUniqueEmail = false;
-                o.Lockout.AllowedForNewUsers = true;
-                o.Lockout.MaxFailedAccessAttempts = 5;
-                o.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(5);
-            })
-            .AddRoles<SmpRole>()
-            .AddEntityFrameworkStores<SmpDbContext>()
-            .AddDefaultTokenProviders();
+        services.AddSmpIdentity();
         services.TryAddSingleton<SmpIdentityInitializer>();
         services.TryAddSingleton<SmpApiAuthenticator>();
         services.TryAddSingleton<SmpServiceGroupApi>();

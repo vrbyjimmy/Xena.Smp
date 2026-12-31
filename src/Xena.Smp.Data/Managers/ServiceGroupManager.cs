@@ -106,7 +106,11 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             }
 
             db.ServiceGroups.Add(ToRow(serviceGroup));
-            content?.AddTo(db);
+            if (content is not null)
+            {
+                await content.AddToAsync(db, cancellationToken);
+            }
+
             if (content?.BusinessCard is not null)
             {
                 // a card may be left from a service group that was deleted without it
@@ -335,7 +339,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
                 await db.BusinessEntities.Where(x => x.ParticipantId == id).ExecuteDeleteAsync(cancellationToken);
             }
 
-            content.AddTo(db);
+            await content.AddToAsync(db, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(CancellationToken.None);
         }
@@ -663,8 +667,13 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             return new Content(informationOf.Values, redirectOf.Values, businessCard);
         }
 
-        public void AddTo(SmpDbContext db)
+        public async Task AddToAsync(SmpDbContext db, CancellationToken cancellationToken)
         {
+            if (!await ServiceInformationManager.HasAllAccessPointsAsync(db, ServiceInformation, cancellationToken))
+            {
+                throw new SmpBadRequestException("An Access Point referenced by an endpoint does not exist");
+            }
+
             db.ServiceMetadata.AddRange(ServiceInformation.Select(ServiceInformationManager.ToRow));
             db.Redirects.AddRange(Redirects.Select(RedirectManager.ToRow));
             if (BusinessCard is not null)

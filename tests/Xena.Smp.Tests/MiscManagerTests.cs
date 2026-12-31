@@ -179,18 +179,6 @@ public sealed class MiscManagerTests : DatabaseTestBase
     }
 
     [TestMethod]
-    public async Task ApiToken_GoesWithItsUser()
-    {
-        await using var db = await Db.OpenAsync();
-        var user = new SmpUser { UserName = "a", CreationDateTime = Db.Clock.Now };
-        user.ApiTokens.Add(new ApiTokenRow { Id = "t", TokenHash = "h", CreationDateTime = Db.Clock.Now });
-        db.Users.Add(user);
-        await db.SaveChangesAsync();
-        await db.Users.ExecuteDeleteAsync();
-        Assert.AreEqual(0, await db.ApiTokens.CountAsync());
-    }
-
-    [TestMethod]
     public async Task BusinessCard_KeepsTheOrderOfItsEntities_AndTheLastModificationOfTheMetadata()
     {
         await ServiceGroups.CreateAsync(Owner, P1);

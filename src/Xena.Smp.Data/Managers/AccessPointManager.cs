@@ -105,17 +105,19 @@ public sealed class AccessPointManager(SmpManagerServices services, ServiceInfor
     public async Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default)
     {
         int deleted;
-        try
+        await using (var db = await services.CreateContextAsync(cancellationToken))
         {
-            await using var db = await services.CreateContextAsync(cancellationToken);
+            // no endpoint is saved while the lock is held, so that none can start to use the Access Point after the check
             await using var transaction = await BeginChangeAsync(db, cancellationToken);
+            if (await db.Endpoints.AnyAsync(x => x.AccessPointId == id, cancellationToken))
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                await services.Auditor.AuditAsync(AuditActionType.Delete, false, AuditObjectTypes.AccessPoint, id, "in-use");
+                throw new SmpConflictException("The Access Point is used by endpoints and can not be deleted");
+            }
+
             deleted = await db.AccessPoints.Where(x => x.Id == id).ExecuteDeleteAsync(cancellationToken);
             await transaction.CommitAsync(CancellationToken.None);
-        }
-        catch (Exception ex) when (ex.IsForeignKeyViolation())
-        {
-            await services.Auditor.AuditAsync(AuditActionType.Delete, false, AuditObjectTypes.AccessPoint, id, "in-use");
-            throw new SmpConflictException("The Access Point is used by endpoints and can not be deleted");
         }
 
         await (deleted > 0

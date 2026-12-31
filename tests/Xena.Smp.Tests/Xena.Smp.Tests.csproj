@@ -13,7 +13,7 @@
     <PackageReference Include="Microsoft.Bcl.Cryptography" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Resources\*.txt" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Resources\*.sql" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Xena.Smp.Core\Xena.Smp.Core.csproj" />

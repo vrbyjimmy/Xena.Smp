@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using Xena.Smp.Data;
 
 namespace Xena.Smp.Tests;
@@ -7,35 +6,43 @@ namespace Xena.Smp.Tests;
 [TestClass]
 public sealed class SchemaTests
 {
+    private const string Columns = """
+        SELECT c.relname || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+            || CASE WHEN a.attnotnull THEN ' NOT NULL' ELSE '' END || coalesce(' DEFAULT ' || nullif(pg_get_expr(d.adbin, d.adrelid), 'NULL::' || format_type(a.atttypid, NULL)), '')
+        FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+        WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
+        """;
+
+    private const string KeysAndForeignKeys = """
+        SELECT conrelid::regclass || ' ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND contype IN ('p', 'f', 'u', 'c')
+        """;
+
+    // without the names: an index of a primary key is named after the constraint
+    private const string Indexes = """
+        SELECT tablename || ' ' || regexp_replace(indexdef, 'INDEX \S+ ON', 'INDEX ON') FROM pg_indexes WHERE schemaname = 'public'
+        """;
+
     /// <summary>
-    /// The tables have the columns of a phoss-SMP database (its PostgreSQL scripts V1 to V42 and the Access Points), so
-    /// that such a database can be taken over.
+    /// The database is the one of phoss-SMP (its PostgreSQL scripts and the Access Points): columns, defaults, keys,
+    /// foreign keys with their rules, indexes. It has one table more, for the keys of ASP.NET Core Data Protection.
     /// </summary>
     [TestMethod]
-    public async Task Columns_AreThoseOfPhossSmp()
+    [DataRow(Columns)]
+    [DataRow(KeysAndForeignKeys)]
+    [DataRow(Indexes)]
+    public async Task Database_IsThatOfPhossSmp(string query)
     {
         await using var database = await TestDatabase.CreateAsync();
-        using var reader = new StreamReader(typeof(SchemaTests).Assembly.GetManifestResourceStream("phoss-smp-columns.txt")!);
-        var expected = (await reader.ReadToEndAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var tables = expected.Select(line => line.Split('|')[0]).Distinct().ToArray();
+        await using var phoss = await TestDatabase.CreateAsync(initialize: false);
+        using var reader = new StreamReader(typeof(SchemaTests).Assembly.GetManifestResourceStream("phoss-smp-schema.sql")!);
+        await phoss.ExecuteAsync(await reader.ReadToEndAsync());
 
-        await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(
-            """
-            SELECT table_name || '|' || column_name || '|' || data_type || '|' || coalesce(character_maximum_length::text, '') || '|' || is_nullable
-            FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY(@tables)
-            """,
-            connection);
-        command.Parameters.AddWithValue("tables", tables);
-        var actual = new List<string>();
-        await using var rows = await command.ExecuteReaderAsync();
-        while (await rows.ReadAsync())
-        {
-            actual.Add(rows.GetString(0));
-        }
-
-        CollectionAssert.AreEquivalent(expected, actual);
+        var expected = await phoss.QueryAsync(query);
+        var actual = (await database.QueryAsync(query))
+            .Where(x => !x.StartsWith("smp_data_protection_key", StringComparison.Ordinal) && !x.Contains("__EFMigrationsHistory", StringComparison.Ordinal)).ToList();
+        Assert.IsTrue(expected.Count > 5);
+        Assert.AreEqual(string.Empty, string.Join('\n', expected.Except(actual).Select(x => "missing: " + x).Concat(actual.Except(expected).Select(x => "not in phoss-SMP: " + x))));
+        Assert.HasCount(expected.Count, actual);
     }
 
     [TestMethod]

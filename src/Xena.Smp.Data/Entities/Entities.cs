@@ -2,8 +2,6 @@
 // The tables follow the PostgreSQL schema of phoss-smp-backend-sql, Copyright Philip Helger and contributors,
 // licensed under the Apache License, Version 2.0 (see LICENSE).
 
-using Microsoft.AspNetCore.Identity;
-
 namespace Xena.Smp.Data.Entities;
 
 #pragma warning disable CS1591 // The rows are plain mirrors of the tables; the tables are described in SmpDbContext.
@@ -175,45 +173,82 @@ public sealed class LongRunningJobRow
     public string? JobType { get; set; }
 }
 
-/// <summary>An API token of a user for the writable REST API (<c>Authorization: Bearer</c>).</summary>
-public sealed class ApiTokenRow
+/// <summary>What <c>smp_secuser</c>, <c>smp_secrole</c>, <c>smp_secusergroup</c> and <c>smp_secusertoken</c> have in common.</summary>
+public abstract class SecurityRow
 {
-    public string Id { get; set; } = null!;
+    public string Id { get; set; } = Guid.NewGuid().ToString();
+    public DateTimeOffset? CreationDateTime { get; set; }
+    public string? CreationUserId { get; set; }
+    public DateTimeOffset? LastModificationDateTime { get; set; }
+    public string? LastModificationUserId { get; set; }
+
+    /// <summary>Set for a deleted object, which stays in the table.</summary>
+    public DateTimeOffset? DeletionDateTime { get; set; }
+    public string? DeletionUserId { get; set; }
+
+    /// <summary>Further attributes: a JSON object with text values, see <see cref="Security.SmpAttributes"/>.</summary>
+    public string? Attributes { get; set; }
+}
+
+/// <summary>A group of users (<c>smp_secusergroup</c>). A user has the roles of its groups.</summary>
+public sealed class UserGroupRow : SecurityRow
+{
+    public string Name { get; set; } = null!;
+    public string? Description { get; set; }
+
+    /// <summary>The IDs of the users: a JSON array.</summary>
+    public string? UserIds { get; set; }
+
+    /// <summary>The IDs of the roles: a JSON array.</summary>
+    public string? RoleIds { get; set; }
+}
+
+/// <summary>An API token of a user for the writable REST API (<c>smp_secusertoken</c>).</summary>
+public sealed class UserTokenRow : SecurityRow
+{
+    /// <summary>The access tokens, the last one is the current one: a JSON array, see <see cref="Security.SmpAccessTokens"/>.</summary>
+    public string? AccessTokens { get; set; }
     public string UserId { get; set; } = null!;
-    public SmpUser User { get; set; } = null!;
-    public string TokenHash { get; set; } = null!;
     public string? Description { get; set; }
-    public DateTimeOffset CreationDateTime { get; set; }
-    public DateTimeOffset? ExpirationDateTime { get; set; }
-    public DateTimeOffset? LastUsedDateTime { get; set; }
-    public DateTimeOffset? RevocationDateTime { get; set; }
 }
 
-/// <summary>A user of the SMP (ASP.NET Core Identity).</summary>
-public sealed class SmpUser : IdentityUser
+/// <summary>The two-factor login of a user (<c>smp_sectotp</c>).</summary>
+public sealed class UserTotpRow
 {
-    public string? FirstName { get; set; }
-    public string? LastName { get; set; }
-    public string? Description { get; set; }
-    public string? Locale { get; set; }
-    public DateTimeOffset CreationDateTime { get; set; }
-    public DateTimeOffset? LastLoginDateTime { get; set; }
-    public int LoginCount { get; set; }
-    public bool Disabled { get; set; }
-    public List<ApiTokenRow> ApiTokens { get; set; } = [];
+    public string UserId { get; set; } = null!;
+
+    /// <summary>The shared secret in Base32.</summary>
+    public string Secret { get; set; } = null!;
+
+    /// <summary>Whether the user has confirmed it; before that it is not asked for.</summary>
+    public bool Enabled { get; set; }
+    public DateTimeOffset RegistrationDateTime { get; set; }
+
+    /// <summary>The time slot of the last code used: this code and older ones are refused.</summary>
+    public long? LastUsedTimeSlot { get; set; }
+
+    /// <summary>The hashes of the unused recovery codes, one per line.</summary>
+    public string? RecoveryCodes { get; set; }
+    public DateTimeOffset? ConfirmationDateTime { get; set; }
 }
 
-/// <summary>A role of the SMP (ASP.NET Core Identity).</summary>
-public sealed class SmpRole : IdentityRole
+/// <summary>A setting of a user (<c>smp_secusersetting</c>).</summary>
+public sealed class UserSettingRow
 {
-    public SmpRole()
-    {
-    }
+    public string UserId { get; set; } = null!;
+    public string Key { get; set; } = null!;
+    public string? Value { get; set; }
+    public DateTimeOffset? LastModificationDateTime { get; set; }
+    public string? LastModificationUserId { get; set; }
+}
 
-    public SmpRole(string roleName)
-        : base(roleName)
-    {
-    }
-
-    public string? Description { get; set; }
+/// <summary>A session of Tomcat (<c>tomcat_sessions</c>): only part of the structure of phoss-SMP, never used.</summary>
+public sealed class TomcatSessionRow
+{
+    public string SessionId { get; set; } = null!;
+    public string ValidSession { get; set; } = "1";
+    public int MaxInactive { get; set; }
+    public long LastAccess { get; set; }
+    public string? AppName { get; set; }
+    public byte[]? SessionData { get; set; }
 }

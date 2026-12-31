@@ -16,7 +16,7 @@ partial class SmpDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261231155119_DataProtectionKeys";
+    public override string LastMigrationId => "20261231230447_InitialCreate";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -44,115 +44,10 @@ partial class SmpDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("xml");
 
-                b.HasKey("Id");
+                b.HasKey("Id")
+                    .HasName("smp_data_protection_key_pkey");
 
                 b.ToTable("smp_data_protection_key");
-            });
-
-        modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
-            {
-                var id = b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("integer");
-
-                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
-
-                b.Property<string>("ClaimType")
-                    .HasColumnType("text");
-
-                b.Property<string>("ClaimValue")
-                    .HasColumnType("text");
-
-                b.Property<string>("RoleId")
-                    .IsRequired()
-                    .HasColumnType("text");
-
-                b.HasKey("Id");
-
-                b.HasIndex("RoleId");
-
-                b.ToTable("AspNetRoleClaims");
-            });
-
-        modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserClaim<string>", b =>
-            {
-                var id = b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("integer");
-
-                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
-
-                b.Property<string>("ClaimType")
-                    .HasColumnType("text");
-
-                b.Property<string>("ClaimValue")
-                    .HasColumnType("text");
-
-                b.Property<string>("UserId")
-                    .IsRequired()
-                    .HasColumnType("text");
-
-                b.HasKey("Id");
-
-                b.HasIndex("UserId");
-
-                b.ToTable("AspNetUserClaims");
-            });
-
-        modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserLogin<string>", b =>
-            {
-                b.Property<string>("LoginProvider")
-                    .HasColumnType("text");
-
-                b.Property<string>("ProviderKey")
-                    .HasColumnType("text");
-
-                b.Property<string>("ProviderDisplayName")
-                    .HasColumnType("text");
-
-                b.Property<string>("UserId")
-                    .IsRequired()
-                    .HasColumnType("text");
-
-                b.HasKey("LoginProvider", "ProviderKey");
-
-                b.HasIndex("UserId");
-
-                b.ToTable("AspNetUserLogins");
-            });
-
-        modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserRole<string>", b =>
-            {
-                b.Property<string>("UserId")
-                    .HasColumnType("text");
-
-                b.Property<string>("RoleId")
-                    .HasColumnType("text");
-
-                b.HasKey("UserId", "RoleId");
-
-                b.HasIndex("RoleId");
-
-                b.ToTable("AspNetUserRoles");
-            });
-
-        modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserToken<string>", b =>
-            {
-                b.Property<string>("UserId")
-                    .HasColumnType("text");
-
-                b.Property<string>("LoginProvider")
-                    .HasColumnType("text");
-
-                b.Property<string>("Name")
-                    .HasColumnType("text");
-
-                b.Property<string>("Value")
-                    .HasColumnType("text");
-
-                b.HasKey("UserId", "LoginProvider", "Name");
-
-                b.ToTable("AspNetUserTokens");
             });
 
         modelBuilder.Entity("Xena.Smp.Data.Entities.AccessPointRow", b =>
@@ -185,58 +80,6 @@ partial class SmpDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("ux_smp_access_point_name");
 
                 b.ToTable("smp_access_point");
-            });
-
-        modelBuilder.Entity("Xena.Smp.Data.Entities.ApiTokenRow", b =>
-            {
-                b.Property<string>("Id")
-                    .HasMaxLength(45)
-                    .HasColumnType("character varying(45)")
-                    .HasColumnName("id");
-
-                b.Property<DateTime>("CreationDateTime")
-                    .HasColumnType("timestamp without time zone")
-                    .HasColumnName("creationdt");
-
-                b.Property<string>("Description")
-                    .HasColumnType("text")
-                    .HasColumnName("description");
-
-                b.Property<DateTime?>("ExpirationDateTime")
-                    .HasColumnType("timestamp without time zone")
-                    .HasColumnName("expirationdt");
-
-                b.Property<DateTime?>("LastUsedDateTime")
-                    .HasColumnType("timestamp without time zone")
-                    .HasColumnName("lastusedt");
-
-                b.Property<DateTime?>("RevocationDateTime")
-                    .HasColumnType("timestamp without time zone")
-                    .HasColumnName("revocationdt");
-
-                b.Property<string>("TokenHash")
-                    .IsRequired()
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)")
-                    .HasColumnName("tokenhash");
-
-                b.Property<string>("UserId")
-                    .IsRequired()
-                    .HasMaxLength(450)
-                    .HasColumnType("character varying(450)")
-                    .HasColumnName("userid");
-
-                b.HasKey("Id")
-                    .HasName("smp_api_token_pkey");
-
-                b.HasIndex("TokenHash")
-                    .IsUnique()
-                    .HasDatabaseName("ux_smp_api_token_tokenhash");
-
-                b.HasIndex("UserId")
-                    .HasDatabaseName("ix_smp_api_token_userid");
-
-                b.ToTable("smp_api_token");
             });
 
         modelBuilder.Entity("Xena.Smp.Data.Entities.AuditRow", b =>
@@ -349,6 +192,7 @@ partial class SmpDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("Id")
                     .HasMaxLength(45)
                     .HasColumnType("character varying(45)")
+                    .HasDefaultValue("")
                     .HasColumnName("id");
 
                 b.Property<string>("AccessPointId")
@@ -783,121 +627,165 @@ partial class SmpDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("Xena.Smp.Data.Entities.SmpRole", b =>
             {
                 b.Property<string>("Id")
-                    .HasColumnType("text");
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("id");
 
-                b.Property<string>("ConcurrencyStamp")
-                    .IsConcurrencyToken()
-                    .HasColumnType("text");
+                b.Property<string>("Attributes")
+                    .HasColumnType("text")
+                    .HasColumnName("attrs");
+
+                b.Property<DateTime?>("CreationDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("creationdt");
+
+                b.Property<string>("CreationUserId")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("creationuserid");
+
+                b.Property<DateTime?>("DeletionDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("deletedt");
+
+                b.Property<string>("DeletionUserId")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("deleteuserid");
 
                 b.Property<string>("Description")
-                    .HasColumnType("text");
+                    .HasColumnType("text")
+                    .HasColumnName("description");
+
+                b.Property<DateTime?>("LastModificationDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("lastmoddt");
+
+                b.Property<string>("LastModificationUserId")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("lastmoduserid");
 
                 b.Property<string>("Name")
-                    .HasMaxLength(256)
-                    .HasColumnType("character varying(256)");
+                    .IsRequired()
+                    .HasMaxLength(255)
+                    .HasColumnType("character varying(255)")
+                    .HasColumnName("name");
 
-                b.Property<string>("NormalizedName")
-                    .HasMaxLength(256)
-                    .HasColumnType("character varying(256)");
+                b.HasKey("Id")
+                    .HasName("smp_secrole_pkey");
 
-                b.HasKey("Id");
-
-                b.HasIndex("NormalizedName")
-                    .IsUnique()
-                    .HasDatabaseName("RoleNameIndex");
-
-                b.ToTable("AspNetRoles");
+                b.ToTable("smp_secrole");
             });
 
         modelBuilder.Entity("Xena.Smp.Data.Entities.SmpUser", b =>
             {
                 b.Property<string>("Id")
-                    .HasColumnType("text");
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("id");
 
-                b.Property<int>("AccessFailedCount")
-                    .HasColumnType("integer");
+                b.Property<string>("Attributes")
+                    .HasColumnType("text")
+                    .HasColumnName("attrs");
 
-                b.Property<string>("ConcurrencyStamp")
-                    .IsConcurrencyToken()
-                    .HasColumnType("text");
+                b.Property<DateTime?>("CreationDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("creationdt");
 
-                b.Property<DateTime>("CreationDateTime")
-                    .HasColumnType("timestamp without time zone");
+                b.Property<string>("CreationUserId")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("creationuserid");
+
+                b.Property<DateTime?>("DeletionDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("deletedt");
+
+                b.Property<string>("DeletionUserId")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("deleteuserid");
 
                 b.Property<string>("Description")
-                    .HasColumnType("text");
+                    .HasColumnType("text")
+                    .HasColumnName("description");
 
                 b.Property<bool>("Disabled")
-                    .HasColumnType("boolean");
+                    .HasColumnType("boolean")
+                    .HasColumnName("disabled");
 
                 b.Property<string>("Email")
-                    .HasMaxLength(256)
-                    .HasColumnType("character varying(256)");
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)")
+                    .HasColumnName("email");
 
-                b.Property<bool>("EmailConfirmed")
-                    .HasColumnType("boolean");
+                b.Property<int?>("FailedLogins")
+                    .HasColumnType("integer")
+                    .HasColumnName("failedlogins");
 
                 b.Property<string>("FirstName")
-                    .HasMaxLength(256)
-                    .HasColumnType("character varying(256)");
+                    .HasColumnType("text")
+                    .HasColumnName("firstname");
 
                 b.Property<DateTime?>("LastLoginDateTime")
-                    .HasColumnType("timestamp without time zone");
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("lastlogindt");
+
+                b.Property<DateTime?>("LastModificationDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("lastmoddt");
+
+                b.Property<string>("LastModificationUserId")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("lastmoduserid");
 
                 b.Property<string>("LastName")
-                    .HasMaxLength(256)
-                    .HasColumnType("character varying(256)");
+                    .HasColumnType("text")
+                    .HasColumnName("lastname");
 
                 b.Property<string>("Locale")
                     .HasMaxLength(20)
-                    .HasColumnType("character varying(20)");
+                    .HasColumnType("character varying(20)")
+                    .HasColumnName("locale");
 
-                b.Property<bool>("LockoutEnabled")
-                    .HasColumnType("boolean");
+                b.Property<int?>("LoginCount")
+                    .HasColumnType("integer")
+                    .HasColumnName("logincount");
 
-                b.Property<DateTime?>("LockoutEnd")
-                    .HasColumnType("timestamp without time zone");
+                b.Property<string>("PasswordAlgorithm")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)")
+                    .HasColumnName("pwalgo");
 
-                b.Property<int>("LoginCount")
-                    .HasColumnType("integer");
+                b.Property<string>("PasswordHashValue")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("pwhash");
 
-                b.Property<string>("NormalizedEmail")
-                    .HasMaxLength(256)
-                    .HasColumnType("character varying(256)");
-
-                b.Property<string>("NormalizedUserName")
-                    .HasMaxLength(256)
-                    .HasColumnType("character varying(256)");
-
-                b.Property<string>("PasswordHash")
-                    .HasColumnType("text");
-
-                b.Property<string>("PhoneNumber")
-                    .HasColumnType("text");
-
-                b.Property<bool>("PhoneNumberConfirmed")
-                    .HasColumnType("boolean");
-
-                b.Property<string>("SecurityStamp")
-                    .HasColumnType("text");
-
-                b.Property<bool>("TwoFactorEnabled")
-                    .HasColumnType("boolean");
+                b.Property<string>("PasswordSalt")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("pwsalt");
 
                 b.Property<string>("UserName")
-                    .HasMaxLength(256)
-                    .HasColumnType("character varying(256)");
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)")
+                    .HasColumnName("loginname");
 
-                b.HasKey("Id");
+                b.HasKey("Id")
+                    .HasName("smp_secuser_pkey");
 
-                b.HasIndex("NormalizedEmail")
-                    .HasDatabaseName("EmailIndex");
+                b.HasIndex("Email")
+                    .HasDatabaseName("ix_smp_secuser_email");
 
-                b.HasIndex("NormalizedUserName")
-                    .IsUnique()
-                    .HasDatabaseName("UserNameIndex");
+                b.HasIndex("UserName")
+                    .HasDatabaseName("ix_smp_secuser_loginname");
 
-                b.ToTable("AspNetUsers");
+                b.ToTable("smp_secuser");
             });
 
         modelBuilder.Entity("Xena.Smp.Data.Entities.SysMessageRow", b =>
@@ -965,6 +853,46 @@ partial class SmpDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("smp_sys_migration");
             });
 
+        modelBuilder.Entity("Xena.Smp.Data.Entities.TomcatSessionRow", b =>
+            {
+                b.Property<string>("SessionId")
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)")
+                    .HasColumnName("session_id");
+
+                b.Property<string>("AppName")
+                    .HasMaxLength(255)
+                    .HasColumnType("character varying(255)")
+                    .HasColumnName("app_name");
+
+                b.Property<long>("LastAccess")
+                    .HasColumnType("bigint")
+                    .HasColumnName("last_access");
+
+                b.Property<int>("MaxInactive")
+                    .HasColumnType("integer")
+                    .HasColumnName("max_inactive");
+
+                b.Property<byte[]>("SessionData")
+                    .HasColumnType("bytea")
+                    .HasColumnName("session_data");
+
+                b.Property<string>("ValidSession")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("character(1)")
+                    .HasDefaultValue("1")
+                    .HasColumnName("valid_session");
+
+                b.HasKey("SessionId")
+                    .HasName("tomcat_sessions_pkey");
+
+                b.HasIndex("AppName")
+                    .HasDatabaseName("idx_app_name");
+
+                b.ToTable("tomcat_sessions");
+            });
+
         modelBuilder.Entity("Xena.Smp.Data.Entities.TransportProfileRow", b =>
             {
                 b.Property<string>("Id")
@@ -987,67 +915,198 @@ partial class SmpDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("smp_tprofile");
             });
 
-        modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
+        modelBuilder.Entity("Xena.Smp.Data.Entities.UserGroupRow", b =>
             {
-                b.HasOne("Xena.Smp.Data.Entities.SmpRole", null)
-                    .WithMany()
-                    .HasForeignKey("RoleId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
+                b.Property<string>("Id")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("id");
 
-        modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserClaim<string>", b =>
-            {
-                b.HasOne("Xena.Smp.Data.Entities.SmpUser", null)
-                    .WithMany()
-                    .HasForeignKey("UserId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
+                b.Property<string>("Attributes")
+                    .HasColumnType("text")
+                    .HasColumnName("attrs");
 
-        modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserLogin<string>", b =>
-            {
-                b.HasOne("Xena.Smp.Data.Entities.SmpUser", null)
-                    .WithMany()
-                    .HasForeignKey("UserId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
+                b.Property<DateTime?>("CreationDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("creationdt");
 
-        modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserRole<string>", b =>
-            {
-                b.HasOne("Xena.Smp.Data.Entities.SmpRole", null)
-                    .WithMany()
-                    .HasForeignKey("RoleId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
+                b.Property<string>("CreationUserId")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("creationuserid");
 
-                b.HasOne("Xena.Smp.Data.Entities.SmpUser", null)
-                    .WithMany()
-                    .HasForeignKey("UserId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
+                b.Property<DateTime?>("DeletionDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("deletedt");
 
-        modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserToken<string>", b =>
-            {
-                b.HasOne("Xena.Smp.Data.Entities.SmpUser", null)
-                    .WithMany()
-                    .HasForeignKey("UserId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-            });
+                b.Property<string>("DeletionUserId")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("deleteuserid");
 
-        modelBuilder.Entity("Xena.Smp.Data.Entities.ApiTokenRow", b =>
-            {
-                b.HasOne("Xena.Smp.Data.Entities.SmpUser", "User")
-                    .WithMany("ApiTokens")
-                    .HasForeignKey("UserId")
-                    .OnDelete(DeleteBehavior.Cascade)
+                b.Property<string>("Description")
+                    .HasColumnType("text")
+                    .HasColumnName("description");
+
+                b.Property<DateTime?>("LastModificationDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("lastmoddt");
+
+                b.Property<string>("LastModificationUserId")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("lastmoduserid");
+
+                b.Property<string>("Name")
                     .IsRequired()
-                    .HasConstraintName("fk_smp_api_token_userid");
+                    .HasMaxLength(255)
+                    .HasColumnType("character varying(255)")
+                    .HasColumnName("name");
 
-                b.Navigation("User");
+                b.Property<string>("RoleIds")
+                    .HasColumnType("text")
+                    .HasColumnName("roleids");
+
+                b.Property<string>("UserIds")
+                    .HasColumnType("text")
+                    .HasColumnName("userids");
+
+                b.HasKey("Id")
+                    .HasName("smp_secusergroup_pkey");
+
+                b.ToTable("smp_secusergroup");
+            });
+
+        modelBuilder.Entity("Xena.Smp.Data.Entities.UserSettingRow", b =>
+            {
+                b.Property<string>("UserId")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("userid");
+
+                b.Property<string>("Key")
+                    .HasMaxLength(255)
+                    .HasColumnType("character varying(255)")
+                    .HasColumnName("settingkey");
+
+                b.Property<DateTime?>("LastModificationDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("lastmoddt");
+
+                b.Property<string>("LastModificationUserId")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("lastmoduserid");
+
+                b.Property<string>("Value")
+                    .HasColumnType("text")
+                    .HasColumnName("settingvalue");
+
+                b.HasKey("UserId", "Key")
+                    .HasName("smp_secusersetting_pkey");
+
+                b.ToTable("smp_secusersetting");
+            });
+
+        modelBuilder.Entity("Xena.Smp.Data.Entities.UserTokenRow", b =>
+            {
+                b.Property<string>("Id")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("id");
+
+                b.Property<string>("AccessTokens")
+                    .HasColumnType("text")
+                    .HasColumnName("accesstokens");
+
+                b.Property<string>("Attributes")
+                    .HasColumnType("text")
+                    .HasColumnName("attrs");
+
+                b.Property<DateTime?>("CreationDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("creationdt");
+
+                b.Property<string>("CreationUserId")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("creationuserid");
+
+                b.Property<DateTime?>("DeletionDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("deletedt");
+
+                b.Property<string>("DeletionUserId")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("deleteuserid");
+
+                b.Property<string>("Description")
+                    .HasColumnType("text")
+                    .HasColumnName("description");
+
+                b.Property<DateTime?>("LastModificationDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("lastmoddt");
+
+                b.Property<string>("LastModificationUserId")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("lastmoduserid");
+
+                b.Property<string>("UserId")
+                    .IsRequired()
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("userid");
+
+                b.HasKey("Id")
+                    .HasName("smp_secusertoken_pkey");
+
+                b.HasIndex("UserId")
+                    .HasDatabaseName("ix_smp_secusertoken_userid");
+
+                b.ToTable("smp_secusertoken");
+            });
+
+        modelBuilder.Entity("Xena.Smp.Data.Entities.UserTotpRow", b =>
+            {
+                b.Property<string>("UserId")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("userid");
+
+                b.Property<DateTime?>("ConfirmationDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("confdt");
+
+                b.Property<bool>("Enabled")
+                    .HasColumnType("boolean")
+                    .HasColumnName("enabled");
+
+                b.Property<long?>("LastUsedTimeSlot")
+                    .HasColumnType("bigint")
+                    .HasColumnName("lastslot");
+
+                b.Property<string>("RecoveryCodes")
+                    .HasMaxLength(4000)
+                    .HasColumnType("character varying(4000)")
+                    .HasColumnName("reccodes");
+
+                b.Property<DateTime>("RegistrationDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("regdt");
+
+                b.Property<string>("Secret")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)")
+                    .HasColumnName("secret");
+
+                b.HasKey("UserId")
+                    .HasName("smp_sectotp_pkey");
+
+                b.ToTable("smp_sectotp");
             });
 
         modelBuilder.Entity("Xena.Smp.Data.Entities.EndpointRow", b =>
@@ -1055,8 +1114,8 @@ partial class SmpDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Xena.Smp.Data.Entities.AccessPointRow", "AccessPoint")
                     .WithMany()
                     .HasForeignKey("AccessPointId")
-                    .OnDelete(DeleteBehavior.Restrict)
-                    .HasConstraintName("fk_smp_endpoint_accesspointid");
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .ExcludeForeignKeyFromMigrations(true);
 
                 b.HasOne("Xena.Smp.Data.Entities.ProcessRow", null)
                     .WithMany("Endpoints")
@@ -1121,11 +1180,6 @@ partial class SmpDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("Xena.Smp.Data.Entities.ServiceMetadataRow", b =>
             {
                 b.Navigation("Processes");
-            });
-
-        modelBuilder.Entity("Xena.Smp.Data.Entities.SmpUser", b =>
-            {
-                b.Navigation("ApiTokens");
             });
 #pragma warning restore 612, 618
     }
