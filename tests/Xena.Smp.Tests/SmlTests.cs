@@ -231,6 +231,30 @@ public sealed class SmlTests : PeppolNetworkTestBase
         Assert.IsEmpty(Network.Participants);
         Assert.AreEqual(4, most);
 
+        // the SML is switched off while calls wait: those are not registered any more
+        var release = new TaskCompletionSource();
+        var reached = 0;
+        var full = new TaskCompletionSource();
+        Network.Before = _ =>
+        {
+            if (Interlocked.Increment(ref reached) == 4)
+            {
+                full.SetResult();
+            }
+
+            return release.Task;
+        };
+        var calls = participants[..10].Select(p => PutServiceGroupAsync(p)).ToArray();
+        await full.Task;
+        await SetSettingsAsync(s => s with { SmlEnabled = false });
+        release.SetResult();
+        foreach (var response in await Task.WhenAll(calls))
+        {
+            await AssertStatusAsync(HttpStatusCode.OK, response);
+        }
+
+        Assert.HasCount(4, Network.Participants);
+
         static void InterlockedMax(ref int target, int value)
         {
             for (var old = Volatile.Read(ref target); value > old; old = Volatile.Read(ref target))

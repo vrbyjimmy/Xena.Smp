@@ -23,17 +23,21 @@ public sealed record SmlConnection(SmlClient Client, string SmpId);
 /// <remarks>The managers are resolved on first use: they take the registration hook, which takes this.</remarks>
 public sealed class SmlConnector(IServiceProvider services, SmpOutboundHttp http, IOptions<SmpServerOptions> options) : IDisposable
 {
+    private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(1);
+
     private readonly SemaphoreSlim _slots = new(options.Value.Sml.Parallelism);
 
     /// <summary>
     /// Waits until this node may change one more participant. A change keeps a connection to the database while the SML
-    /// is called: without the limit a slow SML would take all connections of PgBouncer. Taken before any lock or
-    /// transaction, and once per change.
+    /// is called: without the limit a slow SML would take all connections of PgBouncer. Taken once per change, before any
+    /// lock or transaction, and before the settings are read, which may change while it waits.
     /// </summary>
+    /// <exception cref="SmpServiceUnavailableException">The others took too long.</exception>
     public async Task<IDisposable> EnterAsync(CancellationToken cancellationToken)
     {
-        await _slots.WaitAsync(cancellationToken);
-        return new Slot(_slots);
+        return await _slots.WaitAsync(MaxWait, cancellationToken)
+            ? new Slot(_slots)
+            : throw new SmpServiceUnavailableException("Too many changes wait for the SML. Please try again later");
     }
 
     /// <inheritdoc/>
@@ -94,15 +98,23 @@ public sealed partial class SmlRegistrationHook(SmlConnector connector, ILogger<
     /// <inheritdoc/>
     public async Task<IRegistration?> PrepareAsync(CancellationToken cancellationToken = default)
     {
+        var slot = await connector.EnterAsync(cancellationToken);
+        Registration? registration = null;
         try
         {
-            return await connector.TryConnectAsync(cancellationToken) is { } sml
-                ? new Registration(this, sml, await connector.EnterAsync(cancellationToken))
-                : null;
+            registration = await connector.TryConnectAsync(cancellationToken) is { } sml ? new Registration(this, sml, slot) : null;
+            return registration;
         }
         catch (SmpPreconditionFailedException ex)
         {
             throw new RegistrationHookException(ex.Message, ex);
+        }
+        finally
+        {
+            if (registration is null)
+            {
+                slot.Dispose();
+            }
         }
     }
 
