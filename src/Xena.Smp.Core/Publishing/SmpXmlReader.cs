@@ -652,10 +652,8 @@ public static partial class SmpXmlReader
         var sharedSize = 0L;
         foreach (var metadata in root.Elements(cac + "ProcessMetadata"))
         {
-            var addedBefore = GetAddedDeclarations(metadata).Length;
             var endpoints = metadata.Elements(cac + "Endpoint").Select(Bdxr2Endpoint).ToList();
             var extensions = Bdxr2ExtensionList(metadata);
-            var added = GetAddedDeclarations(metadata).Length - addedBefore;
             hasEndpoints |= endpoints.Count > 0;
             if (metadata.Element(cac + "Redirect") is { } r)
             {
@@ -694,7 +692,9 @@ public static partial class SmpXmlReader
                 throw new SmpBadRequestException($"Save Service Metadata was called with more than {MaxBdxr2Endpoints} Endpoints of all processes");
             }
 
-            sharedSize += processElements.Count * (added + metadata.Elements().Where(e => e.Name != cac + "Process").Sum(GetSize));
+            // as each process stores it
+            sharedSize += processElements.Count * ((ToJson(extensions)?.Length ?? 0) + endpoints.Sum(e => (long)(e.Extension?.Length ?? 0)
+                + (e.EndpointReference?.Length ?? 0) + (e.Certificate?.Length ?? 0) + (e.ServiceDescription?.Length ?? 0) + (e.TechnicalContactUrl?.Length ?? 0)));
             if (sharedSize > MaxBdxr2SharedSize)
             {
                 throw new SmpBadRequestException("Save Service Metadata was called with too large Endpoints or extensions of a ProcessMetadata with many processes");
@@ -750,15 +750,6 @@ public static partial class SmpXmlReader
         joined.Extensions.AddRange(second.Extensions);
         return joined;
     }
-
-    // about the characters of the element, without writing it: a writer repeats namespaces declared above
-    private static long GetSize(XElement element)
-        => element.DescendantNodesAndSelf().Sum(n => n switch
-        {
-            XText text => text.Value.Length,
-            XElement e => (2L * e.Name.LocalName.Length) + 5 + e.Attributes().Sum(a => (long)a.Name.LocalName.Length + a.Value.Length + 4),
-            _ => 0,
-        });
 
     private static string? Bdxr2Extensions(params XElement[] parents) => ToJson(Bdxr2ExtensionList(parents));
 
