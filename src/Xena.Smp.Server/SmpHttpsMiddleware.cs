@@ -24,15 +24,19 @@ public sealed class SmpHttpsMiddleware(RequestDelegate next, IOptions<SmpServerO
     {
         ArgumentNullException.ThrowIfNull(context);
         var request = context.Request;
-        if (!request.IsHttps && IsTrustedProxy(context.Connection.RemoteIpAddress) && SmpPublicUrl.GetForwardedScheme(request) == "https")
+        if (!request.IsHttps && IsTrustedProxy(context.Connection.RemoteIpAddress) && SmpPublicUrl.IsForwardedHttps(request))
         {
             request.Scheme = "https";
         }
 
         if (request.IsHttps)
         {
-            // browsers never use HTTP again for a year
-            context.Response.Headers.StrictTransportSecurity = "max-age=31536000";
+            // browsers never use HTTP again for a year; set at the end, as an error clears the headers
+            context.Response.OnStarting(() =>
+            {
+                context.Response.Headers.StrictTransportSecurity = "max-age=31536000";
+                return Task.CompletedTask;
+            });
         }
         else if (request.Path.Value?.TrimEnd('/') is not ("/ping" or "/smp-ready"))
         {

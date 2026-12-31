@@ -33,6 +33,9 @@ public sealed class TransportTests : ManagementApiTestBase
         using var secure = await Host.Client.GetAsync(Path(Participant));
         await AssertStatusAsync(HttpStatusCode.OK, secure);
         Assert.IsTrue(secure.Headers.Contains("Strict-Transport-Security"));
+        using var error = await Host.Client.GetAsync("/iso6523-actorid-upis%3A%3A9915%3Aunknown");
+        await AssertStatusAsync(HttpStatusCode.NotFound, error);
+        Assert.IsTrue(error.Headers.Contains("Strict-Transport-Security"));
     }
 
     [TestMethod]
@@ -43,11 +46,16 @@ public sealed class TransportTests : ManagementApiTestBase
             Db.ConnectionString,
             new Dictionary<string, string?> { ["Smp:TrustedProxies:0"] = "10.1.0.0/16", ["Smp:TrustedProxies:1"] = "192.0.2.7" },
             s => s.AddSingleton<IStartupFilter, RemoteAddressFilter>());
-        async Task<HttpStatusCode> GetAsync(string address, string header, string value)
+        async Task<HttpStatusCode> GetAsync(string address, string header, string value, string? forwarded = null)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, Http + Path(Participant));
             request.Headers.Add(RemoteAddressFilter.Header, address);
             request.Headers.Add(header, value);
+            if (forwarded is not null)
+            {
+                request.Headers.Add("Forwarded", forwarded);
+            }
+
             using var response = await node.Client.SendAsync(request);
             if (response.IsSuccessStatusCode)
             {
@@ -62,6 +70,10 @@ public sealed class TransportTests : ManagementApiTestBase
         Assert.AreEqual(HttpStatusCode.OK, await GetAsync("192.0.2.7", "Forwarded", "for=1.2.3.4;proto=https"));
         Assert.AreEqual(HttpStatusCode.OK, await GetAsync("127.0.0.1", "X-Forwarded-Proto", "https"));
         Assert.AreEqual(HttpStatusCode.Forbidden, await GetAsync("10.1.2.3", "X-Forwarded-Proto", "http"));
+
+        // a proxy of the one header may pass the other one on from the client
+        Assert.AreEqual(HttpStatusCode.Forbidden, await GetAsync("10.1.2.3", "X-Forwarded-Proto", "https", "proto=http"));
+        Assert.AreEqual(HttpStatusCode.OK, await GetAsync("10.1.2.3", "X-Forwarded-Proto", "https", "proto=https"));
 
         // only the last value is of the proxy, the first one can be of the client
         Assert.AreEqual(HttpStatusCode.Forbidden, await GetAsync("10.1.2.3", "X-Forwarded-Proto", "https, http"));

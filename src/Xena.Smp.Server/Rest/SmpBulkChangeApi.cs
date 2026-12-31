@@ -238,7 +238,9 @@ public sealed partial class SmpBulkChangeApi(
         try
         {
             using var x509 = X509CertificateLoader.LoadCertificate(der);
-            return null;
+
+            // the loader takes PEM too, but the receivers of the metadata decode it once and expect DER
+            return x509.RawData.AsSpan().SequenceEqual(der) ? null : "not the base64 of a DER certificate";
         }
         catch (CryptographicException ex)
         {

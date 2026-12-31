@@ -379,6 +379,40 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task Exchange_DryRunIsNeverAnImport()
+    {
+        var url = "/exchange/import/xml/v1/" + UserName + "?dry-run";
+        string File(string value) => $"<smp-data version=\"1.0\"><servicegroup ownerid=\"x\"><participant scheme=\"{Participant.Scheme}\" value=\"{value}\"/></servicegroup></smp-data>";
+        foreach (var (suffix, status) in new[] { ("", HttpStatusCode.OK), ("=1", HttpStatusCode.OK), ("=yes", HttpStatusCode.OK), ("=ture", HttpStatusCode.BadRequest) })
+        {
+            await AssertStatusAsync(status, await AsAdminAsync(HttpMethod.Put, url + suffix, File(Participant.Value)));
+            Assert.IsNull(await Host.Get<ServiceGroupManager>().GetAsync(Participant));
+        }
+
+        // it tells what the import would fail at
+        var simple = await StartAsync(new() { ["Smp:IdentifierType"] = "simple" });
+        using var result = await SendAsync(HttpMethod.Put, url, Basic(AdminName), File(new string('x', 200)), host: simple);
+        StringAssert.Contains(await result.Content.ReadAsStringAsync(), "can not be saved");
+    }
+
+    [TestMethod]
+    public async Task Exchange_ImportIsRefusedWhileAnotherRuns()
+    {
+        await using (await Xena.Smp.Data.SmpClusterLock.AcquireAsync(Host.Get<Microsoft.EntityFrameworkCore.IDbContextFactory<Xena.Smp.Data.SmpDbContext>>(), Xena.Smp.Data.SmpClusterLock.ServiceGroupImport))
+        {
+            await AssertStatusAsync(HttpStatusCode.ServiceUnavailable, await AsAdminAsync(HttpMethod.Put, "/exchange/import/xml/v1/" + UserName, "<smp-data version=\"1.0\"/>"));
+        }
+    }
+
+    [TestMethod]
+    public async Task Certificate_EncodedTwiceIsRefused()
+    {
+        await CreateByApiAsync(Participant);
+        var pem = Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes(TestKeys.Rsa.ExportCertificatePem()));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await AsUserAsync(HttpMethod.Put, Path(Participant, Invoice), ServiceMetadataXml(Participant, Invoice, EndpointXml(certificate: pem))));
+    }
+
+    [TestMethod]
     public async Task Redirect_NeedsAUrl()
     {
         await CreateByApiAsync(Participant);

@@ -78,17 +78,16 @@ public sealed class SmpPublicUrl
         return builder.ToString();
     }
 
-    /// <summary>The scheme that the proxy next to this server tells, in lower case, or <c>null</c>.</summary>
-    public static string? GetForwardedScheme(HttpRequest request)
+    /// <summary>
+    /// Whether the proxy next to this server says that the request came by HTTPS. A proxy sends one of the headers and
+    /// may pass the other on from the client, so every one that is there must say so.
+    /// </summary>
+    public static bool IsForwardedHttps(HttpRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (Nearest(request, "X-Forwarded-Proto") is { } scheme)
-        {
-            return scheme.ToLowerInvariant();
-        }
-
         var hops = ParseForwarded(string.Join(',', request.Headers["Forwarded"].Where(v => !string.IsNullOrWhiteSpace(v))));
-        return hops.Count > 0 ? hops[^1].GetValueOrDefault("proto")?.ToLowerInvariant() : null;
+        string?[] schemes = [Nearest(request, "X-Forwarded-Proto"), hops.Count > 0 ? hops[^1].GetValueOrDefault("proto") : null];
+        return schemes.Any(s => s is not null) && schemes.All(s => s is null || s.Equals("https", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string? Nearest(HttpRequest request, string header)

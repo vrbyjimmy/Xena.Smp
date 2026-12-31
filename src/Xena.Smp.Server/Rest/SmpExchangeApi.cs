@@ -215,7 +215,9 @@ public sealed partial class SmpExchangeApi(
         var report = new ImportReport(time);
 
         // one import at a time in the cluster, so that two imports of the same data do not mix
-        await using (await SmpClusterLock.AcquireAsync(contextFactory, SmpClusterLock.ServiceGroupImport, ct))
+        // the others are not queued: each would hold a connection of PgBouncer and its file in memory
+        await using (await SmpClusterLock.TryAcquireAsync(contextFactory, SmpClusterLock.ServiceGroupImport, ct)
+            ?? throw new SmpServiceUnavailableException("Another Service Group import is already running. Please try again later"))
         {
             // a client that goes away does not stop an import halfway
             await ImportCoreAsync(root, overwrite, dryRun, defaultOwner, report, CancellationToken.None);
@@ -296,9 +298,9 @@ public sealed partial class SmpExchangeApi(
             }
 
             // found now, not after the old data is deleted
-            if (FindExtensionError(imported.ServiceGroup.Extensions) is { } extensionError)
+            if ((FindExtensionError(imported.ServiceGroup.Extensions) ?? await serviceGroups.FindErrorAsync(imported.ServiceGroup, ct)) is { } groupError)
             {
-                report.Error(id, "The Service Group can not be saved: " + extensionError);
+                report.Error(id, "The Service Group can not be saved: " + groupError);
             }
 
             foreach (var info in imported.ServiceInformation)

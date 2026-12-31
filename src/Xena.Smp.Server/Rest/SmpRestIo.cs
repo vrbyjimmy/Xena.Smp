@@ -91,13 +91,25 @@ public static class SmpRestIo
     }
 
     /// <summary>
-    /// A boolean query parameter: <c>true</c> or <c>false</c> (any case), else <paramref name="defaultValue"/>.
+    /// A boolean query parameter: <c>true</c>, <c>1</c>, <c>yes</c> or only its name, <c>false</c>, <c>0</c> or <c>no</c>
+    /// (any case); <paramref name="defaultValue"/> when it is not there.
     /// </summary>
+    /// <exception cref="SmpBadRequestException">It has another value: a mistyped <c>dry-run</c> must not import.</exception>
     public static bool GetBoolParameter(HttpContext context, string name, bool defaultValue)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var value = context.Request.Query[name].ToString().Trim();
-        return value.Equals("true", StringComparison.OrdinalIgnoreCase) || (!value.Equals("false", StringComparison.OrdinalIgnoreCase) && defaultValue);
+        if (!context.Request.Query.TryGetValue(name, out var values))
+        {
+            return defaultValue;
+        }
+
+        var value = values.ToString().Trim();
+        return value.ToLowerInvariant() switch
+        {
+            "true" or "1" or "yes" or "" => true,
+            "false" or "0" or "no" => false,
+            _ => throw new SmpBadRequestException($"The query parameter '{name}' must be 'true' or 'false' but is '{value}'"),
+        };
     }
 
     /// <summary>Answers with a status and no body.</summary>

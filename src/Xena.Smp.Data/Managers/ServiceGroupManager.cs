@@ -99,15 +99,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
                 await services.LockForSavingEndpointsAsync(db, cancellationToken);
             }
 
-            db.ServiceGroups.Add(new ServiceGroupRow
-            {
-                ParticipantScheme = participantId.Scheme,
-                ParticipantValue = participantId.Value,
-                Extension = serviceGroup.Extensions.ToJsonString(),
-                CustomProperties = SgCustomPropertyList.ToDatabaseString(customProperties),
-                LastModified = serviceGroup.LastModified,
-                Ownerships = [new OwnershipRow { UserName = ownerId }],
-            });
+            db.ServiceGroups.Add(ToRow(serviceGroup));
             content?.AddTo(db);
             if (content?.BusinessCard is not null)
             {
@@ -521,6 +513,24 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
 
     private static readonly string OutboundId = ParticipantMigrationDirection.Outbound.GetId();
     private static readonly string InProgressId = ParticipantMigrationState.InProgress.GetId();
+
+    /// <summary>Why the service group can not be saved (a value too long), or <c>null</c>; nothing is saved.</summary>
+    public async Task<string?> FindErrorAsync(SmpServiceGroup serviceGroup, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(serviceGroup);
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        return SmpRowChecker.FindError(db, ToRow(serviceGroup));
+    }
+
+    private static ServiceGroupRow ToRow(SmpServiceGroup serviceGroup) => new()
+    {
+        ParticipantScheme = serviceGroup.ParticipantId.Scheme,
+        ParticipantValue = serviceGroup.ParticipantId.Value,
+        Extension = serviceGroup.Extensions.ToJsonString(),
+        CustomProperties = SgCustomPropertyList.ToDatabaseString(serviceGroup.CustomProperties),
+        LastModified = serviceGroup.LastModified,
+        Ownerships = [new OwnershipRow { UserName = serviceGroup.OwnerId }],
+    };
 
     internal static SmpServiceGroup ToDomain(ServiceGroupRow row) => new(
         // a service group without an owner is nobody's; phoss-SMP would hide it

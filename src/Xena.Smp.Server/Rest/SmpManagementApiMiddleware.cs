@@ -121,13 +121,13 @@ public sealed partial class SmpManagementApiMiddleware(
             1 when put => Write("saveServiceGroup", async (c, u) =>
             {
                 var body = await SmpRestIo.ReadXmlAsync(c, _options.Rest.MaxRequestBodySize);
-                var createInSml = !string.Equals(c.Request.Query["create-in-sml"].ToString(), "false", StringComparison.OrdinalIgnoreCase);
+                var createInSml = SmpRestIo.GetBoolParameter(c, "create-in-sml", true);
                 await serviceGroups.SaveServiceGroupAsync(sg, body, createInSml, u, c.RequestAborted);
                 SmpRestIo.WriteStatus(c, StatusCodes.Status200OK);
             }),
             1 when delete => Write("deleteServiceGroup", async (c, u) =>
             {
-                var deleteInSml = !string.Equals(c.Request.Query["delete-in-sml"].ToString(), "false", StringComparison.OrdinalIgnoreCase);
+                var deleteInSml = SmpRestIo.GetBoolParameter(c, "delete-in-sml", true);
                 await serviceGroups.DeleteServiceGroupAsync(sg, deleteInSml, u, c.RequestAborted);
                 SmpRestIo.WriteStatus(c, StatusCodes.Status200OK);
             }),
