@@ -41,6 +41,9 @@ public sealed partial class SmpManagerServices(
     /// <summary>A new context.</summary>
     public Task<SmpDbContext> CreateContextAsync(CancellationToken cancellationToken) => contextFactory.CreateDbContextAsync(cancellationToken);
 
+    // Every transaction is committed with CancellationToken.None: a commit cancelled half way may have happened, and then
+    // the change would be stored but neither told to the listeners (caches) nor audited.
+
     /// <summary>Calls all listeners; the exception of one is logged.</summary>
     public async Task NotifyAsync(Func<ISmpChangeListener, Task> call)
     {

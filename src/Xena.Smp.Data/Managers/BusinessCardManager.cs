@@ -48,7 +48,7 @@ public sealed class BusinessCardManager(SmpManagerServices services)
             created = await db.BusinessEntities.Where(x => x.ParticipantId == pid).ExecuteDeleteAsync(cancellationToken) == 0;
             db.BusinessEntities.AddRange(businessCard.Entities.Select(e => ToRow(pid, e)));
             await db.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -117,7 +117,7 @@ public sealed class BusinessCardManager(SmpManagerServices services)
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             await services.LockServiceGroupAsync(db, participantId, cancellationToken);
             deleted = await db.BusinessEntities.Where(x => x.ParticipantId == pid).ExecuteDeleteAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
         }
 
         if (deleted == 0)

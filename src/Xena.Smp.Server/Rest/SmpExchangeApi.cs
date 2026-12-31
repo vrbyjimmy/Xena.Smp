@@ -156,10 +156,8 @@ public sealed partial class SmpExchangeApi(
         var root = SmpExchangeXml.CreateRoot(SmpVersion);
         foreach (var serviceGroup in sorted)
         {
-            root.Add(SmpExchangeXml.WriteServiceGroup(
-                serviceGroup,
-                await serviceInformation.GetAllOfServiceGroupAsync(serviceGroup.ParticipantId, ct),
-                await redirects.GetAllOfServiceGroupAsync(serviceGroup.ParticipantId, ct)));
+            var (information, itsRedirects) = await serviceInformation.GetAllWithRedirectsAsync(serviceGroup.ParticipantId, ct);
+            root.Add(SmpExchangeXml.WriteServiceGroup(serviceGroup, information, itsRedirects));
         }
 
         if (includeBusinessCards)

@@ -105,7 +105,7 @@ public sealed partial class SmpBulkChangeApi(
         if (text is null)
         {
             // an empty value of a script must not change the endpoints of everyone
-            return body["serviceGroupID"] is null
+            return !body.ContainsKey("serviceGroupID")
                 ? null
                 : throw new SmpBadRequestException("Field 'serviceGroupID' must be a service group ID; leave it out to change all service groups");
         }
@@ -180,7 +180,7 @@ public sealed partial class SmpBulkChangeApi(
 
     private (long, string, Func<CancellationToken, Task<int>>) PrepareCertificate(JsonObject body)
     {
-        if (body["serviceGroupID"] is not null)
+        if (body.ContainsKey("serviceGroupID"))
         {
             throw new SmpBadRequestException("The certificate is changed in all service groups; the field 'serviceGroupID' is not supported");
         }

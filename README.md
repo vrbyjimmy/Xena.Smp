@@ -16,7 +16,7 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 *   **Access Points as records of their own.** An endpoint can reference an Access Point instead of keeping a URL and a certificate itself. A new certificate or URL is then changed once and holds for every participant. This extension comes from the [fork of phoss-SMP](https://github.com/vrbyjimmy/phoss-smp).
 *   **ASP.NET Core Identity** for the users of the administration, with two-factor authentication (TOTP), and tokens for the REST API.
 *   **Several nodes**: any number of servers on one database, with a distributed cache on [FusionCache](https://github.com/ZiggyCreatures/FusionCache) and [Garnet](https://github.com/microsoft/garnet).
-*   **Administration in Vue 3 and TypeScript** (planned).
+*   **Administration in Vue 3 and TypeScript** (planned), served by the same application as the public API: one process, one image.
 
 ## Status
 

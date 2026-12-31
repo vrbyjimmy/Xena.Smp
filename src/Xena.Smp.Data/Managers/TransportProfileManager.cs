@@ -62,7 +62,7 @@ public sealed class TransportProfileManager(SmpManagerServices services)
         }
 
         var deleted = await db.TransportProfiles.Where(x => x.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
-        await transaction.CommitAsync(cancellationToken);
+        await transaction.CommitAsync(CancellationToken.None);
         await services.Auditor.AuditAsync(AuditActionType.Delete, deleted, AuditObjectTypes.TransportProfile, id);
         return deleted;
     }

@@ -114,7 +114,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             }
 
             await db.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -211,7 +211,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             {
                 row.LastModified = services.UtcNow;
                 await db.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
+                await transaction.CommitAsync(CancellationToken.None);
             }
         }
         catch (Exception ex)
@@ -265,7 +265,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
                 row.CustomProperties = value;
                 row.LastModified = services.UtcNow;
                 await db.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
+                await transaction.CommitAsync(CancellationToken.None);
             }
         }
         catch (Exception ex)
@@ -332,7 +332,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
 
             content.AddTo(db);
             await db.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -387,7 +387,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             await db.ServiceGroups.Of(participantId).ExecuteDeleteAsync(cancellationToken);
             cardDeleted = await db.BusinessEntities.Where(x => x.ParticipantId == pid).ExecuteDeleteAsync(cancellationToken) > 0;
             await db.ParticipantMigrations.Where(x => x.ParticipantId == pid).ExecuteDeleteAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {

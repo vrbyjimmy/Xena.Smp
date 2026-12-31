@@ -41,7 +41,7 @@ public sealed class AccessPointManager(SmpManagerServices services, ServiceInfor
         var row = new AccessPointRow { Id = SmpAccessPointHelper.CreateUniqueId(), Name = name, EndpointReference = endpointReference, Certificate = certificate };
         db.AccessPoints.Add(row);
         await db.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+        await transaction.CommitAsync(CancellationToken.None);
         await services.Auditor.AuditAsync(AuditActionType.Create, true, AuditObjectTypes.AccessPoint, row.Id, name, endpointReference);
         return ToDomain(row);
     }
@@ -88,7 +88,7 @@ public sealed class AccessPointManager(SmpManagerServices services, ServiceInfor
             }
 
             await db.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
         }
 
         await services.Auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.AccessPoint, "set-all", id, name, endpointReference);
@@ -110,7 +110,7 @@ public sealed class AccessPointManager(SmpManagerServices services, ServiceInfor
             await using var db = await services.CreateContextAsync(cancellationToken);
             await using var transaction = await BeginChangeAsync(db, cancellationToken);
             deleted = await db.AccessPoints.Where(x => x.Id == id).ExecuteDeleteAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
         }
         catch (Exception ex) when (ex.IsForeignKeyViolation())
         {
@@ -185,6 +185,8 @@ public sealed class AccessPointManager(SmpManagerServices services, ServiceInfor
     /// </summary>
     private async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction> BeginChangeAsync(SmpDbContext db, CancellationToken cancellationToken)
     {
+        // it changes the service groups of all endpoints that use the Access Point
+        db.Database.SetCommandTimeout(0);
         var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await services.LockSharedEndpointDataAsync(db, cancellationToken);
         return transaction;

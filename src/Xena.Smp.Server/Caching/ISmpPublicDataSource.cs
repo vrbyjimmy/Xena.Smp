@@ -22,7 +22,6 @@ public interface ISmpPublicDataSource
 public sealed class SmpPublicDataSource(
     ServiceGroupManager serviceGroups,
     ServiceInformationManager serviceInformation,
-    RedirectManager redirects,
     BusinessCardManager businessCards,
     SettingsManager settings) : ISmpPublicDataSource
 {
@@ -35,8 +34,7 @@ public sealed class SmpPublicDataSource(
             return null;
         }
 
-        var infos = await serviceInformation.GetAllOfServiceGroupAsync(serviceGroup.ParticipantId, cancellationToken);
-        var redirectList = await redirects.GetAllOfServiceGroupAsync(serviceGroup.ParticipantId, cancellationToken);
+        var (infos, redirectList) = await serviceInformation.GetAllWithRedirectsAsync(serviceGroup.ParticipantId, cancellationToken);
         var businessCard = await businessCards.GetAsync(serviceGroup.ParticipantId, cancellationToken);
         return SmpPublicParticipant.Of(serviceGroup, infos, redirectList, businessCard);
     }

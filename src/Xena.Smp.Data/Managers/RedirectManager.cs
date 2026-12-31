@@ -57,7 +57,7 @@ public sealed class RedirectManager(SmpManagerServices services)
                 serviceInformationDeleted = await db.ServiceMetadata.Of(redirect.ParticipantId).Of(redirect.DocumentTypeId).ExecuteDeleteAsync(cancellationToken) > 0;
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -136,7 +136,7 @@ public sealed class RedirectManager(SmpManagerServices services)
             await services.TouchServiceGroupAsync(db, participantId, cancellationToken);
         }
 
-        await transaction.CommitAsync(cancellationToken);
+        await transaction.CommitAsync(CancellationToken.None);
         var id = participantId.UriEncoded + "-" + documentTypeId.UriEncoded;
         await (deleted
             ? services.Auditor.AuditAsync(AuditActionType.Delete, true, AuditObjectTypes.Redirect, id)
@@ -223,7 +223,7 @@ public sealed class RedirectManager(SmpManagerServices services)
         return await db.Redirects.LongCountAsync(cancellationToken);
     }
 
-    private static SmpRedirect ToDomain(RedirectRow row) => new(
+    internal static SmpRedirect ToDomain(RedirectRow row) => new(
         new ParticipantIdentifier(row.ParticipantScheme, row.ParticipantValue),
         new DocumentTypeIdentifier(row.DocumentTypeScheme, row.DocumentTypeValue),
         row.RedirectionUrl,

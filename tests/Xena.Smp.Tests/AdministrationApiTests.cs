@@ -401,7 +401,7 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
     [TestMethod]
     public async Task BulkChange_RefusesAnUnclearServiceGroup()
     {
-        foreach (var id in new[] { "\"\"", "\" \"", "5" })
+        foreach (var id in new[] { "\"\"", "\" \"", "5", "null" })
         {
             var body = $$"""{"serviceGroupID":{{id}},"oldURL":"https://ap.example.org/as4","newURL":"https://new.example.org"}""";
             await AssertStatusAsync(HttpStatusCode.BadRequest, await AsAdminAsync(HttpMethod.Post, "/endpoints/url/bulk-change", body, "application/json"));

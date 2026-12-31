@@ -106,7 +106,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
                 redirectDeleted = await db.Redirects.Of(participantId).Of(documentTypeId).ExecuteDeleteAsync(cancellationToken) > 0;
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -154,7 +154,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
             await services.TouchServiceGroupAsync(db, participantId, cancellationToken);
         }
 
-        await transaction.CommitAsync(cancellationToken);
+        await transaction.CommitAsync(CancellationToken.None);
         var id = participantId.UriEncoded + "-" + documentTypeId.UriEncoded;
         if (!deleted)
         {
@@ -184,7 +184,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         }
 
         var count = await db.ServiceMetadata.Of(participantId).ExecuteDeleteAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+        await transaction.CommitAsync(CancellationToken.None);
         await services.Auditor.AuditAsync(AuditActionType.Delete, true, AuditObjectTypes.ServiceInformation, participantId.UriEncoded, count);
         foreach (var documentType in documentTypes)
         {
@@ -214,7 +214,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
             await services.TouchServiceGroupAsync(db, participantId, cancellationToken);
         }
 
-        await transaction.CommitAsync(cancellationToken);
+        await transaction.CommitAsync(CancellationToken.None);
         await services.Auditor.AuditAsync(
             AuditActionType.Delete, deleted, AuditObjectTypes.ServiceInformation, participantId.UriEncoded, documentTypeId.UriEncoded, processId.UriEncoded);
         if (deleted)
@@ -244,6 +244,20 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         await using var db = await services.CreateContextAsync(cancellationToken);
         var rows = await Load(WithEndpoints(db.ServiceMetadata).Of(participantId)).OrderBy(x => x.DocumentTypeScheme).ThenBy(x => x.DocumentTypeValue).ToListAsync(cancellationToken);
         return rows.ConvertAll(ToDomain);
+    }
+
+    /// <summary>
+    /// The service information and the redirects of a service group at one moment: a document type that changes from one
+    /// to the other meanwhile is in exactly one of them.
+    /// </summary>
+    public async Task<(IReadOnlyList<SmpServiceInformation> ServiceInformation, IReadOnlyList<SmpRedirect> Redirects)> GetAllWithRedirectsAsync(
+        ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, cancellationToken);
+        var information = await Load(WithEndpoints(db.ServiceMetadata).Of(participantId)).OrderBy(x => x.DocumentTypeScheme).ThenBy(x => x.DocumentTypeValue).ToListAsync(cancellationToken);
+        var redirects = await db.Redirects.AsNoTracking().Of(participantId).OrderBy(x => x.DocumentTypeScheme).ThenBy(x => x.DocumentTypeValue).ToListAsync(cancellationToken);
+        return (information.ConvertAll(ToDomain), redirects.ConvertAll(RedirectManager.ToDomain));
     }
 
     /// <summary>All document types of a service group that have service information.</summary>
@@ -521,7 +535,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             await services.LockSharedEndpointDataAsync(db, cancellationToken);
             changed = await update(db, cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
         }
 
         await services.Auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.ServiceInformation, [action, .. details, changed]);
