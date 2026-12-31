@@ -82,6 +82,6 @@ public static partial class SmpAccessPointHelper
         return name.Length == 0 ? null : name;
     }
 
-    [GeneratedRegex("^[a-zA-Z0-9][a-zA-Z0-9._\\-]*$")]
+    [GeneratedRegex("^[a-zA-Z0-9][a-zA-Z0-9._\\-]*\\z")]
     private static partial Regex NameRegex();
 }

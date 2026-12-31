@@ -37,6 +37,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         {
             await using var db = await services.CreateContextAsync(cancellationToken);
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await services.LockForSavingEndpointsAsync(db, cancellationToken);
             await services.TouchExistingServiceGroupAsync(db, participantId, cancellationToken);
             created = await db.ServiceMetadata.Of(participantId).Of(serviceInformation.DocumentTypeId).ExecuteDeleteAsync(cancellationToken) == 0;
             db.ServiceMetadata.Add(ToRow(serviceInformation));
@@ -51,9 +52,12 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
                 throw;
             }
 
-            throw ex.IsForeignKeyViolation()
-                ? new SmpNotFoundException("An Access Point referenced by an endpoint does not exist")
-                : new SmpInternalErrorException($"Failed to save the service information '{serviceInformation.Id}'", ex);
+            throw ex switch
+            {
+                _ when ex.IsForeignKeyViolation() => new SmpNotFoundException("An Access Point referenced by an endpoint does not exist"),
+                _ when ex.IsInvalidValue() => new SmpBadRequestException("A value of the service information is too long or has an invalid character", ex),
+                _ => new SmpInternalErrorException($"Failed to save the service information '{serviceInformation.Id}'", ex),
+            };
         }
 
         object?[] details =
@@ -73,6 +77,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await services.LockServiceGroupAsync(db, participantId, cancellationToken);
         var deleted = await db.ServiceMetadata.Of(participantId).Of(documentTypeId).ExecuteDeleteAsync(cancellationToken) > 0;
         if (deleted)
         {
@@ -128,6 +133,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await services.LockServiceGroupAsync(db, participantId, cancellationToken);
         var deleted = await db.Processes
             .Where(x => x.ParticipantScheme == participantId.Scheme && x.ParticipantValue == participantId.Value &&
                         x.DocumentTypeScheme == documentTypeId.Scheme && x.DocumentTypeValue == documentTypeId.Value &&
@@ -158,7 +164,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         }
 
         await using var db = await services.CreateContextAsync(cancellationToken);
-        var row = await Load(db.ServiceMetadata.Of(participantId).Of(documentTypeId)).SingleOrDefaultAsync(cancellationToken);
+        var row = await Load(WithEndpoints(db.ServiceMetadata).Of(participantId).Of(documentTypeId)).SingleOrDefaultAsync(cancellationToken);
         return row is null ? null : ToDomain(row);
     }
 
@@ -166,7 +172,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     public async Task<IReadOnlyList<SmpServiceInformation>> GetAllOfServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
-        var rows = await Load(db.ServiceMetadata.Of(participantId)).OrderBy(x => x.DocumentTypeScheme).ThenBy(x => x.DocumentTypeValue).ToListAsync(cancellationToken);
+        var rows = await Load(WithEndpoints(db.ServiceMetadata).Of(participantId)).OrderBy(x => x.DocumentTypeScheme).ThenBy(x => x.DocumentTypeValue).ToListAsync(cancellationToken);
         return rows.ConvertAll(ToDomain);
     }
 
@@ -174,7 +180,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     public async Task<IReadOnlyList<DocumentTypeIdentifier>> GetDocumentTypesOfServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
-        return await db.ServiceMetadata.Of(participantId).OrderBy(x => x.DocumentTypeScheme).ThenBy(x => x.DocumentTypeValue)
+        return await WithEndpoints(db.ServiceMetadata).Of(participantId).OrderBy(x => x.DocumentTypeScheme).ThenBy(x => x.DocumentTypeValue)
             .Select(x => new DocumentTypeIdentifier(x.DocumentTypeScheme, x.DocumentTypeValue)).ToListAsync(cancellationToken);
     }
 
@@ -182,7 +188,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     public async Task<PagedResult<SmpServiceInformation>> GetPageAsync(PagingSpec paging, string? searchText = null, CancellationToken cancellationToken = default)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
-        IQueryable<ServiceMetadataRow> query = db.ServiceMetadata;
+        var query = WithEndpoints(db.ServiceMetadata);
         if (QueryHelper.ContainsPattern(searchText) is { } pattern)
         {
             query = query.Where(x =>
@@ -211,7 +217,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     public async Task<long> GetCountAsync(CancellationToken cancellationToken = default)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
-        return await db.ServiceMetadata.LongCountAsync(cancellationToken);
+        return await WithEndpoints(db.ServiceMetadata).LongCountAsync(cancellationToken);
     }
 
     /// <summary>The number of endpoints.</summary>
@@ -420,14 +426,18 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
 
     /// <summary>
     /// Sets the last modification of the service groups of the endpoints, then runs the update. The order matters: the
-    /// update may take the endpoints out of the query, and the touched rows are locked first as in every other change.
+    /// update may take the endpoints out of the query, and the service groups are locked first as in every other change.
+    /// The caller holds <see cref="SmpManagerServices.LockSharedEndpointDataAsync"/>, so no endpoint comes in between.
     /// </summary>
     internal async Task<int> UpdateAndTouchAsync(SmpDbContext db, IQueryable<EndpointRow> endpoints, Func<IQueryable<EndpointRow>, Task<int>> update, CancellationToken cancellationToken)
     {
+        var serviceGroups = db.ServiceGroups
+            .Where(g => endpoints.Any(x => x.ParticipantScheme == g.ParticipantScheme && x.ParticipantValue == g.ParticipantValue));
+
+        // locks them; the time is taken after that, so that it never goes back
+        await serviceGroups.ExecuteUpdateAsync(s => s.SetProperty(g => g.LastModified, g => g.LastModified), cancellationToken);
         var now = services.UtcNow;
-        await db.ServiceGroups
-            .Where(g => endpoints.Any(x => x.ParticipantScheme == g.ParticipantScheme && x.ParticipantValue == g.ParticipantValue))
-            .ExecuteUpdateAsync(s => s.SetProperty(g => g.LastModified, now), cancellationToken);
+        await serviceGroups.ExecuteUpdateAsync(s => s.SetProperty(g => g.LastModified, now), cancellationToken);
         return await update(endpoints);
     }
 
@@ -437,6 +447,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         await using (var db = await services.CreateContextAsync(cancellationToken))
         {
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await services.LockSharedEndpointDataAsync(db, cancellationToken);
             changed = await update(db, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
@@ -468,8 +479,16 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     private static IQueryable<EndpointRow> InServiceGroup(IQueryable<EndpointRow> query, ParticipantIdentifier? participantId)
         => participantId is null ? query : query.Of(participantId);
 
+    /// <summary>
+    /// Only what has an endpoint: a service information without any is as good as none, as in phoss-SMP, whose joins
+    /// leave it out. It stays when its last process is deleted.
+    /// </summary>
+    private static IQueryable<ServiceMetadataRow> WithEndpoints(IQueryable<ServiceMetadataRow> query)
+        => query.Where(x => x.Processes.Any(p => p.Endpoints.Any()));
+
+    // one statement: several would see the changes made between them
     private static IQueryable<ServiceMetadataRow> Load(IQueryable<ServiceMetadataRow> query)
-        => query.AsNoTracking().Include(x => x.Processes).ThenInclude(p => p.Endpoints).ThenInclude(e => e.AccessPoint).AsSplitQuery();
+        => query.AsNoTracking().Include(x => x.Processes).ThenInclude(p => p.Endpoints).ThenInclude(e => e.AccessPoint).AsSingleQuery();
 
     private static void CheckUrl(string url)
     {
@@ -518,6 +537,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         new ParticipantIdentifier(row.ParticipantScheme, row.ParticipantValue),
         new DocumentTypeIdentifier(row.DocumentTypeScheme, row.DocumentTypeValue),
         row.Processes
+            .Where(p => p.Endpoints.Count > 0)
             .OrderBy(p => p.ProcessScheme, StringComparer.Ordinal).ThenBy(p => p.ProcessValue, StringComparer.Ordinal)
             .Select(p => new SmpProcess(
                 new ProcessIdentifier(p.ProcessScheme, p.ProcessValue),

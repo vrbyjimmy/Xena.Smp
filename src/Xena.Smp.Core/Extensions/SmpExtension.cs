@@ -122,7 +122,7 @@ public sealed class SmpExtension : IEquatable<SmpExtension>
 
         try
         {
-            return XDocument.Parse(xml, LoadOptions.None).Root;
+            return XDocument.Parse(xml, LoadOptions.PreserveWhitespace).Root;
         }
         catch (XmlException)
         {

@@ -53,7 +53,7 @@ public sealed record SmpBusinessCardContact(string Id, string? Type, string? Nam
 public sealed class SmpBusinessCardEntity
 {
     /// <summary>Creates an entity.</summary>
-    public SmpBusinessCardEntity(string? id = null) => Id = string.IsNullOrEmpty(id) ? Guid.NewGuid().ToString() : id;
+    public SmpBusinessCardEntity(string? id = null) => Id = string.IsNullOrEmpty(id) ? CreateOrderedId() : id;
 
     /// <summary>The unique ID.</summary>
     public string Id { get; }
@@ -87,6 +87,22 @@ public sealed class SmpBusinessCardEntity
 
     /// <summary>The JSON array of all names.</summary>
     public JsonArray NamesToJson() => new([.. Names.Select(n => (JsonNode)n.ToJson())]);
+
+    private static long _lastId;
+
+    // entities are read in the order of their IDs, so IDs made one after the other must ascend, within a millisecond too
+    private static string CreateOrderedId()
+    {
+        long last, next;
+        do
+        {
+            last = Interlocked.Read(ref _lastId);
+            next = Math.Max(last + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        }
+        while (Interlocked.CompareExchange(ref _lastId, next, last) != last);
+
+        return Guid.CreateVersion7(DateTimeOffset.FromUnixTimeMilliseconds(next)).ToString();
+    }
 }
 
 /// <summary>The business card of a service group: the data published to the Peppol Directory.</summary>

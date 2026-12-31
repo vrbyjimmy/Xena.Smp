@@ -104,6 +104,8 @@ internal sealed class TestHook : IRegistrationHook
 
     public bool Fail { get; set; }
 
+    public Exception? UndoFailure { get; set; }
+
     /// <summary>Runs inside the registration, e.g. to let the database fail after it.</summary>
     public Func<Task>? DuringCall { get; set; }
 
@@ -132,7 +134,7 @@ internal sealed class TestHook : IRegistrationHook
     private Task UndoAsync(string call, ParticipantIdentifier participantId)
     {
         Calls.Add(call + " " + participantId);
-        return Task.CompletedTask;
+        return UndoFailure is null ? Task.CompletedTask : Task.FromException(UndoFailure);
     }
 }
 

@@ -23,7 +23,9 @@ public static class SmpJson
     /// <summary>Writes a node compactly.</summary>
     public static string Write(JsonNode node) => node.ToJsonString(Options);
 
-    /// <summary>Parses JSON text, returning <c>null</c> on empty or invalid input.</summary>
+    private static readonly JsonDocumentOptions ParseOptions = new() { AllowDuplicateProperties = false };
+
+    /// <summary>Parses JSON text, returning <c>null</c> on empty or invalid input; an object naming a member twice is invalid.</summary>
     public static JsonNode? TryParse(string? json)
     {
         if (string.IsNullOrWhiteSpace(json))
@@ -33,7 +35,7 @@ public static class SmpJson
 
         try
         {
-            return JsonNode.Parse(json);
+            return JsonNode.Parse(json, documentOptions: ParseOptions);
         }
         catch (JsonException)
         {

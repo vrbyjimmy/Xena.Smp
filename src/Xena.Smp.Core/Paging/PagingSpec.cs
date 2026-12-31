@@ -18,7 +18,7 @@ public sealed record PagingSpec(int Skip, int Take, string? SortColumn = null, b
 
     /// <summary>The page of the zero-based index.</summary>
     public static PagingSpec OfPage(int pageIndex, int pageSize, string? sortColumn = null, bool descending = false)
-        => new(Math.Max(0, pageIndex) * pageSize, pageSize, sortColumn, descending);
+        => new((int)Math.Clamp((long)pageIndex * pageSize, 0, int.MaxValue), pageSize, sortColumn, descending);
 }
 
 /// <summary>A page of results with the total count of all matching rows.</summary>

@@ -189,4 +189,17 @@ public sealed class MiscManagerTests : DatabaseTestBase
         await db.Users.ExecuteDeleteAsync();
         Assert.AreEqual(0, await db.ApiTokens.CountAsync());
     }
+
+    [TestMethod]
+    public async Task BusinessCard_KeepsTheOrderOfItsEntities_AndTheLastModificationOfTheMetadata()
+    {
+        await ServiceGroups.CreateAsync(Owner, P1);
+        var created = Db.Clock.Now;
+        Db.Clock.Advance();
+        var names = Enumerable.Range(0, 20).Select(i => "n" + i).ToArray();
+        await Cards.CreateOrUpdateAsync(Card(P1, names));
+        CollectionAssert.AreEqual(names, (await Cards.GetAsync(P1))!.Entities.Select(e => e.Names[0].Name).ToArray());
+        await Cards.DeleteAsync(P1);
+        Assert.AreEqual(created, await GetLastModifiedAsync(P1));
+    }
 }

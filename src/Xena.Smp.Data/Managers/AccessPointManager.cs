@@ -29,7 +29,7 @@ public sealed class AccessPointManager(SmpManagerServices services, ServiceInfor
     {
         Check(name, endpointReference);
         await using var db = await services.CreateContextAsync(cancellationToken);
-        await using var transaction = await BeginNameChangeAsync(db, cancellationToken);
+        await using var transaction = await BeginChangeAsync(db, cancellationToken);
         if (await FindByNameAsync(db, name, cancellationToken) is not null)
         {
             await services.Auditor.AuditAsync(AuditActionType.Create, false, AuditObjectTypes.AccessPoint, "name-already-in-use", name);
@@ -54,7 +54,7 @@ public sealed class AccessPointManager(SmpManagerServices services, ServiceInfor
         bool dataChanged;
         await using (var db = await services.CreateContextAsync(cancellationToken))
         {
-            await using var transaction = await BeginNameChangeAsync(db, cancellationToken);
+            await using var transaction = await BeginChangeAsync(db, cancellationToken);
             var row = await db.AccessPoints.SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
             if (row is null)
             {
@@ -104,7 +104,9 @@ public sealed class AccessPointManager(SmpManagerServices services, ServiceInfor
         try
         {
             await using var db = await services.CreateContextAsync(cancellationToken);
+            await using var transaction = await BeginChangeAsync(db, cancellationToken);
             deleted = await db.AccessPoints.Where(x => x.Id == id).ExecuteDeleteAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
         }
         catch (Exception ex) when (ex.IsForeignKeyViolation())
         {
@@ -174,13 +176,13 @@ public sealed class AccessPointManager(SmpManagerServices services, ServiceInfor
     }
 
     /// <summary>
-    /// Starts a transaction in which no other one can take a name: the unique index of phoss-SMP tells upper and lower
+    /// Starts a transaction in which no other one changes an Access Point. A name needs it: the unique index of phoss-SMP tells upper and lower
     /// case apart, the names must not.
     /// </summary>
-    private static async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction> BeginNameChangeAsync(SmpDbContext db, CancellationToken cancellationToken)
+    private async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction> BeginChangeAsync(SmpDbContext db, CancellationToken cancellationToken)
     {
         var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE smp_access_point IN SHARE ROW EXCLUSIVE MODE", cancellationToken);
+        await services.LockSharedEndpointDataAsync(db, cancellationToken);
         return transaction;
     }
 

@@ -49,6 +49,9 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
 
             if (createInSml)
             {
+                // from here on nothing may be cancelled: the SML and the database have to agree
+                cancellationToken.ThrowIfCancellationRequested();
+                cancellationToken = CancellationToken.None;
                 await services.RegistrationHook.CreateServiceGroupAsync(participantId, cancellationToken);
                 registered = true;
             }
@@ -81,6 +84,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             {
                 RegistrationHookException => new SmpSmlException($"Failed to create '{participantId.UriEncoded}' in SML", ex),
                 DbUpdateException update when update.IsUniqueViolation() => AlreadyExists(participantId),
+                _ when ex.IsInvalidValue() => new SmpBadRequestException("A value of the service group is too long or has an invalid character", ex),
                 _ => new SmpInternalErrorException($"Error creating ServiceGroup '{participantId.UriEncoded}'", ex),
             };
         }
@@ -104,6 +108,8 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
         try
         {
             await using var db = await services.CreateContextAsync(cancellationToken);
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await services.LockServiceGroupAsync(db, participantId, cancellationToken);
             var row = await db.ServiceGroups.Of(participantId).Include(x => x.Ownerships).SingleOrDefaultAsync(cancellationToken)
                 ?? throw NotFound(participantId);
             if (row.Ownerships.Count != 1 || row.Ownerships[0].UserName != newOwnerId)
@@ -136,6 +142,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             {
                 row.LastModified = services.UtcNow;
                 await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
             }
         }
         catch (Exception ex)
@@ -175,6 +182,9 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             await services.TouchExistingServiceGroupAsync(db, participantId, cancellationToken);
             if (deleteInSml)
             {
+                // from here on nothing may be cancelled: the SML and the database have to agree
+                cancellationToken.ThrowIfCancellationRequested();
+                cancellationToken = CancellationToken.None;
                 await services.RegistrationHook.DeleteServiceGroupAsync(participantId, cancellationToken);
                 unregistered = true;
             }
@@ -332,7 +342,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
         {
             await undo();
         }
-        catch (RegistrationHookException ex)
+        catch (Exception ex)
         {
             LogUndoFailed(services.Logger, ex, participantId.UriEncoded);
         }

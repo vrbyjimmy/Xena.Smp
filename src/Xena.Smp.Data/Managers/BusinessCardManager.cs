@@ -44,8 +44,12 @@ public sealed class BusinessCardManager(SmpManagerServices services)
             await using var db = await services.CreateContextAsync(cancellationToken);
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
-            // the lock of the service group keeps two changes of one card apart
-            await services.TouchExistingServiceGroupAsync(db, businessCard.ParticipantId, cancellationToken);
+            // the lock keeps two changes of one card apart; the last modification is that of the metadata, not of the card
+            if (!await services.LockServiceGroupAsync(db, businessCard.ParticipantId, cancellationToken))
+            {
+                throw new SmpNotFoundException($"The service group with ID {businessCard.Id} does not exist!");
+            }
+
             var pid = businessCard.Id;
             created = await db.BusinessEntities.Where(x => x.ParticipantId == pid).ExecuteDeleteAsync(cancellationToken) == 0;
             db.BusinessEntities.AddRange(businessCard.Entities.Select(e => ToRow(pid, e)));
@@ -58,6 +62,11 @@ public sealed class BusinessCardManager(SmpManagerServices services)
             if (ex is SmpServerException or OperationCanceledException)
             {
                 throw;
+            }
+
+            if (ex.IsInvalidValue())
+            {
+                throw new SmpBadRequestException("A value of the business card is too long or has an invalid character", ex);
             }
 
             throw new SmpInternalErrorException($"Failed to save the business card '{businessCard.Id}'", ex);
@@ -77,7 +86,10 @@ public sealed class BusinessCardManager(SmpManagerServices services)
         int deleted;
         await using (var db = await services.CreateContextAsync(cancellationToken))
         {
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await services.LockServiceGroupAsync(db, participantId, cancellationToken);
             deleted = await db.BusinessEntities.Where(x => x.ParticipantId == pid).ExecuteDeleteAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
         }
 
         if (deleted == 0)

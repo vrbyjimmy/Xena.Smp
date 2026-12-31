@@ -146,4 +146,28 @@ public sealed class ServiceGroupManagerTests : DatabaseTestBase
             },
             await Db.GetAuditAsync());
     }
+
+    [TestMethod]
+    public async Task CallToTheSml_IsNotCancelledHalfway()
+    {
+        using var cancellation = new CancellationTokenSource();
+        Db.Hook.DuringCall = cancellation.CancelAsync;
+        await ServiceGroups.CreateAsync(Owner, P1, createInSml: true, cancellationToken: cancellation.Token);
+        Assert.IsTrue(await ServiceGroups.ContainsAsync(P1));
+
+        using var second = new CancellationTokenSource();
+        Db.Hook.DuringCall = second.CancelAsync;
+        await ServiceGroups.DeleteAsync(P1, deleteInSml: true, second.Token);
+        Assert.IsFalse(await ServiceGroups.ContainsAsync(P1));
+        CollectionAssert.AreEqual(new[] { $"create {P1}", $"delete {P1}" }, Db.Hook.Calls);
+    }
+
+    [TestMethod]
+    public async Task Create_UndoFailsToo_KeepsTheFirstErrorAndTheAudit()
+    {
+        Db.Hook.DuringCall = () => ServiceGroups.CreateAsync("other", P1);
+        Db.Hook.UndoFailure = new HttpRequestException("no connection");
+        await Assert.ThrowsExactlyAsync<SmpConflictException>(() => ServiceGroups.CreateAsync(Owner, P1, createInSml: true));
+        Assert.StartsWith("!create", (await Db.GetAuditAsync())[^1]);
+    }
 }

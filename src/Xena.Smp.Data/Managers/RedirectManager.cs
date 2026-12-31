@@ -63,6 +63,11 @@ public sealed class RedirectManager(SmpManagerServices services)
                 throw;
             }
 
+            if (ex.IsInvalidValue())
+            {
+                throw new SmpBadRequestException("A value of the redirect is too long or has an invalid character", ex);
+            }
+
             throw new SmpInternalErrorException($"Failed to save the redirect '{redirect.Id}'", ex);
         }
 
@@ -83,6 +88,7 @@ public sealed class RedirectManager(SmpManagerServices services)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await services.LockServiceGroupAsync(db, participantId, cancellationToken);
         var deleted = await db.Redirects.Of(participantId).Of(documentTypeId).ExecuteDeleteAsync(cancellationToken) > 0;
         if (deleted)
         {

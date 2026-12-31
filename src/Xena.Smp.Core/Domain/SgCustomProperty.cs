@@ -99,7 +99,7 @@ public sealed partial record SgCustomProperty
         return new SgCustomProperty(type, SmpJson.GetString(json, "name") ?? string.Empty, SmpJson.GetString(json, "value") ?? string.Empty);
     }
 
-    [GeneratedRegex("^[a-zA-Z0-9\\.\\-_]{1,256}$")]
+    [GeneratedRegex("^[a-zA-Z0-9\\.\\-_]{1,256}\\z")]
     private static partial Regex NameRegex();
 }
 

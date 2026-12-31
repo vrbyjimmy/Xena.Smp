@@ -21,6 +21,9 @@ public sealed partial class SmpManagerServices(
     IEnumerable<ISmpChangeListener> listeners,
     ILogger<SmpManagerServices> logger)
 {
+    /// <summary>The key of the advisory lock of the endpoint data ("XenaSmp1").</summary>
+    private const long EndpointDataLock = 0x58656E61536D7031;
+
     private readonly ISmpChangeListener[] _listeners = [.. listeners];
 
     /// <summary>The audit trail.</summary>
@@ -55,14 +58,45 @@ public sealed partial class SmpManagerServices(
     }
 
     /// <summary>
-    /// Sets the last modification of a service group. The update also locks its row, so that changes of one service
-    /// group wait for each other. Returns whether the service group exists.
+    /// Locks a service group until the end of the transaction. Every change of a service group or of anything below it
+    /// does this before it changes a row, so that such changes wait for each other and never deadlock. Returns whether
+    /// the service group exists.
+    /// </summary>
+    public async Task<bool> LockServiceGroupAsync(SmpDbContext db, ParticipantIdentifier participantId, CancellationToken cancellationToken)
+        => (await db.Database.SqlQuery<int>(
+            $"""
+            SELECT 1 AS "Value" FROM smp_service_group
+            WHERE businessidentifierscheme = {participantId.Scheme} AND businessidentifier = {participantId.Value} FOR UPDATE
+            """).ToListAsync(cancellationToken)).Count > 0;
+
+    /// <summary>
+    /// Locks out <see cref="LockSharedEndpointDataAsync"/> until the end of the transaction. For what saves endpoints;
+    /// taken before the lock of the service group.
+    /// </summary>
+    public Task LockForSavingEndpointsAsync(SmpDbContext db, CancellationToken cancellationToken)
+        => db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock_shared({EndpointDataLock})", cancellationToken);
+
+    /// <summary>
+    /// Makes this the only transaction that changes data shared by endpoints of many service groups (Access Points, bulk
+    /// changes, transport profiles), with no endpoint being saved meanwhile. Taken before any other lock.
+    /// </summary>
+    public Task LockSharedEndpointDataAsync(SmpDbContext db, CancellationToken cancellationToken)
+        => db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({EndpointDataLock})", cancellationToken);
+
+    /// <summary>
+    /// Locks a service group and sets its last modification. The time is taken after the lock, so that it never goes
+    /// back. Returns whether the service group exists.
     /// </summary>
     public async Task<bool> TouchServiceGroupAsync(SmpDbContext db, ParticipantIdentifier participantId, CancellationToken cancellationToken)
     {
+        if (!await LockServiceGroupAsync(db, participantId, cancellationToken))
+        {
+            return false;
+        }
+
         var now = UtcNow;
-        return await db.ServiceGroups.Of(participantId)
-            .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastModified, now), cancellationToken) > 0;
+        await db.ServiceGroups.Of(participantId).ExecuteUpdateAsync(s => s.SetProperty(x => x.LastModified, now), cancellationToken);
+        return true;
     }
 
     /// <summary>As <see cref="TouchServiceGroupAsync"/>, throwing when the service group does not exist.</summary>
@@ -101,6 +135,10 @@ internal static class QueryHelper
 
     public static bool IsUniqueViolation(this DbUpdateException ex)
         => ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
+
+    /// <summary>Whether a value is too long for its column or has a character PostgreSQL can not hold (NUL).</summary>
+    public static bool IsInvalidValue(this Exception ex)
+        => (ex as PostgresException ?? ex.InnerException as PostgresException) is { SqlState: PostgresErrorCodes.StringDataRightTruncation or PostgresErrorCodes.CharacterNotInRepertoire };
 
     public static bool IsForeignKeyViolation(this Exception ex)
         => (ex as PostgresException ?? ex.InnerException as PostgresException) is { SqlState: PostgresErrorCodes.ForeignKeyViolation or PostgresErrorCodes.RestrictViolation };

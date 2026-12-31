@@ -77,6 +77,7 @@ public sealed class AccessPointManagerTests : DatabaseTestBase
     [DataRow("-main")]
     [DataRow("my ap")]
     [DataRow("a/b")]
+    [DataRow("main\n")]
     public async Task Name_Invalid_IsRefused(string name)
         => await Assert.ThrowsExactlyAsync<SmpBadRequestException>(() => AccessPoints.CreateAsync(name, null, null));
 

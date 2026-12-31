@@ -52,6 +52,8 @@ public sealed class TransportProfileManager(SmpManagerServices services)
     public async Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await services.LockSharedEndpointDataAsync(db, cancellationToken);
         if (await db.Endpoints.AnyAsync(x => x.TransportProfile == id, cancellationToken))
         {
             await services.Auditor.AuditAsync(AuditActionType.Delete, false, AuditObjectTypes.TransportProfile, id, "in-use");
@@ -59,6 +61,7 @@ public sealed class TransportProfileManager(SmpManagerServices services)
         }
 
         var deleted = await db.TransportProfiles.Where(x => x.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
+        await transaction.CommitAsync(cancellationToken);
         await services.Auditor.AuditAsync(AuditActionType.Delete, deleted, AuditObjectTypes.TransportProfile, id);
         return deleted;
     }
