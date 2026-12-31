@@ -5,9 +5,7 @@
 
 using System.Globalization;
 using System.Xml.Linq;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using Xena.Smp.Data;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Domain;
 using Xena.Smp.Identifiers;
@@ -29,7 +27,6 @@ public sealed class SmpServiceGroupApi(
     BusinessCardManager businessCards,
     AccessPointManager accessPoints,
     SmpPublicDataCache cache,
-    IDbContextFactory<SmpDbContext> contextFactory,
     IOptions<SmpServerOptions> options)
 {
     private readonly SmpServerOptions _options = options.Value;
@@ -183,10 +180,6 @@ public sealed class SmpServiceGroupApi(
         }
 
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
-
-        // the save and the delete of the other kind are two steps: one PUT of the document type at a time
-        await using var metadataLock = await SmpClusterLock.AcquireAsync(
-            contextFactory, SmpClusterLock.ServiceMetadata(pathId.UriEncoded, pathDocumentTypeIdentifier.UriEncoded), cancellationToken);
         if (payload.Redirect is { } redirect)
         {
             if (string.IsNullOrWhiteSpace(redirect.Href))
@@ -194,13 +187,12 @@ public sealed class SmpServiceGroupApi(
                 throw new SmpBadRequestException("Save Service Metadata was called with a Redirect without a target URL");
             }
 
+            // a document type has either endpoints or a redirect: the one saved replaces the other in one transaction
+            // (phoss-SMP keeps both and answers the redirect, so that new endpoints would never be published)
             await redirects.CreateOrUpdateAsync(
                 new SmpRedirect(pathId, pathDocumentTypeIdentifier, redirect.Href.Trim(), redirect.CertificateUid, redirect.Certificate, redirect.Extension),
+                replaceServiceInformation: true,
                 cancellationToken);
-
-            // a document type has either endpoints or a redirect: the one saved replaces the other (phoss-SMP keeps both
-            // and answers the redirect, so that new endpoints would never be published)
-            await serviceInformation.DeleteAsync(pathId, pathDocumentTypeIdentifier, cancellationToken);
             return;
         }
 
@@ -236,8 +228,7 @@ public sealed class SmpServiceGroupApi(
             processes.Add(new SmpProcess(processId, endpoints, process.Extension));
         }
 
-        await serviceInformation.MergeAsync(new SmpServiceInformation(pathId, pathDocumentTypeIdentifier, processes, payload.Extension), cancellationToken);
-        await redirects.DeleteAsync(pathId, pathDocumentTypeIdentifier, cancellationToken);
+        await serviceInformation.MergeAsync(new SmpServiceInformation(pathId, pathDocumentTypeIdentifier, processes, payload.Extension), replaceRedirect: true, cancellationToken);
     }
 
     /// <summary>
@@ -264,8 +255,6 @@ public sealed class SmpServiceGroupApi(
 
         await VerifyOwnershipAsync(pathId, user, cancellationToken);
         var endpoint = await CreateEndpointAsync(payload, cancellationToken);
-        await using var metadataLock = await SmpClusterLock.AcquireAsync(
-            contextFactory, SmpClusterLock.ServiceMetadata(pathId.UriEncoded, documentTypeId.UriEncoded), cancellationToken);
         await serviceInformation.UpdateAsync(
             pathId,
             documentTypeId,
@@ -288,10 +277,8 @@ public sealed class SmpServiceGroupApi(
                 process.CreateOrUpdateEndpoint(endpoint);
                 return info;
             },
+            replaceRedirect: true,
             cancellationToken);
-
-        // endpoints replace a redirect of the document type (see SaveServiceMetadataAsync)
-        await redirects.DeleteAsync(pathId, documentTypeId, cancellationToken);
     }
 
     /// <summary>

@@ -29,9 +29,16 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     /// </summary>
     /// <exception cref="SmpNotFoundException">The service group or a referenced Access Point does not exist.</exception>
     public async Task<bool> MergeAsync(SmpServiceInformation serviceInformation, CancellationToken cancellationToken = default)
+        => await MergeAsync(serviceInformation, false, cancellationToken);
+
+    /// <summary>
+    /// Creates or replaces a service information; with <paramref name="replaceRedirect"/> a redirect of the same
+    /// document type is deleted in the same transaction. Returns whether it is new.
+    /// </summary>
+    public async Task<bool> MergeAsync(SmpServiceInformation serviceInformation, bool replaceRedirect, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(serviceInformation);
-        return (await SaveAsync(serviceInformation.ParticipantId, serviceInformation.DocumentTypeId, _ => serviceInformation, cancellationToken)).Created;
+        return (await SaveAsync(serviceInformation.ParticipantId, serviceInformation.DocumentTypeId, _ => serviceInformation, replaceRedirect, cancellationToken)).Created;
     }
 
     /// <summary>
@@ -46,15 +53,28 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         DocumentTypeIdentifier documentTypeId,
         Func<SmpServiceInformation?, SmpServiceInformation> change,
         CancellationToken cancellationToken = default)
+        => await UpdateAsync(participantId, documentTypeId, change, false, cancellationToken);
+
+    /// <summary>
+    /// <see cref="UpdateAsync(ParticipantIdentifier, DocumentTypeIdentifier, Func{SmpServiceInformation?, SmpServiceInformation}, CancellationToken)"/>;
+    /// with <paramref name="replaceRedirect"/> a redirect of the same document type is deleted in the same transaction.
+    /// </summary>
+    public async Task<(SmpServiceInformation Saved, bool Created)> UpdateAsync(
+        ParticipantIdentifier participantId,
+        DocumentTypeIdentifier documentTypeId,
+        Func<SmpServiceInformation?, SmpServiceInformation> change,
+        bool replaceRedirect,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(change);
-        return await SaveAsync(participantId, documentTypeId, change, cancellationToken);
+        return await SaveAsync(participantId, documentTypeId, change, replaceRedirect, cancellationToken);
     }
 
     private async Task<(SmpServiceInformation Saved, bool Created)> SaveAsync(
         ParticipantIdentifier participantId,
         DocumentTypeIdentifier documentTypeId,
         Func<SmpServiceInformation?, SmpServiceInformation> change,
+        bool replaceRedirect,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(participantId);
@@ -62,6 +82,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         var id = participantId.UriEncoded + "-" + documentTypeId.UriEncoded;
         SmpServiceInformation serviceInformation;
         bool created;
+        var redirectDeleted = false;
         try
         {
             await using var db = await services.CreateContextAsync(cancellationToken);
@@ -78,6 +99,11 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
             created = await db.ServiceMetadata.Of(participantId).Of(documentTypeId).ExecuteDeleteAsync(cancellationToken) == 0;
             db.ServiceMetadata.Add(ToRow(serviceInformation));
             await db.SaveChangesAsync(cancellationToken);
+            if (replaceRedirect)
+            {
+                redirectDeleted = await db.Redirects.Of(participantId).Of(documentTypeId).ExecuteDeleteAsync(cancellationToken) > 0;
+            }
+
             await transaction.CommitAsync(cancellationToken);
         }
         catch (Exception ex)
@@ -105,6 +131,12 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
             ? services.Auditor.AuditAsync(AuditActionType.Create, true, AuditObjectTypes.ServiceInformation, details)
             : services.Auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.ServiceInformation, ["set-all", .. details]));
         await services.NotifyAsync(l => l.ServiceInformationSavedAsync(serviceInformation, created));
+        if (redirectDeleted)
+        {
+            await services.Auditor.AuditAsync(AuditActionType.Delete, true, AuditObjectTypes.Redirect, id);
+            await services.NotifyAsync(l => l.RedirectDeletedAsync(participantId, documentTypeId));
+        }
+
         return (serviceInformation, created);
     }
 

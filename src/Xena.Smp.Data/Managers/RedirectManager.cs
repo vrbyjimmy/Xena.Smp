@@ -26,9 +26,17 @@ public sealed class RedirectManager(SmpManagerServices services)
     /// <summary>Creates the redirect of a service group and document type, or changes the existing one. Returns whether it is new.</summary>
     /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
     public async Task<bool> CreateOrUpdateAsync(SmpRedirect redirect, CancellationToken cancellationToken = default)
+        => await CreateOrUpdateAsync(redirect, false, cancellationToken);
+
+    /// <summary>
+    /// Creates or updates a redirect; with <paramref name="replaceServiceInformation"/> the service information of the
+    /// same document type is deleted in the same transaction. Returns whether it is new.
+    /// </summary>
+    public async Task<bool> CreateOrUpdateAsync(SmpRedirect redirect, bool replaceServiceInformation, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(redirect);
         bool created;
+        var serviceInformationDeleted = false;
         try
         {
             await using var db = await services.CreateContextAsync(cancellationToken);
@@ -53,6 +61,11 @@ public sealed class RedirectManager(SmpManagerServices services)
             row.Certificate = redirect.Certificate;
             row.Extension = redirect.Extensions.ToJsonString();
             await db.SaveChangesAsync(cancellationToken);
+            if (replaceServiceInformation)
+            {
+                serviceInformationDeleted = await db.ServiceMetadata.Of(redirect.ParticipantId).Of(redirect.DocumentTypeId).ExecuteDeleteAsync(cancellationToken) > 0;
+            }
+
             await transaction.CommitAsync(cancellationToken);
         }
         catch (Exception ex)
@@ -80,6 +93,12 @@ public sealed class RedirectManager(SmpManagerServices services)
             ? services.Auditor.AuditAsync(AuditActionType.Create, true, AuditObjectTypes.Redirect, details)
             : services.Auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.Redirect, ["set-all", .. details]));
         await services.NotifyAsync(l => l.RedirectSavedAsync(redirect, created));
+        if (serviceInformationDeleted)
+        {
+            await services.Auditor.AuditAsync(AuditActionType.Delete, true, AuditObjectTypes.ServiceInformation, redirect.Id);
+            await services.NotifyAsync(l => l.ServiceInformationDeletedAsync(redirect.ParticipantId, redirect.DocumentTypeId));
+        }
+
         return created;
     }
 

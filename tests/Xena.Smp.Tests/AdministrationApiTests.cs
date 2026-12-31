@@ -114,6 +114,11 @@ public sealed class AdministrationApiTests : ManagementApiTestBase
         await AssertStatusAsync(HttpStatusCode.OK, response);
         StringAssert.Contains(await Host.Client.GetStringAsync(Path(Participant, Invoice)), "2030-01-01");
 
+        // a value that is no date is refused, it does not remove the dates
+        var wrong = "{\"documentTypeID\":\"" + Invoice.Scheme + "::" + Invoice.Value + "\",\"serviceActivationDate\":20261231}";
+        await AssertStatusAsync(HttpStatusCode.BadRequest, await AsAdminAsync(HttpMethod.Post, "/endpoints/servicevalidity/bulk-change?wait=true", wrong, "application/json"));
+        StringAssert.Contains(await Host.Client.GetStringAsync(Path(Participant, Invoice)), "2030-01-01");
+
         var ec = Convert.ToBase64String(TestKeys.Ec.RawData);
         var certificate = new JsonObject { ["oldCertificate"] = Certificate, ["newCertificate"] = ec }.ToJsonString();
         response = await AsAdminAsync(HttpMethod.Post, "/endpoints/certificate/bulk-change?wait=true", certificate, "application/json");

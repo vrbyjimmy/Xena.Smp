@@ -108,6 +108,7 @@ public sealed class ApiAuthenticationTests : ManagementApiTestBase
         }
 
         await AssertStatusAsync(HttpStatusCode.OK, await AsUserAsync(HttpMethod.Put, Path(Participant), ServiceGroupXml(Participant)));
+        var (_, secret) = await Host.Get<ApiTokenManager>().CreateAsync(UserId, "ci");
 
         await using (var scope = Host.Services.CreateAsyncScope())
         {
@@ -116,6 +117,7 @@ public sealed class ApiAuthenticationTests : ManagementApiTestBase
         }
 
         await AssertStatusAsync(HttpStatusCode.Forbidden, await AsUserAsync(HttpMethod.Delete, Path(Participant)));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, await SendAsync(HttpMethod.Delete, Path(Participant), Bearer(secret)));
         Assert.IsNotNull(await Host.Get<ServiceGroupManager>().GetAsync(Participant));
     }
 

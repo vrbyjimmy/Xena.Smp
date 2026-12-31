@@ -222,11 +222,14 @@ public sealed partial class SmpBulkChangeApi(
 
     private static DateTimeOffset? ParseDate(JsonObject body, string field)
     {
-        var text = SmpRestIo.GetString(body, field);
-        if (text is null)
+        // null or an empty string removes the date (as phoss-SMP); any other value must be a date
+        var node = body[field];
+        if (node is null || (node is JsonValue empty && empty.TryGetValue<string>(out var emptyText) && string.IsNullOrWhiteSpace(emptyText)))
         {
             return null;
         }
+
+        var text = SmpRestIo.GetString(body, field) ?? node.ToJsonString();
 
         return DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
             ? new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero)

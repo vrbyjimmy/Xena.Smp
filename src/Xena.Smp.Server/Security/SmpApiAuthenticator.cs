@@ -170,12 +170,6 @@ public sealed partial class SmpApiAuthenticator(
             throw new SmpUnauthorizedException(Details($"Unknown user '{userName}'"));
         }
 
-        if (await users.IsLockedOutAsync(user))
-        {
-            LogFailed(SmpPublicApiMiddleware.LogEscape(userName), "locked out");
-            throw new SmpUnauthorizedException(Details("User is locked out!"));
-        }
-
         // failed passwords of the API are not counted (as phoss-SMP): anyone could lock any user out by them, also from
         // the logins of the administration; a lockout of the administration holds here too
         if (!await users.CheckPasswordAsync(user, password))
@@ -196,6 +190,13 @@ public sealed partial class SmpApiAuthenticator(
 
     private async Task<SmpApiUser> CheckUsableAsync(UserManager<SmpUser> users, SmpUser user)
     {
+        // a lockout of the administration holds for passwords and tokens alike
+        if (await users.IsLockedOutAsync(user))
+        {
+            LogFailed(SmpPublicApiMiddleware.LogEscape(user.UserName), "locked out");
+            throw new SmpUnauthorizedException(Details("User is locked out!"));
+        }
+
         if (user.Disabled)
         {
             LogFailed(SmpPublicApiMiddleware.LogEscape(user.UserName), "disabled");
