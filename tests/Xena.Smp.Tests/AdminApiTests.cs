@@ -368,6 +368,9 @@ public sealed class AdminApiTests : ManagementApiTestBase
     [DataRow("10.0.0.1", "198.51.100.1:4711", null, "198.51.100.1", DisplayName = "with a port")]
     [DataRow("10.0.0.1", null, "for=\"[2001:db8::1]:4711\";proto=https", "2001:db8::1", DisplayName = "Forwarded")]
     [DataRow("10.0.0.1", "198.51.100.1", "for=1.2.3.4", "10.0.0.1", DisplayName = "one of them comes from the client")]
+    [DataRow("10.0.0.1", "198.51.100.1", "proto=https", "198.51.100.1", DisplayName = "Forwarded tells only the protocol")]
+    [DataRow("10.0.0.1", null, "for=1.2.3.4;x=\", for=198.51.100.1", "10.0.0.1", DisplayName = "the client hides what the proxy appended")]
+    [DataRow("10.0.0.1", null, "for=1.2.3.4;x=\", for=\"[2001:db8::1]\"", "10.0.0.1", DisplayName = "the client hides a quoted address")]
     [DataRow("10.0.0.1", "unknown", null, "10.0.0.1", DisplayName = "unreadable")]
     public void ClientAddress_ComesFromTheTrustedProxy(string remote, string? xForwardedFor, string? forwarded, string expected)
     {

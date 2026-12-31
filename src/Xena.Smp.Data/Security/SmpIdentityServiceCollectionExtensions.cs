@@ -96,6 +96,22 @@ public sealed class SmpUserManager(
     }
 
     /// <summary>
+    /// Switches the two-factor login on with new recovery codes, both or nothing, and ends the logins of the user.
+    /// <see cref="UserManager{TUser}.SetTwoFactorEnabledAsync"/> would leave a user without codes when the user is
+    /// changed before they are saved.
+    /// </summary>
+    public async Task<(IdentityResult Result, IReadOnlyList<string> RecoveryCodes)> EnableTwoFactorAsync(SmpUser user, int recoveryCodeCount)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(user);
+        var store = (SmpUserStore)Store;
+        string[] codes = [.. Enumerable.Range(0, recoveryCodeCount).Select(_ => CreateTwoFactorRecoveryCode())];
+        await store.SetTwoFactorEnabledAsync(user, true, CancellationToken);
+        await store.ReplaceCodesAsync(user, codes, CancellationToken);
+        return (await UpdateSecurityStampAsync(user), codes);
+    }
+
+    /// <summary>
     /// Uses up a recovery code. The one of ASP.NET Core Identity also saves the user, and reports a failure when the
     /// user was changed at the same time, although the code is gone by then.
     /// </summary>

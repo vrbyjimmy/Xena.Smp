@@ -45,6 +45,16 @@ public static class SmpAdministration
             branch.UseMiddleware<SmpAdminApiMiddleware>();
             branch.UseRouting();
             branch.UseAuthorization();
+            branch.Use(async (context, next) =>
+            {
+                // before the body is read
+                if (context.GetEndpoint()?.Metadata.GetMetadata<LimitAttemptsMetadata>() is not null)
+                {
+                    context.RequestServices.GetRequiredService<SmpLoginRateLimiter>().Count(context);
+                }
+
+                await next(context);
+            });
             branch.UseEndpoints(e =>
             {
                 var api = e.MapGroup(PathPrefix);
@@ -59,9 +69,7 @@ public static class SmpAdministration
     }
 
     /// <summary>Counts every call of the endpoint as an attempt to guess a password or code.</summary>
-    internal static RouteHandlerBuilder LimitAttempts(this RouteHandlerBuilder builder) => builder.AddEndpointFilter((context, next) =>
-    {
-        context.HttpContext.RequestServices.GetRequiredService<SmpLoginRateLimiter>().Count(context.HttpContext);
-        return next(context);
-    });
+    internal static RouteHandlerBuilder LimitAttempts(this RouteHandlerBuilder builder) => builder.WithMetadata(new LimitAttemptsMetadata());
+
+    private sealed class LimitAttemptsMetadata;
 }

@@ -15,7 +15,11 @@ public sealed class SmpLoginRateLimiter : IDisposable
 {
     private const string ApiPrefix = "api ";
 
+    // one address checks no more passwords of the REST API at a time; so many more than the limit can be tried at most
+    private const int ParallelApiChecks = 8;
+
     private readonly PartitionedRateLimiter<string>? _limiter;
+    private readonly PartitionedRateLimiter<string>? _apiChecks;
     private readonly IReadOnlyList<System.Net.IPNetwork> _trustedProxies;
 
     /// <summary>The limiter of the configuration.</summary>
@@ -28,6 +32,8 @@ public sealed class SmpLoginRateLimiter : IDisposable
         {
             _limiter = PartitionedRateLimiter.Create<string, string>(key => RateLimitPartition.GetSlidingWindowLimiter(
                 key, _ => new SlidingWindowRateLimiterOptions { PermitLimit = limit, Window = TimeSpan.FromMinutes(1), SegmentsPerWindow = 6, QueueLimit = 0 }));
+            _apiChecks = PartitionedRateLimiter.Create<string, string>(key => RateLimitPartition.GetConcurrencyLimiter(
+                key, _ => new ConcurrencyLimiterOptions { PermitLimit = ParallelApiChecks, QueueLimit = 1000, QueueProcessingOrder = QueueProcessingOrder.OldestFirst }));
         }
     }
 
@@ -50,18 +56,31 @@ public sealed class SmpLoginRateLimiter : IDisposable
     }
 
     /// <summary>
-    /// Whether the client has tried too many wrong passwords in the REST API. Only failures count there, as programs log
-    /// in with every call, and they do not take away the attempts of the administration.
+    /// Waits for the turn of the client to check a password in the REST API; dispose the result after the check. Returns
+    /// <c>null</c> when the client has tried too many wrong ones. Only failures count there, as programs log in with
+    /// every call, and they do not take away the attempts of the administration.
     /// </summary>
-    public bool IsApiBlocked(HttpContext context)
+    public async Task<IDisposable?> BeginApiCheckAsync(HttpContext context)
     {
-        if (_limiter is null)
+        ArgumentNullException.ThrowIfNull(context);
+        if (_limiter is null || _apiChecks is null)
         {
-            return false;
+            return NoLimit.Instance;
         }
 
-        using var lease = _limiter.AttemptAcquire(ApiPrefix + GetPartition(context), 0);
-        return !lease.IsAcquired;
+        var partition = ApiPrefix + GetPartition(context);
+        var turn = await _apiChecks.AcquireAsync(partition, 1, context.RequestAborted);
+        if (turn.IsAcquired)
+        {
+            using var lease = _limiter.AttemptAcquire(partition, 0);
+            if (lease.IsAcquired)
+            {
+                return turn;
+            }
+        }
+
+        turn.Dispose();
+        return null;
     }
 
     /// <summary>Counts a wrong password in the REST API.</summary>
@@ -70,5 +89,18 @@ public sealed class SmpLoginRateLimiter : IDisposable
     private string GetPartition(HttpContext context) => SmpClientAddress.GetPartition(SmpClientAddress.Get(context, _trustedProxies));
 
     /// <inheritdoc/>
-    public void Dispose() => _limiter?.Dispose();
+    public void Dispose()
+    {
+        _limiter?.Dispose();
+        _apiChecks?.Dispose();
+    }
+
+    private sealed class NoLimit : IDisposable
+    {
+        public static readonly NoLimit Instance = new();
+
+        public void Dispose()
+        {
+        }
+    }
 }

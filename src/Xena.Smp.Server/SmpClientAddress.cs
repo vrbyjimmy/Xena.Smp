@@ -42,7 +42,13 @@ public static class SmpClientAddress
 
         var headers = context.Request.Headers;
         string[] xForwardedFor = [.. headers["X-Forwarded-For"].SelectMany(v => (v ?? string.Empty).Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))];
-        string[] forwarded = [.. SmpPublicUrl.ParseForwarded(string.Join(',', headers["Forwarded"].Where(v => !string.IsNullOrWhiteSpace(v)))).Select(h => h.GetValueOrDefault("for") ?? string.Empty)];
+        if (SmpPublicUrl.GetForwardedHops(context.Request) is not { } hops)
+        {
+            return remote;
+        }
+
+        // a proxy may tell only the protocol by Forwarded, and the address by X-Forwarded-For
+        string[] forwarded = hops.Count > 0 && hops[^1].ContainsKey("for") ? [.. hops.Select(h => h.GetValueOrDefault("for") ?? string.Empty)] : [];
         IPAddress?[] clients = [.. new[] { xForwardedFor, forwarded }.Where(h => h.Length > 0).Select(h => FindClient(h, trustedProxies)).Distinct()];
         return clients is [{ } client] ? client : remote;
     }

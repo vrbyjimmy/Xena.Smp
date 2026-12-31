@@ -75,10 +75,10 @@ internal static class SmpAccountEndpoints
                 throw new SmpAdminException(StatusCodes.Status400BadRequest, "InvalidCode", "The code is wrong or was used before. Try again with a new one.");
             }
 
-            SmpAdminException.ThrowIfFailed(await users.SetTwoFactorEnabledAsync(user, true));
-            var codes = await users.GenerateNewTwoFactorRecoveryCodesAsync(user, RecoveryCodeCount) ?? throw NoRecoveryCodes();
+            var (result, codes) = await ((SmpUserManager)users).EnableTwoFactorAsync(user, RecoveryCodeCount);
+            SmpAdminException.ThrowIfFailed(result);
             await logins.RenewAsync(context);
-            return new RecoveryCodesResponse([.. codes]);
+            return new RecoveryCodesResponse(codes);
         }).LimitAttempts();
 
         account.MapPost("/two-factor/recovery-codes", async (ConfirmPasswordRequest request, HttpContext context, SmpLoginService logins, UserManager<SmpUser> users) =>
@@ -106,5 +106,5 @@ internal static class SmpAccountEndpoints
         => $"otpauth://totp/{Uri.EscapeDataString(issuer)}:{Uri.EscapeDataString(userName)}?secret={secret}&issuer={Uri.EscapeDataString(issuer)}&algorithm=SHA1&digits=6&period={SmpTotp.PeriodSeconds}";
 
     private static SmpAdminException NoRecoveryCodes()
-        => new(StatusCodes.Status409Conflict, nameof(IdentityErrorDescriber.ConcurrencyFailure), "The user was changed at the same time. The two-factor login may be on without recovery codes: create new ones.");
+        => new(StatusCodes.Status409Conflict, nameof(IdentityErrorDescriber.ConcurrencyFailure), "The user was changed at the same time. The old recovery codes are still valid; try again.");
 }

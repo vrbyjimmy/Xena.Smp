@@ -166,7 +166,8 @@ public sealed partial class SmpApiAuthenticator(
         }
 
         // else the passwords of the administration could be guessed here without its limit
-        if (rateLimiter.IsApiBlocked(context))
+        using var turn = await rateLimiter.BeginApiCheckAsync(context);
+        if (turn is null)
         {
             LogFailed(SmpPublicApiMiddleware.LogEscape(userName), "too many wrong passwords from this address");
             throw new SmpTooManyAttemptsException("Too many wrong passwords. Wait a minute and try again.");

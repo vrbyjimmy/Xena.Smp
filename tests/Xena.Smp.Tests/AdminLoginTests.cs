@@ -232,6 +232,9 @@ public sealed class AdminLoginTests : ManagementApiTestBase
         }
 
         await browser.RefusedAsync(HttpStatusCode.TooManyRequests, "TooManyAttempts", HttpMethod.Post, "/api/session", new { userName = AdminName, password = Password });
+
+        // refused before the body is read
+        await browser.RefusedAsync(HttpStatusCode.TooManyRequests, "TooManyAttempts", HttpMethod.Post, "/api/session", "no JSON");
         browser.ForwardedFor = "198.51.100.2";
         await browser.LoginAsync(AdminName);
     }
@@ -302,6 +305,21 @@ public sealed class AdminLoginTests : ManagementApiTestBase
         await WithUserAsync(AdminId, (other, changed) => other.AccessFailedAsync(changed));
         Assert.IsTrue((await users.RedeemTwoFactorRecoveryCodeAsync(user, codes[0])).Succeeded);
         Assert.IsFalse((await users.RedeemTwoFactorRecoveryCodeAsync(user, codes[0])).Succeeded);
+    }
+
+    [TestMethod]
+    public async Task TwoFactor_IsSwitchedOnWithRecoveryCodesOrNotAtAll()
+    {
+        await using var scope = Host.Services.CreateAsyncScope();
+        var users = (SmpUserManager)scope.ServiceProvider.GetRequiredService<UserManager<SmpUser>>();
+        var user = (await users.FindByIdAsync(AdminId))!;
+        Assert.IsTrue((await users.ResetAuthenticatorKeyAsync(user)).Succeeded);
+        await WithUserAsync(AdminId, (other, changed) => other.AccessFailedAsync(changed));
+        Assert.IsFalse((await users.EnableTwoFactorAsync(user, 10)).Result.Succeeded);
+        user = (await users.FindByIdAsync(AdminId))!;
+        Assert.IsFalse(await users.GetTwoFactorEnabledAsync(user));
+        Assert.IsTrue((await users.EnableTwoFactorAsync(user, 10)).Result.Succeeded);
+        Assert.AreEqual(10, await users.CountRecoveryCodesAsync(user));
     }
 
     [TestMethod]

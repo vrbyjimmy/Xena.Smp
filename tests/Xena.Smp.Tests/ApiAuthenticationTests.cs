@@ -166,6 +166,21 @@ public sealed class ApiAuthenticationTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task Basic_WrongPasswordsAtOnceAreLimitedToo()
+    {
+        var host = await StartAsync(new() { ["Smp:Administration:LoginAttemptsPerMinute"] = "3" });
+        var responses = await Task.WhenAll(Enumerable.Range(0, 60).Select(_ => SendAsync(HttpMethod.Get, "/servicegroupids/all", Basic(UserName, "wrong"), host: host)));
+        var tried = responses.Count(r => r.StatusCode == HttpStatusCode.Forbidden);
+        Assert.IsInRange(3, 11, tried);
+        Assert.AreEqual(60 - tried, responses.Count(r => r.StatusCode == HttpStatusCode.TooManyRequests));
+
+        // many right ones at once wait for their turn
+        var other = await StartAsync(new() { ["Smp:Administration:LoginAttemptsPerMinute"] = "3" });
+        responses = await Task.WhenAll(Enumerable.Range(0, 30).Select(_ => SendAsync(HttpMethod.Get, "/servicegroupids/all", Basic(UserName), host: other)));
+        Assert.IsTrue(responses.All(r => r.StatusCode == HttpStatusCode.OK));
+    }
+
+    [TestMethod]
     public async Task ErrorDetails_WhenConfigured()
     {
         var host = await StartAsync(new() { ["Smp:Rest:AuthErrorDetails"] = "true" });

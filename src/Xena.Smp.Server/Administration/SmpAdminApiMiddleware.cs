@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
 using Xena.Smp.Server.Rest;
 
@@ -17,6 +18,9 @@ public sealed partial class SmpAdminApiMiddleware(RequestDelegate next, ILogger<
     /// </summary>
     public const string RequestHeader = "X-Xena-Smp";
 
+    // more than any call needs
+    private const long MaxRequestBodySize = 1024 * 1024;
+
     /// <summary>Answers a call.</summary>
     public async Task InvokeAsync(HttpContext context)
     {
@@ -26,6 +30,11 @@ public sealed partial class SmpAdminApiMiddleware(RequestDelegate next, ILogger<
             context.Response.Headers.CacheControl = "no-store";
             return Task.CompletedTask;
         });
+        if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodySize)
+        {
+            bodySize.MaxRequestBodySize = MaxRequestBodySize;
+        }
+
         try
         {
             if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method) && context.Request.Headers[RequestHeader].Count == 0)
