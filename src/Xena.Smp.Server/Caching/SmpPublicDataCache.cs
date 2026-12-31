@@ -9,6 +9,7 @@ using Microsoft.Extensions.Options;
 using Xena.Smp.Domain;
 using Xena.Smp.Identifiers;
 using Xena.Smp.Publishing;
+using Xena.Smp.Server.Telemetry;
 using ZiggyCreatures.Caching.Fusion;
 using ZiggyCreatures.Caching.Fusion.Backplane;
 using ZiggyCreatures.Caching.Fusion.Backplane.StackExchangeRedis;
@@ -138,14 +139,23 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
     public Task InvalidateParticipantAsync(ParticipantIdentifier participantId)
     {
         ArgumentNullException.ThrowIfNull(participantId);
-        return InvalidateAsync(ParticipantKey(participantId));
+        return InvalidateAsync(ParticipantKey(participantId), "participant");
     }
 
     /// <summary>Drops the settings on all nodes.</summary>
-    public Task InvalidateSettingsAsync() => InvalidateAsync(SettingsKind);
+    public Task InvalidateSettingsAsync() => InvalidateAsync(SettingsKind, "settings");
 
     /// <summary>Drops everything on all nodes.</summary>
-    public Task InvalidateAllAsync() => _cache is null ? Task.CompletedTask : _epoch.NextAsync();
+    public Task InvalidateAllAsync()
+    {
+        if (_cache is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        CountInvalidation("all");
+        return _epoch.NextAsync();
+    }
 
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
@@ -217,13 +227,16 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
     private bool IsCurrent(int stripe, long generation, string epoch)
         => Volatile.Read(ref _generations[stripe]) == generation && ReferenceEquals(epoch, _epoch.Current);
 
-    private async Task InvalidateAsync(string name)
+    private static void CountInvalidation(string scope) => SmpTelemetry.Invalidations.Add(1, new KeyValuePair<string, object?>("smp.cache.scope", scope));
+
+    private async Task InvalidateAsync(string name, string scope)
     {
         if (_cache is null)
         {
             return;
         }
 
+        CountInvalidation(scope);
         await RemoveAsync(name);
         var later = RemoveLaterAsync(name);
         _pendingRemovals.TryAdd(later, true);

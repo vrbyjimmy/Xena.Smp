@@ -9,6 +9,7 @@ using Xena.Smp.Audit;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Domain;
 using Xena.Smp.Hooks;
+using Npgsql;
 
 namespace Xena.Smp.Data;
 
@@ -18,11 +19,15 @@ public static class SmpDataServiceCollectionExtensions
     /// <summary>
     /// Adds the database and all managers. Register an <see cref="ICurrentUserProvider"/>, an
     /// <see cref="IRegistrationHook"/>, <see cref="ISmpChangeListener"/>s or <see cref="SmpSettingsDefaults"/> before
-    /// to replace the defaults; they are used as singletons.
+    /// to replace the defaults; they are used as singletons. The connection is made for PgBouncer in the transaction mode.
     /// </summary>
     public static IServiceCollection AddSmpData(this IServiceCollection services, string connectionString)
     {
         ArgumentException.ThrowIfNullOrEmpty(connectionString);
+
+        // the connection goes through PgBouncer, which pools per transaction: no state of the session may be used, and the
+        // reset of a session by Npgsql (DISCARD ALL) would hit the session of someone else
+        connectionString = new NpgsqlConnectionStringBuilder(connectionString) { NoResetOnClose = true }.ConnectionString;
         services.AddDbContextFactory<SmpDbContext>(o => o.UseNpgsql(connectionString));
         services.AddLogging();
         services.TryAddSingleton(TimeProvider.System);

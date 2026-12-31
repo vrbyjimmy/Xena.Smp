@@ -26,9 +26,17 @@ public sealed class RedirectManager(SmpManagerServices services)
     /// <summary>Creates the redirect of a service group and document type, or changes the existing one. Returns whether it is new.</summary>
     /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
     public async Task<bool> CreateOrUpdateAsync(SmpRedirect redirect, CancellationToken cancellationToken = default)
+        => await CreateOrUpdateAsync(redirect, false, cancellationToken);
+
+    /// <summary>
+    /// Creates or updates a redirect; with <paramref name="replaceServiceInformation"/> the service information of the
+    /// same document type is deleted in the same transaction. Returns whether it is new.
+    /// </summary>
+    public async Task<bool> CreateOrUpdateAsync(SmpRedirect redirect, bool replaceServiceInformation, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(redirect);
         bool created;
+        var serviceInformationDeleted = false;
         try
         {
             await using var db = await services.CreateContextAsync(cancellationToken);
@@ -38,22 +46,18 @@ public sealed class RedirectManager(SmpManagerServices services)
             created = row is null;
             if (row is null)
             {
-                row = new RedirectRow
-                {
-                    ParticipantScheme = redirect.ParticipantId.Scheme,
-                    ParticipantValue = redirect.ParticipantId.Value,
-                    DocumentTypeScheme = redirect.DocumentTypeId.Scheme,
-                    DocumentTypeValue = redirect.DocumentTypeId.Value,
-                };
+                row = NewRow(redirect);
                 db.Redirects.Add(row);
             }
 
-            row.RedirectionUrl = redirect.TargetHref;
-            row.CertificateUid = redirect.SubjectUniqueIdentifier;
-            row.Certificate = redirect.Certificate;
-            row.Extension = redirect.Extensions.ToJsonString();
+            Fill(row, redirect);
             await db.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            if (replaceServiceInformation)
+            {
+                serviceInformationDeleted = await db.ServiceMetadata.Of(redirect.ParticipantId).Of(redirect.DocumentTypeId).ExecuteDeleteAsync(cancellationToken) > 0;
+            }
+
+            await transaction.CommitAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -80,7 +84,44 @@ public sealed class RedirectManager(SmpManagerServices services)
             ? services.Auditor.AuditAsync(AuditActionType.Create, true, AuditObjectTypes.Redirect, details)
             : services.Auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.Redirect, ["set-all", .. details]));
         await services.NotifyAsync(l => l.RedirectSavedAsync(redirect, created));
+        if (serviceInformationDeleted)
+        {
+            await services.Auditor.AuditAsync(AuditActionType.Delete, true, AuditObjectTypes.ServiceInformation, redirect.Id);
+            await services.NotifyAsync(l => l.ServiceInformationDeletedAsync(redirect.ParticipantId, redirect.DocumentTypeId));
+        }
+
         return created;
+    }
+
+    /// <summary>Why the redirect can not be saved (a value too long), or <c>null</c>; nothing is saved.</summary>
+    public async Task<string?> FindErrorAsync(SmpRedirect redirect, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(redirect);
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        return SmpRowChecker.FindError(db, ToRow(redirect));
+    }
+
+    internal static RedirectRow ToRow(SmpRedirect redirect)
+    {
+        var row = NewRow(redirect);
+        Fill(row, redirect);
+        return row;
+    }
+
+    private static RedirectRow NewRow(SmpRedirect redirect) => new()
+    {
+        ParticipantScheme = redirect.ParticipantId.Scheme,
+        ParticipantValue = redirect.ParticipantId.Value,
+        DocumentTypeScheme = redirect.DocumentTypeId.Scheme,
+        DocumentTypeValue = redirect.DocumentTypeId.Value,
+    };
+
+    private static void Fill(RedirectRow row, SmpRedirect redirect)
+    {
+        row.RedirectionUrl = redirect.TargetHref;
+        row.CertificateUid = redirect.SubjectUniqueIdentifier;
+        row.Certificate = redirect.Certificate;
+        row.Extension = redirect.Extensions.ToJsonString();
     }
 
     /// <summary>Deletes a redirect. Returns whether it was there.</summary>
@@ -95,7 +136,7 @@ public sealed class RedirectManager(SmpManagerServices services)
             await services.TouchServiceGroupAsync(db, participantId, cancellationToken);
         }
 
-        await transaction.CommitAsync(cancellationToken);
+        await transaction.CommitAsync(CancellationToken.None);
         var id = participantId.UriEncoded + "-" + documentTypeId.UriEncoded;
         await (deleted
             ? services.Auditor.AuditAsync(AuditActionType.Delete, true, AuditObjectTypes.Redirect, id)
@@ -182,7 +223,7 @@ public sealed class RedirectManager(SmpManagerServices services)
         return await db.Redirects.LongCountAsync(cancellationToken);
     }
 
-    private static SmpRedirect ToDomain(RedirectRow row) => new(
+    internal static SmpRedirect ToDomain(RedirectRow row) => new(
         new ParticipantIdentifier(row.ParticipantScheme, row.ParticipantValue),
         new DocumentTypeIdentifier(row.DocumentTypeScheme, row.DocumentTypeValue),
         row.RedirectionUrl,

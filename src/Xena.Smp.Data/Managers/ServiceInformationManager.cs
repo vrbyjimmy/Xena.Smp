@@ -3,6 +3,7 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Xena.Smp.Audit;
 using Xena.Smp.Data.Entities;
 using Xena.Smp.Domain;
@@ -29,25 +30,89 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     /// </summary>
     /// <exception cref="SmpNotFoundException">The service group or a referenced Access Point does not exist.</exception>
     public async Task<bool> MergeAsync(SmpServiceInformation serviceInformation, CancellationToken cancellationToken = default)
+        => await MergeAsync(serviceInformation, false, cancellationToken);
+
+    /// <summary>
+    /// Creates or replaces a service information; with <paramref name="replaceRedirect"/> a redirect of the same
+    /// document type is deleted in the same transaction. Returns whether it is new.
+    /// </summary>
+    public async Task<bool> MergeAsync(SmpServiceInformation serviceInformation, bool replaceRedirect, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(serviceInformation);
-        var participantId = serviceInformation.ParticipantId;
+        return (await SaveAsync(serviceInformation.ParticipantId, serviceInformation.DocumentTypeId, _ => serviceInformation, replaceRedirect, cancellationToken)).Created;
+    }
+
+    /// <summary>
+    /// Changes the service information of a service group and document type in one transaction: the change gets the
+    /// current one (<c>null</c> if there is none or it has no endpoint) and returns the one to save, which replaces it
+    /// completely. Concurrent changes of the same service group wait for each other, so none is lost. An exception
+    /// of the change rolls back. Returns the saved service information and whether it is new.
+    /// </summary>
+    /// <exception cref="SmpNotFoundException">The service group or a referenced Access Point does not exist.</exception>
+    public async Task<(SmpServiceInformation Saved, bool Created)> UpdateAsync(
+        ParticipantIdentifier participantId,
+        DocumentTypeIdentifier documentTypeId,
+        Func<SmpServiceInformation?, SmpServiceInformation> change,
+        CancellationToken cancellationToken = default)
+        => await UpdateAsync(participantId, documentTypeId, change, false, cancellationToken);
+
+    /// <summary>
+    /// <see cref="UpdateAsync(ParticipantIdentifier, DocumentTypeIdentifier, Func{SmpServiceInformation?, SmpServiceInformation}, CancellationToken)"/>;
+    /// with <paramref name="replaceRedirect"/> a redirect of the same document type is deleted in the same transaction.
+    /// </summary>
+    public async Task<(SmpServiceInformation Saved, bool Created)> UpdateAsync(
+        ParticipantIdentifier participantId,
+        DocumentTypeIdentifier documentTypeId,
+        Func<SmpServiceInformation?, SmpServiceInformation> change,
+        bool replaceRedirect,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        return await SaveAsync(participantId, documentTypeId, change, replaceRedirect, cancellationToken);
+    }
+
+    private async Task<(SmpServiceInformation Saved, bool Created)> SaveAsync(
+        ParticipantIdentifier participantId,
+        DocumentTypeIdentifier documentTypeId,
+        Func<SmpServiceInformation?, SmpServiceInformation> change,
+        bool replaceRedirect,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(participantId);
+        ArgumentNullException.ThrowIfNull(documentTypeId);
+        var id = participantId.UriEncoded + "-" + documentTypeId.UriEncoded;
+        SmpServiceInformation serviceInformation;
         bool created;
+        var redirectDeleted = false;
+        var mismatch = false;
         try
         {
             await using var db = await services.CreateContextAsync(cancellationToken);
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             await services.LockForSavingEndpointsAsync(db, cancellationToken);
             await services.TouchExistingServiceGroupAsync(db, participantId, cancellationToken);
-            created = await db.ServiceMetadata.Of(participantId).Of(serviceInformation.DocumentTypeId).ExecuteDeleteAsync(cancellationToken) == 0;
+            var current = await Load(WithEndpoints(db.ServiceMetadata).Of(participantId).Of(documentTypeId)).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
+            serviceInformation = change(current is null ? null : ToDomain(current));
+            if (serviceInformation.ParticipantId != participantId || serviceInformation.DocumentTypeId != documentTypeId)
+            {
+                mismatch = true;
+                throw new ArgumentException("The changed service information is of another service group or document type", nameof(change));
+            }
+
+            created = await db.ServiceMetadata.Of(participantId).Of(documentTypeId).ExecuteDeleteAsync(cancellationToken) == 0;
             db.ServiceMetadata.Add(ToRow(serviceInformation));
             await db.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            if (replaceRedirect)
+            {
+                redirectDeleted = await db.Redirects.Of(participantId).Of(documentTypeId).ExecuteDeleteAsync(cancellationToken) > 0;
+            }
+
+            await transaction.CommitAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {
-            await services.Auditor.AuditAsync(AuditActionType.Modify, false, AuditObjectTypes.ServiceInformation, "set-all", serviceInformation.Id);
-            if (ex is SmpServerException or OperationCanceledException)
+            await services.Auditor.AuditAsync(AuditActionType.Modify, false, AuditObjectTypes.ServiceInformation, "set-all", id);
+            if (mismatch || ex is SmpServerException or OperationCanceledException)
             {
                 throw;
             }
@@ -56,7 +121,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
             {
                 _ when ex.IsForeignKeyViolation() => new SmpNotFoundException("An Access Point referenced by an endpoint does not exist"),
                 _ when ex.IsInvalidValue() => new SmpBadRequestException("A value of the service information is too long or has an invalid character", ex),
-                _ => new SmpInternalErrorException($"Failed to save the service information '{serviceInformation.Id}'", ex),
+                _ => new SmpInternalErrorException($"Failed to save the service information '{id}'", ex),
             };
         }
 
@@ -69,7 +134,13 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
             ? services.Auditor.AuditAsync(AuditActionType.Create, true, AuditObjectTypes.ServiceInformation, details)
             : services.Auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.ServiceInformation, ["set-all", .. details]));
         await services.NotifyAsync(l => l.ServiceInformationSavedAsync(serviceInformation, created));
-        return created;
+        if (redirectDeleted)
+        {
+            await services.Auditor.AuditAsync(AuditActionType.Delete, true, AuditObjectTypes.Redirect, id);
+            await services.NotifyAsync(l => l.RedirectDeletedAsync(participantId, documentTypeId));
+        }
+
+        return (serviceInformation, created);
     }
 
     /// <summary>Deletes a service information. Returns whether it was there.</summary>
@@ -84,7 +155,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
             await services.TouchServiceGroupAsync(db, participantId, cancellationToken);
         }
 
-        await transaction.CommitAsync(cancellationToken);
+        await transaction.CommitAsync(CancellationToken.None);
         var id = participantId.UriEncoded + "-" + documentTypeId.UriEncoded;
         if (!deleted)
         {
@@ -114,7 +185,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         }
 
         var count = await db.ServiceMetadata.Of(participantId).ExecuteDeleteAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+        await transaction.CommitAsync(CancellationToken.None);
         await services.Auditor.AuditAsync(AuditActionType.Delete, true, AuditObjectTypes.ServiceInformation, participantId.UriEncoded, count);
         foreach (var documentType in documentTypes)
         {
@@ -144,7 +215,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
             await services.TouchServiceGroupAsync(db, participantId, cancellationToken);
         }
 
-        await transaction.CommitAsync(cancellationToken);
+        await transaction.CommitAsync(CancellationToken.None);
         await services.Auditor.AuditAsync(
             AuditActionType.Delete, deleted, AuditObjectTypes.ServiceInformation, participantId.UriEncoded, documentTypeId.UriEncoded, processId.UriEncoded);
         if (deleted)
@@ -164,6 +235,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         }
 
         await using var db = await services.CreateContextAsync(cancellationToken);
+        await using var transaction = await BeginReadAsync(db, cancellationToken);
         var row = await Load(WithEndpoints(db.ServiceMetadata).Of(participantId).Of(documentTypeId)).SingleOrDefaultAsync(cancellationToken);
         return row is null ? null : ToDomain(row);
     }
@@ -172,8 +244,29 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     public async Task<IReadOnlyList<SmpServiceInformation>> GetAllOfServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
+        await using var transaction = await BeginReadAsync(db, cancellationToken);
         var rows = await Load(WithEndpoints(db.ServiceMetadata).Of(participantId)).OrderBy(x => x.DocumentTypeScheme).ThenBy(x => x.DocumentTypeValue).ToListAsync(cancellationToken);
         return rows.ConvertAll(ToDomain);
+    }
+
+    /// <summary>
+    /// A service group with its service information and redirects at one moment, <c>null</c> when it does not exist: a
+    /// document type that changes from one to the other meanwhile is in exactly one of them.
+    /// </summary>
+    public async Task<(SmpServiceGroup ServiceGroup, IReadOnlyList<SmpServiceInformation> ServiceInformation, IReadOnlyList<SmpRedirect> Redirects)?> GetCompleteAsync(
+        ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        await using var transaction = await BeginReadAsync(db, cancellationToken);
+        var serviceGroup = await db.ServiceGroups.AsNoTracking().Of(participantId).Include(x => x.Ownerships).SingleOrDefaultAsync(cancellationToken);
+        if (serviceGroup is null)
+        {
+            return null;
+        }
+
+        var information = await Load(WithEndpoints(db.ServiceMetadata).Of(participantId)).OrderBy(x => x.DocumentTypeScheme).ThenBy(x => x.DocumentTypeValue).ToListAsync(cancellationToken);
+        var redirects = await db.Redirects.AsNoTracking().Of(participantId).OrderBy(x => x.DocumentTypeScheme).ThenBy(x => x.DocumentTypeValue).ToListAsync(cancellationToken);
+        return (ServiceGroupManager.ToDomain(serviceGroup), information.ConvertAll(ToDomain), redirects.ConvertAll(RedirectManager.ToDomain));
     }
 
     /// <summary>All document types of a service group that have service information.</summary>
@@ -188,6 +281,7 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     public async Task<PagedResult<SmpServiceInformation>> GetPageAsync(PagingSpec paging, string? searchText = null, CancellationToken cancellationToken = default)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
+        await using var transaction = await BeginReadAsync(db, cancellationToken);
         var query = WithEndpoints(db.ServiceMetadata);
         if (QueryHelper.ContainsPattern(searchText) is { } pattern)
         {
@@ -446,10 +540,12 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         int changed;
         await using (var db = await services.CreateContextAsync(cancellationToken))
         {
+            // it changes any number of rows, and may wait for another bulk change before
+            db.Database.SetCommandTimeout(0);
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             await services.LockSharedEndpointDataAsync(db, cancellationToken);
             changed = await update(db, cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
         }
 
         await services.Auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.ServiceInformation, [action, .. details, changed]);
@@ -486,9 +582,13 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
     private static IQueryable<ServiceMetadataRow> WithEndpoints(IQueryable<ServiceMetadataRow> query)
         => query.Where(x => x.Processes.Any(p => p.Endpoints.Any()));
 
-    // one statement: several would see the changes made between them
+    // a query for each level: one alone would repeat the extensions on the row of every endpoint. All of them see the same
+    // state only in a transaction of BeginReadAsync, or with the locks of a save
     private static IQueryable<ServiceMetadataRow> Load(IQueryable<ServiceMetadataRow> query)
-        => query.AsNoTracking().Include(x => x.Processes).ThenInclude(p => p.Endpoints).ThenInclude(e => e.AccessPoint).AsSingleQuery();
+        => query.AsNoTracking().Include(x => x.Processes).ThenInclude(p => p.Endpoints).ThenInclude(e => e.AccessPoint).AsSplitQuery();
+
+    private static Task<IDbContextTransaction> BeginReadAsync(DbContext db, CancellationToken cancellationToken)
+        => db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, cancellationToken);
 
     private static void CheckUrl(string url)
     {
@@ -499,7 +599,15 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         }
     }
 
-    private static ServiceMetadataRow ToRow(SmpServiceInformation info) => new()
+    /// <summary>Why the service information can not be saved (a value too long), or <c>null</c>; nothing is saved.</summary>
+    public async Task<string?> FindErrorAsync(SmpServiceInformation serviceInformation, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(serviceInformation);
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        return SmpRowChecker.FindError(db, ToRow(serviceInformation));
+    }
+
+    internal static ServiceMetadataRow ToRow(SmpServiceInformation info) => new()
     {
         ParticipantScheme = info.ParticipantId.Scheme,
         ParticipantValue = info.ParticipantId.Value,

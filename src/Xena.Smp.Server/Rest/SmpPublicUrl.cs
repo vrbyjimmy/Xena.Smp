@@ -32,6 +32,13 @@ public sealed class SmpPublicUrl
             SmpPublicUrlMode.ForwardedHeader => GetForwardedServer(request) + contextPath,
             _ => GetFullServerName(request.Scheme, request.Host.Host, request.Host.Port ?? -1) + contextPath,
         };
+
+        // only HTTPS is answered, also when a header of the proxy tells otherwise
+        if (_base.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            _base = string.Concat("https://", _base.AsSpan("http://".Length));
+        }
+
         _prefix = options.GetRestType().GetQueryPathPrefix();
     }
 
@@ -69,6 +76,18 @@ public sealed class SmpPublicUrl
         }
 
         return builder.ToString();
+    }
+
+    /// <summary>
+    /// Whether the proxy next to this server says that the request came by HTTPS, <c>null</c> when it says nothing. A
+    /// proxy sends one of the headers and may pass the other on from the client, so every one that is there must say so.
+    /// </summary>
+    public static bool? IsForwardedHttps(HttpRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var hops = ParseForwarded(string.Join(',', request.Headers["Forwarded"].Where(v => !string.IsNullOrWhiteSpace(v))));
+        string?[] schemes = [Nearest(request, "X-Forwarded-Proto"), hops.Count > 0 ? hops[^1].GetValueOrDefault("proto") : null];
+        return schemes.All(s => s is null) ? null : schemes.All(s => s is null || s.Equals("https", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string? Nearest(HttpRequest request, string header)

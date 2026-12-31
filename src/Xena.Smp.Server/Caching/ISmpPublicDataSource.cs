@@ -20,23 +20,18 @@ public interface ISmpPublicDataSource
 
 /// <summary>Reads the public data with the managers.</summary>
 public sealed class SmpPublicDataSource(
-    ServiceGroupManager serviceGroups,
     ServiceInformationManager serviceInformation,
-    RedirectManager redirects,
     BusinessCardManager businessCards,
     SettingsManager settings) : ISmpPublicDataSource
 {
     /// <inheritdoc/>
     public async Task<SmpPublicParticipant?> LoadParticipantAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken)
     {
-        var serviceGroup = await serviceGroups.GetAsync(participantId, cancellationToken);
-        if (serviceGroup is null)
+        if (await serviceInformation.GetCompleteAsync(participantId, cancellationToken) is not var (serviceGroup, infos, redirectList))
         {
             return null;
         }
 
-        var infos = await serviceInformation.GetAllOfServiceGroupAsync(serviceGroup.ParticipantId, cancellationToken);
-        var redirectList = await redirects.GetAllOfServiceGroupAsync(serviceGroup.ParticipantId, cancellationToken);
         var businessCard = await businessCards.GetAsync(serviceGroup.ParticipantId, cancellationToken);
         return SmpPublicParticipant.Of(serviceGroup, infos, redirectList, businessCard);
     }

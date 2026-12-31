@@ -7,10 +7,17 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.ResponseCompression;
 using Xena.Smp.Data;
+using Xena.Smp.Data.Entities;
+using Xena.Smp.Data.Managers;
 using Xena.Smp.Hooks;
 using Xena.Smp.Server.Caching;
 using Xena.Smp.Server.Rest;
+using Xena.Smp.Server.Security;
+using Xena.Smp.Server.Telemetry;
 
 namespace Xena.Smp.Server;
 
@@ -38,8 +45,10 @@ public static class SmpServerServiceCollectionExtensions
                     o.Cache.Garnet = configuration.GetConnectionString("Garnet");
                 }
             })
-            .Validate(o => AreOptionsValid(o), "Smp:IdentifierType, Smp:RestType or Smp:PublicUrlMode is unknown")
+            .Validate(o => AreOptionsValid(o), "Smp:IdentifierType, Smp:RestType, Smp:PublicUrlMode or Smp:TrustedProxies is invalid, or Smp:PublicUrl is no https URL")
+            .Validate(o => o.OpenTelemetry.IsValid, "Smp:OpenTelemetry:Endpoint is no http or https URL, or MetricsInterval is not between 1 second and 1 day")
             .ValidateOnStart();
+        services.AddSmpTelemetry(configuration);
 
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<SmpGarnetConnection>();
@@ -50,11 +59,99 @@ public static class SmpServerServiceCollectionExtensions
 
         // drops cached data on all nodes after each change
         services.AddSingleton<ISmpChangeListener, SmpCacheInvalidator>();
+
+        // the audit names the user of the request
+        services.AddHttpContextAccessor();
+        services.TryAddSingleton<ICurrentUserProvider, SmpHttpCurrentUserProvider>();
         services.AddSmpData(connectionString);
+        services.TryAddSingleton<ApiTokenManager>();
+        services.AddIdentityCore<SmpUser>(o =>
+            {
+                o.User.RequireUniqueEmail = false;
+                o.Lockout.AllowedForNewUsers = true;
+                o.Lockout.MaxFailedAccessAttempts = 5;
+                o.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(5);
+            })
+            .AddRoles<SmpRole>()
+            .AddEntityFrameworkStores<SmpDbContext>()
+            .AddDefaultTokenProviders();
+        services.TryAddSingleton<SmpIdentityInitializer>();
+        services.TryAddSingleton<SmpApiAuthenticator>();
+        services.TryAddSingleton<SmpServiceGroupApi>();
+        services.TryAddSingleton<SmpAccessPointApi>();
+        services.TryAddSingleton<SmpBackgroundWork>();
+        services.AddHostedService(p => p.GetRequiredService<SmpBackgroundWork>());
+        services.TryAddSingleton<SmpBulkChangeApi>();
+        services.TryAddSingleton<SmpExchangeApi>();
+        services.TryAddSingleton<SmpHealthEndpoints>();
+
+        // the order is the preference when a client takes several: zstd, and gzip for the clients without it
+        services.AddResponseCompression(o =>
+        {
+            o.EnableForHttps = true;
+            o.Providers.Add<ZstandardCompressionProvider>();
+            o.Providers.Add<GzipCompressionProvider>();
+        });
         services.AddDataProtection()
             .SetApplicationName(DataProtectionApplicationName)
             .PersistKeysToDbContext<SmpDbContext>();
         return services;
+    }
+
+    /// <summary>
+    /// Migrates the database, creates the predefined data, the roles and, in an empty database, the first
+    /// administrator. Safe when several nodes start at once.
+    /// </summary>
+    public static async Task InitializeSmpAsync(this IServiceProvider services, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        await services.GetRequiredService<SmpDatabaseInitializer>().InitializeAsync(cancellationToken);
+        await services.GetRequiredService<SmpIdentityInitializer>().InitializeAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Requires HTTPS, compresses the responses and answers <c>/ping</c>, <c>/smp-status/</c>, <c>/smp-ready</c>, the management REST API and the public read REST
+    /// API; any other request goes on to the next middleware.
+    /// </summary>
+    public static IApplicationBuilder UseSmpServer(this IApplicationBuilder app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        app.UseMiddleware<SmpTelemetryMiddleware>();
+        app.UseMiddleware<SmpHttpsMiddleware>();
+        app.UseResponseCompression();
+        var health = app.ApplicationServices.GetRequiredService<SmpHealthEndpoints>();
+        app.Use(async (context, next) =>
+        {
+            var path = context.Request.Path;
+            if (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
+            {
+                if (path.Equals("/ping", StringComparison.Ordinal) || path.Equals("/ping/", StringComparison.Ordinal))
+                {
+                    SmpTelemetry.SetRoute(context, "/ping");
+                    context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+                    await context.Response.WriteAsync("pong", context.RequestAborted);
+                    return;
+                }
+
+                if (path.Equals("/smp-status", StringComparison.Ordinal) || path.Equals("/smp-status/", StringComparison.Ordinal))
+                {
+                    SmpTelemetry.SetRoute(context, "/smp-status");
+                    await health.WriteStatusAsync(context);
+                    return;
+                }
+
+                if (path.Equals("/smp-ready", StringComparison.Ordinal) || path.Equals("/smp-ready/", StringComparison.Ordinal))
+                {
+                    SmpTelemetry.SetRoute(context, "/smp-ready");
+                    await health.WriteReadyAsync(context);
+                    return;
+                }
+            }
+
+            await next(context);
+        });
+        app.UseMiddleware<SmpManagementApiMiddleware>();
+        return app.UseSmpPublicApi();
     }
 
     /// <summary>Answers the public read REST API; place it after routing of the other parts of the application.</summary>
@@ -71,8 +168,9 @@ public static class SmpServerServiceCollectionExtensions
             _ = options.GetIdentifierType();
             _ = options.GetRestType();
             _ = options.GetPublicUrlMode();
+            _ = options.GetTrustedProxies();
             return options.GetPublicUrlMode() != SmpPublicUrlMode.Default || string.IsNullOrWhiteSpace(options.PublicUrl)
-                || Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out _);
+                || (Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps);
         }
         catch (InvalidOperationException)
         {

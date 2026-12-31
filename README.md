@@ -6,7 +6,7 @@
 
 An SMP tells the senders of an eDelivery network where a participant receives documents: which document types and processes it supports, the URL of its access point and the certificate to encrypt for.
 
-> **The port is in progress.** The storage, the public read REST API with signed responses and the multi-node cache are done. Writing the data (REST API and administration) is not there yet, see [Status](#status). Do not run it as an SMP yet.
+> **The port is in progress.** The storage, the public and the writing REST API, import and export and the multi-node cache are done. The administration, the SML and the Peppol Directory are not there yet, see [Status](#status). Do not run it as an SMP yet.
 
 ---
 
@@ -16,7 +16,7 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 *   **Access Points as records of their own.** An endpoint can reference an Access Point instead of keeping a URL and a certificate itself. A new certificate or URL is then changed once and holds for every participant. This extension comes from the [fork of phoss-SMP](https://github.com/vrbyjimmy/phoss-smp).
 *   **ASP.NET Core Identity** for the users of the administration, with two-factor authentication (TOTP), and tokens for the REST API.
 *   **Several nodes**: any number of servers on one database, with a distributed cache on [FusionCache](https://github.com/ZiggyCreatures/FusionCache) and [Garnet](https://github.com/microsoft/garnet).
-*   **Administration in Vue 3 and TypeScript** (planned).
+*   **Administration in Vue 3 and TypeScript** (planned), served by the same application as the public API: one process, one image.
 
 ## Status
 
@@ -27,13 +27,14 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | Identifiers of Peppol, OASIS BDXR 1 and 2, DBNAlliance and simple | done |
 | Public REST API: Peppol SMP 1, OASIS BDXR SMP 1.0 and 2.0, signed responses, HTTP caching | done |
 | Multi-node operation with a distributed cache (FusionCache, Garnet), Data Protection keys in PostgreSQL | done |
-| Writing REST API, Access Point REST API, import and export | planned |
+| Writing REST API, Access Point REST API, bulk changes, import and export, status and readiness | done |
 | SML registration, Peppol Directory, participant migration between SMPs | planned |
-| Logins, roles, TOTP, API tokens | tables done, the rest planned |
+| Users (ASP.NET Core Identity), the Administrator role, API tokens of the REST API | done |
+| Logins and TOTP in the administration | planned |
 | Administration (Vue 3) and Docker image | planned |
 | The same database structure as phoss-SMP with the Access Points of the fork, also for users, roles, tokens and two-factor logins; taking over a phoss-SMP database | [planned](docs/port-plan.md#1-the-same-database-structure) |
 | Cache as in the fork of phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | [planned](docs/port-plan.md#2-the-cache-as-in-the-fork) |
-| OpenTelemetry as in the fork of phoss-SMP: traces, metrics and logs by OTLP | [planned](docs/port-plan.md#3-opentelemetry-as-in-the-fork) |
+| OpenTelemetry as in the fork of phoss-SMP: traces, metrics and logs by OTLP | done; the calls to SML and Directory come with these |
 
 ## Projects
 
@@ -75,7 +76,7 @@ await services.GetRequiredService<ServiceInformationManager>()
 
 ## Running the server
 
-`src/Xena.Smp.Server` migrates the database at start-up and answers the public queries of the configured specification:
+`src/Xena.Smp.Server` migrates the database at start-up (and creates the first administrator, see below) and answers the public queries of the configured specification:
 
 | Query | Peppol SMP 1 and OASIS BDXR SMP 1 | OASIS BDXR SMP 2 |
 | --- | --- | --- |
@@ -88,17 +89,103 @@ await services.GetRequiredService<ServiceInformationManager>()
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `ConnectionStrings:Smp` | | The PostgreSQL database. |
+| `ConnectionStrings:Smp` | | The PostgreSQL database, through PgBouncer, e.g. `Host=pgbouncer;Port=6432;Database=smp;...`; see [PgBouncer](#pgbouncer). |
 | `ConnectionStrings:Garnet` or `Smp:Cache:Garnet` | empty | Garnet (or Redis), e.g. `garnet:6379`. Empty: each node caches in its memory alone. |
 | `Smp:IdentifierType` | `peppol` | `peppol`, `peppol-lax`, `simple`, `bdxr1`, `bdxr2` or `dbnalliance`. |
 | `Smp:RestType` | `peppol` | `peppol`, `bdxr` (OASIS BDXR SMP 1) or `bdxr2`. |
-| `Smp:PublicUrl`, `Smp:PublicUrlMode` | empty, `default` | The URL in the responses: the configured one with the path of the application (`https://smp.example.org/smp`), or built by `request`, `x-forwarded-header`, `forwarded-header`. |
+| `Smp:PublicUrl`, `Smp:PublicUrlMode` | empty, `default` | The URL in the responses, always `https`: the configured one with the path of the application (`https://smp.example.org/smp`), or built by `request`, `x-forwarded-header`, `forwarded-header`. |
+| `Smp:TrustedProxies` | empty | Addresses or networks (`["10.0.0.0/8"]`) of the reverse proxies where HTTPS ends, see [HTTPS](#https). |
 | `Smp:ForceRoot` | `false` | Leave the path of the application out of the URLs built from the request (behind a proxy that strips it). |
 | `Smp:Keystore:Path`, `Password`, `KeyAlias` | | The PKCS#12 file with the signing key; the alias is the name of the entry (or the common name of its certificate). A PEM certificate with `PrivateKeyPath` works too. |
 | `Smp:Rest:HttpCacheMaxAge`, `HttpCacheETag`, `HttpCacheLastModified` | off | HTTP caching of the responses. |
 | `Smp:Rest:PayloadOnError` | `true` | Tell the reason of an error in the body. |
 | `Smp:Cache:Duration`, `MemoryDuration` | 30 min, 1 min | How long a value stays in Garnet and in the memory of a node. |
 | `Smp:Cache:MissDuration`, `MaxMemoryEntries` | 10 s, 100 000 | How long a node remembers an unknown participant (in memory only), and how many values a node keeps. |
+| `Smp:Rest:AuthErrorDetails` | `false` | Tell why a login of the REST API failed; else only "Username and/or password are invalid!". |
+| `Smp:Rest:BasicAuthEnabled` | `true` | Accept `Authorization: Basic` (user name and password) beside API tokens. |
+| `Smp:Rest:DeleteNotFoundOk` | `false` | Answer a DELETE of something that does not exist with 204 instead of 404. |
+| `Smp:Rest:MaxRequestBodySize`, `MaxImportBodySize` | 10 MB, 512 MB | The largest request body of the API and of an import. |
+| `Smp:ReadOnly` | `false` | A node that only answers the public queries: no writing API, no import or export. |
+| `Smp:StatusEnabled` | `false` | Answer `/smp-status/` with the versions and the configuration. |
+| `Smp:ReadyTimeout` | 2 s | The time limit of the database check of `/smp-ready`. |
+| `Smp:InitialAdministrator:UserName`, `Password` | empty | In an empty database, the first user, with the role `Administrator`. Remove the password once the server has started. |
+| `Smp:OpenTelemetry:Enabled` | `false` | Send traces, metrics and logs to an OpenTelemetry collector, see [OpenTelemetry](#opentelemetry). |
+| `Smp:OpenTelemetry:ServiceName` | `xena-smp` | The service name, the same on all nodes. |
+| `Smp:OpenTelemetry:Endpoint` | `http://localhost:4317` | The address of the collector (OTLP over gRPC). |
+| `Smp:OpenTelemetry:MetricsInterval` | 30 s | How often the metrics are sent. |
+
+### HTTPS
+
+HTTPS is required, as the Peppol SMP specification requires since 1.4.0. A request by HTTP is refused with 403 and not redirected (the specification advises against redirects); only the probes `/ping` and `/smp-ready` answer by HTTP too. There are two ways:
+
+*   The server has the certificate itself: `Kestrel:Endpoints:Https:Url` = `https://*:443`, `Kestrel:Endpoints:Https:Certificate:Path` and `Password` (or `KeyPath` for PEM files). TLS 1.2 and 1.3 are offered.
+*   HTTPS ends at a reverse proxy that sends `X-Forwarded-Proto: https` (or `Forwarded: proto=https`). The proxy must be on the same machine or in `Smp:TrustedProxies`; the header of anyone else is ignored. What it says counts even when the proxy itself connects by HTTPS: in a chain of proxies the last one must pass on how the client connected, not how the proxy before it did.
+
+### PgBouncer
+
+The server connects to PostgreSQL through [PgBouncer](https://www.pgbouncer.org/) in the transaction mode (`pool_mode = transaction`). It uses nothing that lives longer than a transaction: the locks between the nodes are transaction locks. Create the database before the first start; the tables are made by the server. An import, an export or a bulk change holds one connection of the pool for its lock beside the one it works with, so leave `idle_transaction_timeout` of PgBouncer and `idle_in_transaction_session_timeout` of PostgreSQL off, or longer than an import takes.
+
+### OpenTelemetry
+
+With `Smp:OpenTelemetry:Enabled` a node sends traces, metrics and logs by OTLP over gRPC to a collector, by default on the same machine. A setting that is empty comes from the standard `OTEL_*` variable (`OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_METRIC_EXPORT_INTERVAL`), else it has its default. Without a collector the server works as usual; only an `Endpoint` or `MetricsInterval` that is no valid value stops it at the start, as any wrong setting does.
+
+- **Metrics**: `http.server.request.duration`, `http.server.request.count` and `http.server.active_requests` with the names, attributes and buckets of the fork of phoss-SMP; `smp.cache.invalidations`, `smp.cache.garnet.connected`, and those of FusionCache (hits and misses) and of the .NET runtime. `http.route` is a template such as `/{ServiceGroupId}/services/{DocumentTypeId}`, `not-found` for every 404 and `other` for an unknown path or a request refused because it came by HTTP.
+- **Traces**: each request except `/ping` and `/smp-ready`, continuing the trace of the caller (`traceparent`), with the calls to PostgreSQL and the cache, signing, export, import and bulk changes. The spans have the path, so the identifier of the participant too, and the SQL without the values of its parameters.
+- **Logs** as the `Logging` section selects them, linked to their trace.
+- `service.instance.id` is `host:process id`, which tells the nodes apart.
+
+A collector that prints what it gets:
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: localhost:4317
+exporters:
+  debug:
+service:
+  pipelines:
+    traces: { receivers: [otlp], exporters: [debug] }
+    metrics: { receivers: [otlp], exporters: [debug] }
+    logs: { receivers: [otlp], exporters: [debug] }
+```
+
+### Compression
+
+Responses are compressed when the client accepts it: by `zstd` when it is in `Accept-Encoding`, else by `gzip`.
+
+### The writing REST API
+
+The REST API of phoss-SMP: the same paths, bodies and answers. A call that changes something needs `Authorization: Bearer <API token>` or `Authorization: Basic <user name:password>`; a service group can be changed only by its owner.
+
+| Call | Who |
+| --- | --- |
+| `PUT`, `DELETE /{participant}` (`?create-in-sml=false`, `?delete-in-sml=false`) | any user; the owner |
+| `PUT`, `DELETE /{participant}/services/{document type}` (endpoints or a redirect), `DELETE /{participant}/services` | the owner |
+| `PUT /{participant}/services/{document type}/{process}` (one endpoint), `DELETE` (the process) | the owner |
+| `GET`, `PUT`, `DELETE /{participant}/customproperties[/{name}]`, `PUT /{participant}/customproperties/{public or private}/{name}` | anyone reads the public ones; the owner |
+| `PUT`, `DELETE /businesscard/{participant}` | the owner, when the Peppol Directory integration is on |
+| `GET /list/{user}` | the user |
+| `GET /servicegroupids/all` | any user |
+| `GET /accesspoint/list`, `GET`, `PUT`, `DELETE /accesspoint/name/{name}`, `POST /accesspoint/name/{name}/use-for-matching-endpoints` | administrators |
+| `POST /endpoints/{url, technicalcontacturl, servicevalidity, certificate}/bulk-change` (JSON; `?wait=true` waits for the result) | administrators |
+| `GET /exchange/export/all/xml/v1`, `/exchange/export/outboundmigip/xml/v1` | administrators |
+| `GET /exchange/export/byowner/{user}/xml/v1`, `/exchange/export/specific/{participant}/xml/v1` | the user or the owner; administrators |
+| `PUT /exchange/import/xml/v1/{default owner}` (`?overwrite-existing=true`, `?dry-run=true`) | administrators |
+| `GET /ping`, `/smp-ready`, `/smp-status/` | anyone |
+
+As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity overlaps another of the same transport profile is refused (change it by the `PUT` of the whole service metadata). A bulk change of the validity sets the dates as given and does not look for overlaps, as in phoss-SMP. An endpoint whose address is `accesspoint:{name}` and that has no certificate takes both from that Access Point. The export and import files are those of phoss-SMP (XML version 1.0), so that data moves between the two. Where Xena.Smp differs from phoss-SMP:
+
+*   The user is checked before the body is read, Basic authentication is refused for users with two-factor authentication and can be switched off, and a user locked out of the administration is refused. Failed passwords of the API do not lock a user out (anyone could lock any user out by them); limit the rate of requests in front of the server.
+*   The Access Point API, the bulk changes, the export of all and the import are for administrators only.
+*   An import checks the lengths of all values and the business cards first, and replaces each service group with everything below it in one transaction. Participant migrations, and a business card that is not in the file, stay (phoss-SMP deletes them).
+*   An endpoint without its own valid URL and certificate (or an Access Point) is refused, and so is what can not be stored: several certificates of an endpoint or several redirects of a document type in OASIS BDXR SMP 2.
+*   The URL and the certificate of an Access Point are checked when it is saved.
+*   A `PUT` of an existing service group keeps its custom properties.
+*   Endpoints and a redirect of one document type replace each other (phoss-SMP keeps both and keeps answering the redirect).
+*   An export, an import and a bulk change run once at a time in the whole cluster (a PostgreSQL advisory lock), not only on one node; a second bulk change is answered 503 while one runs.
+*   A write that conflicts with a concurrent one is answered 409.
 
 ### Several nodes
 
@@ -106,11 +193,13 @@ Run any number of nodes on one database and one Garnet behind a load balancer. E
 
 ## Building and testing
 
-You need the .NET 11 SDK and a PostgreSQL. The tests start their own Garnet. They make a database for each test and drop it again; by default they connect to `localhost:5432` as `postgres` with the password `postgres`. Another server is given in `XENA_SMP_TEST_POSTGRES`:
+You need the .NET 11 SDK, a PostgreSQL and a PgBouncer in front of it (`tests/pgbouncer` has its configuration). The tests start their own Garnet. They make a database for each test and drop it again; by default they connect as `postgres` with the password `postgres` to PostgreSQL on `localhost:5432` (to make the databases) and to PgBouncer on `localhost:6432` (everything else). Others are given in `XENA_SMP_TEST_POSTGRES` and `XENA_SMP_TEST_PGBOUNCER`:
 
 ```bash
 docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:18
+(cd tests/pgbouncer && pgbouncer -d pgbouncer.ini)
 export XENA_SMP_TEST_POSTGRES="Host=localhost;Port=5432;Username=postgres;Password=postgres"
+export XENA_SMP_TEST_PGBOUNCER="Host=localhost;Port=6432;Username=postgres;Password=postgres"
 dotnet test
 ```
 

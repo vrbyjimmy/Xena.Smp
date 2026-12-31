@@ -52,6 +52,12 @@ public static class AuditObjectTypes
 
     /// <summary>Settings.</summary>
     public const string Settings = "smp-settings";
+
+    /// <summary>API token of a user (not in phoss-SMP).</summary>
+    public const string ApiToken = "smp-api-token";
+
+    /// <summary>User (not in phoss-SMP).</summary>
+    public const string User = "smp-user";
 }
 
 /// <summary>Writes the audit trail.</summary>

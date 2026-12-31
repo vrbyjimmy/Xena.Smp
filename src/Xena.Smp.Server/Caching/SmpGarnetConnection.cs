@@ -38,6 +38,18 @@ public sealed class SmpGarnetConnection : IAsyncDisposable
     /// <summary>Whether Garnet is configured.</summary>
     public bool IsConfigured => _configuration is not null;
 
+    /// <summary>Whether the connection is made and up.</summary>
+    public bool IsConnected
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _connection is { IsCompletedSuccessfully: true } connection && connection.Result.IsConnected;
+            }
+        }
+    }
+
     /// <summary>The connection; only when <see cref="IsConfigured"/>. A failed attempt is made again on the next call.</summary>
     public Task<IConnectionMultiplexer> GetAsync()
     {

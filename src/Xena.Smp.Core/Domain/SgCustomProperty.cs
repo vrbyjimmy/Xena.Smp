@@ -80,7 +80,7 @@ public sealed partial record SgCustomProperty
     public static bool IsCharacterForbiddenInValue(char c) => c is '\r' or '\n' or '\0';
 
     /// <summary>Whether a value is valid: at most 256 characters, none of them forbidden; empty is fine.</summary>
-    public static bool IsValidValue(string? value) => value is not null && value.Length <= ValueMaxLength && !value.Any(IsCharacterForbiddenInValue);
+    public static bool IsValidValue(string? value) => value is not null && value.Length <= ValueMaxLength && !value.Any(IsCharacterForbiddenInValue) && SmpXmlText.IsValid(value);
 
     /// <summary>A private property.</summary>
     public static SgCustomProperty CreatePrivate(string name, string value) => new(SgCustomPropertyType.Private, name, value);
@@ -96,7 +96,7 @@ public sealed partial record SgCustomProperty
     {
         var typeId = SmpJson.GetString(json, "type");
         var type = SgCustomPropertyTypes.FromId(typeId) ?? throw new InvalidOperationException($"Failed to resolve SG custom property type '{typeId}'");
-        return new SgCustomProperty(type, SmpJson.GetString(json, "name") ?? string.Empty, SmpJson.GetString(json, "value") ?? string.Empty);
+        return new SgCustomProperty(type, SmpJson.GetString(json, "name") ?? string.Empty, SmpXmlText.Clean(SmpJson.GetString(json, "value") ?? string.Empty));
     }
 
     [GeneratedRegex("^[a-zA-Z0-9\\.\\-_]{1,256}\\z")]
@@ -181,4 +181,23 @@ public sealed class SgCustomPropertyList : IEquatable<SgCustomPropertyList>, IEn
 
     /// <inheritdoc/>
     public override int GetHashCode() => _list.Count;
+}
+
+/// <summary>A custom property of a known meaning, whose value must follow a rule (<c>ESGPredefinedCustomProperty</c> of phoss-SMP).</summary>
+public sealed partial record SgPredefinedCustomProperty(string Name, string DisplayName, string ValueRule, Func<string, bool> IsSpecificValueValid)
+{
+    /// <summary>The Croatian OIB number (<c>hr.oib</c>): 11 digits.</summary>
+    public static readonly SgPredefinedCustomProperty HrOib = new("hr.oib", "Croatian OIB number", "Must be 11 digit numerical", v => OibRegex().IsMatch(v));
+
+    /// <summary>All predefined properties.</summary>
+    public static IReadOnlyList<SgPredefinedCustomProperty> All { get; } = [HrOib];
+
+    /// <summary>The predefined property of the name, or <c>null</c>.</summary>
+    public static SgPredefinedCustomProperty? Of(string? name) => All.FirstOrDefault(p => p.Name == name);
+
+    /// <summary>Whether the value is valid for a custom property at all and for this one.</summary>
+    public bool IsValueValid(string? value) => SgCustomProperty.IsValidValue(value) && IsSpecificValueValid(value!);
+
+    [GeneratedRegex("^[0-9]{11}\\z")]
+    private static partial Regex OibRegex();
 }

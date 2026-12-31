@@ -27,15 +27,9 @@ public sealed class BusinessCardManager(SmpManagerServices services)
     public async Task<bool> CreateOrUpdateAsync(SmpBusinessCard businessCard, bool syncToDirectory = true, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(businessCard);
-        if (businessCard.Entities.Count == 0)
+        if (FindIncomplete(businessCard) is { } error)
         {
-            // the entities are the rows: a card of none could not be told from no card
-            throw new SmpBadRequestException("A business card needs at least one business entity");
-        }
-
-        if (businessCard.Entities.Exists(e => e.Names.Count == 0 || string.IsNullOrEmpty(e.CountryCode)))
-        {
-            throw new SmpBadRequestException("Every business entity needs a name and a country code");
+            throw new SmpBadRequestException(error);
         }
 
         bool created;
@@ -54,7 +48,7 @@ public sealed class BusinessCardManager(SmpManagerServices services)
             created = await db.BusinessEntities.Where(x => x.ParticipantId == pid).ExecuteDeleteAsync(cancellationToken) == 0;
             db.BusinessEntities.AddRange(businessCard.Entities.Select(e => ToRow(pid, e)));
             await db.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -79,6 +73,46 @@ public sealed class BusinessCardManager(SmpManagerServices services)
         return created;
     }
 
+    /// <summary>Why the business card can not be saved (incomplete, a value too long), or <c>null</c>; nothing is saved.</summary>
+    public async Task<string?> FindErrorAsync(SmpBusinessCard businessCard, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(businessCard);
+        if (FindIncomplete(businessCard) is { } error)
+        {
+            return error;
+        }
+
+        foreach (var entity in businessCard.Entities)
+        {
+            await using var db = await services.CreateContextAsync(cancellationToken);
+            if (SmpRowChecker.FindError(db, ToRow(businessCard.Id, entity)) is { } invalid)
+            {
+                return invalid;
+            }
+        }
+
+        return null;
+    }
+
+    internal static string? FindIncomplete(SmpBusinessCard businessCard)
+    {
+        if (businessCard.Entities.Count == 0)
+        {
+            // the entities are the rows: a card of none could not be told from no card
+            return "A business card needs at least one business entity";
+        }
+
+        if (businessCard.Entities.Exists(e => e.Names.Count == 0 || string.IsNullOrEmpty(e.CountryCode)))
+        {
+            return "Every business entity needs a name and a country code";
+        }
+
+        // as the schema of the published card wants them
+        return businessCard.Entities.Exists(e => e.CountryCode.Length != 2 || e.Names.Exists(n => n.LanguageCode is { Length: not 2 }))
+            ? "The country code and the language codes of a business entity must have 2 characters"
+            : null;
+    }
+
     /// <summary>Deletes the business card of a participant. Returns whether it was there.</summary>
     public async Task<bool> DeleteAsync(ParticipantIdentifier participantId, bool syncToDirectory = true, CancellationToken cancellationToken = default)
     {
@@ -89,7 +123,7 @@ public sealed class BusinessCardManager(SmpManagerServices services)
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             await services.LockServiceGroupAsync(db, participantId, cancellationToken);
             deleted = await db.BusinessEntities.Where(x => x.ParticipantId == pid).ExecuteDeleteAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
         }
 
         if (deleted == 0)
@@ -167,7 +201,7 @@ public sealed class BusinessCardManager(SmpManagerServices services)
         return await db.BusinessEntities.Select(x => x.ParticipantId).Distinct().LongCountAsync(cancellationToken);
     }
 
-    private static BusinessEntityRow ToRow(string participantId, SmpBusinessCardEntity entity) => new()
+    internal static BusinessEntityRow ToRow(string participantId, SmpBusinessCardEntity entity) => new()
     {
         Id = entity.Id,
         ParticipantId = participantId,

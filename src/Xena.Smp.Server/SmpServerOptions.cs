@@ -30,6 +30,12 @@ public sealed class SmpServerOptions
     public string? PublicUrl { get; set; }
 
     /// <summary>
+    /// The addresses or networks (<c>10.0.0.5</c>, <c>10.0.0.0/8</c>) of the reverse proxies where HTTPS ends; only they
+    /// may say by a header that a request came by HTTPS. A proxy on the same machine needs no entry.
+    /// </summary>
+    public IList<string> TrustedProxies { get; } = [];
+
+    /// <summary>
     /// How the URL of the responses is found: <c>default</c> (<see cref="PublicUrl"/>, else the request),
     /// <c>request</c>, <c>x-forwarded-header</c> or <c>forwarded-header</c> (<c>smp.publicurl.mode</c>).
     /// </summary>
@@ -50,6 +56,26 @@ public sealed class SmpServerOptions
     /// <summary>The distributed cache.</summary>
     public SmpCacheOptions Cache { get; set; } = new();
 
+    /// <summary>Traces, metrics and logs for an OpenTelemetry collector.</summary>
+    public SmpOpenTelemetryOptions OpenTelemetry { get; set; } = new();
+
+    /// <summary>
+    /// Whether the SMP only answers the public reads (<c>smp.readonly</c>): no write API, no management. For nodes that
+    /// only serve the published data.
+    /// </summary>
+    public bool ReadOnly { get; set; }
+
+    /// <summary>Whether <c>/smp-status/</c> tells the configuration (<c>smp.status.enabled</c>).</summary>
+    public bool StatusEnabled { get; set; }
+
+    /// <summary>How long the checks of <c>/smp-ready</c> may take (<c>smp.ready.timeout</c>); zero = no limit.</summary>
+    public TimeSpan ReadyTimeout { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// The first administrator, created at the start when the database has no user yet. Leave empty once it exists.
+    /// </summary>
+    public SmpInitialAdministratorOptions InitialAdministrator { get; set; } = new();
+
     /// <summary>The MimeCode of certificates in OASIS BDXR SMP 2 responses (<c>smp.bdxr2.certificate.mimecode</c>).</summary>
     public string Bdxr2CertificateMimeCode { get; set; } = SmpXmlOptions.DefaultBdxr2CertificateMimeCode;
 
@@ -64,6 +90,12 @@ public sealed class SmpServerOptions
     public SmpRestType GetRestType()
         => SmpRestTypes.FromId(RestType) ?? throw new InvalidOperationException($"Unknown Smp:RestType '{RestType}'");
 
+    /// <summary>The trusted proxies as networks.</summary>
+    public IReadOnlyList<System.Net.IPNetwork> GetTrustedProxies() => [.. TrustedProxies.Select(p =>
+        System.Net.IPNetwork.TryParse(p, out var network) ? network
+        : System.Net.IPAddress.TryParse(p, out var address) ? new System.Net.IPNetwork(address, address.GetAddressBytes().Length * 8)
+        : throw new InvalidOperationException($"Smp:TrustedProxies '{p}' is no address and no network"))];
+
     /// <summary>The URL mode as a value.</summary>
     public SmpPublicUrlMode GetPublicUrlMode() => PublicUrlMode?.Trim().ToLowerInvariant() switch
     {
@@ -76,6 +108,36 @@ public sealed class SmpServerOptions
 
     /// <summary>The XML options.</summary>
     public SmpXmlOptions GetXmlOptions() => new() { Bdxr2CertificateMimeCode = Bdxr2CertificateMimeCode, Bdxr2CertificateTypeCode = Bdxr2CertificateTypeCode };
+}
+
+/// <summary>
+/// Traces, metrics and logs, sent by OTLP to an OpenTelemetry collector. What is empty comes from the standard
+/// <c>OTEL_*</c> environment variables, else it has the default.
+/// </summary>
+public sealed class SmpOpenTelemetryOptions
+{
+    /// <summary>The service name when none is configured.</summary>
+    public const string DefaultServiceName = "xena-smp";
+
+    /// <summary>How often the metrics are sent when nothing is configured.</summary>
+    public static readonly TimeSpan DefaultMetricsInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>Whether telemetry is sent.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>The service name, the same on all nodes (<c>OTEL_SERVICE_NAME</c>, default <see cref="DefaultServiceName"/>).</summary>
+    public string? ServiceName { get; set; }
+
+    /// <summary>The address of the collector (<c>OTEL_EXPORTER_OTLP_ENDPOINT</c>, default <c>http://localhost:4317</c>, gRPC).</summary>
+    public string? Endpoint { get; set; }
+
+    /// <summary>How often the metrics are sent (<c>OTEL_METRIC_EXPORT_INTERVAL</c>, default 30 s).</summary>
+    public TimeSpan? MetricsInterval { get; set; }
+
+    /// <summary>Whether the endpoint and the interval can be used.</summary>
+    public bool IsValid => !Enabled
+        || ((string.IsNullOrWhiteSpace(Endpoint) || (Uri.TryCreate(Endpoint, UriKind.Absolute, out var url) && url.Scheme is "http" or "https"))
+            && (MetricsInterval is not { } interval || (interval >= TimeSpan.FromSeconds(1) && interval <= TimeSpan.FromDays(1))));
 }
 
 /// <summary>How the URL of the responses is found.</summary>
@@ -131,6 +193,27 @@ public sealed class SmpRestOptions
     /// </summary>
     public bool HttpCacheLastModified { get; set; }
 
+    /// <summary>
+    /// Whether a failed authentication tells why (<c>webapp.security.login.errordetails</c>); otherwise every failure
+    /// says "Username and/or password are invalid!".
+    /// </summary>
+    public bool AuthErrorDetails { get; set; }
+
+    /// <summary>
+    /// Whether the REST API takes Basic authentication with the login name and password. Users with two-factor
+    /// authentication always need an API token.
+    /// </summary>
+    public bool BasicAuthEnabled { get; set; } = true;
+
+    /// <summary>Whether a DELETE of something that does not exist answers 204 instead of 404 (<c>smp.rest.delete.notfound.ok</c>).</summary>
+    public bool DeleteNotFoundOk { get; set; }
+
+    /// <summary>The largest body of a write request, in bytes.</summary>
+    public long MaxRequestBodySize { get; set; } = 10 * 1024 * 1024;
+
+    /// <summary>The largest body of an import, in bytes.</summary>
+    public long MaxImportBodySize { get; set; } = 512L * 1024 * 1024;
+
     /// <summary>Whether any HTTP caching is enabled (then HEAD requests are answered too).</summary>
     public bool IsAnyHttpCachingEnabled => HttpCacheMaxAge > TimeSpan.Zero || HttpCacheETag || HttpCacheLastModified;
 }
@@ -170,4 +253,14 @@ public sealed class SmpCacheOptions
 
     /// <summary>How long a call to Garnet may take before the database is used instead.</summary>
     public TimeSpan GarnetTimeout { get; set; } = TimeSpan.FromMilliseconds(500);
+}
+
+/// <summary>The first administrator, created when the database has no user.</summary>
+public sealed class SmpInitialAdministratorOptions
+{
+    /// <summary>The login name (and e-mail address).</summary>
+    public string? UserName { get; set; }
+
+    /// <summary>The password; it must meet the password rules of ASP.NET Core Identity.</summary>
+    public string? Password { get; set; }
 }

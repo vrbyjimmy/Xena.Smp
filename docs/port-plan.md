@@ -7,7 +7,7 @@ Two sources:
 - **phoss-SMP** is [phax/phoss-smp](https://github.com/phax/phoss-smp), with the PostgreSQL scripts V1 to V42.
 - **The fork** is phoss-SMP with what phoss-SMP itself does not have: Access Points (added to its script V38), the cache of responses on Redis or Garnet, and OpenTelemetry.
 
-Order: the database first, before more users, tokens or logins are stored in tables that go away. The cache and OpenTelemetry do not depend on it.
+Order: the database first, before more users, tokens or logins are stored in tables that go away. The cache does not depend on it.
 
 ## 1. The same database structure
 
@@ -82,41 +82,6 @@ Kept as they are, better than in the fork: the generation guard and the second i
 
 ## 3. OpenTelemetry as in the fork
 
-phoss-SMP has no OpenTelemetry; it comes from the fork.
+Done, see [OpenTelemetry](../README.md#opentelemetry) in the README. Still to do:
 
-The fork sends traces and metrics by OTLP over gRPC to a collector on the same machine. Xena.Smp has nothing yet.
-
-### What stays the same
-
-So that existing dashboards go on working with only another `service.name`:
-
-- Metrics `http.server.request.duration` (histogram, seconds, buckets 0.005 to 10), `http.server.request.count` and `http.server.active_requests` (unit `{request}`), sent every 30 s.
-- Attributes of the duration and the count: `http.request.method`, `http.route`, `http.response.status_code` and, for an exception or a status of 500 and above, `error.type`.
-- `http.route` is the template, e.g. `/{ServiceGroupId}/services/{DocumentTypeId}`, never the path of the request. In the metrics every 404 is `not-found`, whatever its path; any other answer of an unknown path is `other`. The span keeps the template. There are at most 200 values. Identifiers of participants in it would make an endless number of time series.
-- Resource: `service.name` from the configuration, `service.version`, and `service.instance.id` as `host:process id`. All nodes share the name, so without the instance their counters overwrite each other.
-- One server span per request, `{method} {route}`; status `Error` from 500 on.
-- Telemetry never breaks a request or the start of the server.
-
-### Steps
-
-- [ ] Packages: `OpenTelemetry.Extensions.Hosting`, `OpenTelemetry.Exporter.OpenTelemetryProtocol`, `OpenTelemetry.Instrumentation.AspNetCore`, `OpenTelemetry.Instrumentation.Runtime`, `Npgsql.OpenTelemetry`, `ZiggyCreatures.FusionCache.OpenTelemetry`. The FusionCache and Npgsql ones in the version of their library. The instrumentation of StackExchange.Redis has no stable release; FusionCache reports the calls to Garnet.
-- [ ] **Settings** `Smp:OpenTelemetry`: `Enabled` (default `false`), `ServiceName` (default `xena-smp`), `Endpoint` (default `http://localhost:4317`), `MetricsInterval` (default 30 s). The standard `OTEL_*` variables work too: a value set in `Smp:OpenTelemetry` goes first, then the variable, then the default.
-- [ ] **Route.** ASP.NET Core sets `http.route` only for endpoints of its routing, and the REST API is answered by middleware. The middleware therefore sets the template of the matched query on the metrics (`IHttpMetricsTagsFeature`) and on the span, and renames the span. An endpoint of the routing already has the attribute and must not get it twice.
-- [ ] **Metrics.** Duration and active requests are those of ASP.NET Core, with views: the duration keeps only the attributes above, the active requests none, as in the fork. `http.server.request.count` is not a metric of ASP.NET Core: an own counter with the same attributes.
-- [ ] **Traces**: requests, PostgreSQL, cache, and own spans for signing, SML and Peppol Directory calls, import, export and bulk changes. No SQL parameters, tokens, passwords or request bodies in a span.
-- [ ] **Logs** by OTLP, linked to the trace. The fork configures a log appender for it, but no provider that exports the logs.
-- [ ] **Trace context** (`traceparent`) of the caller is continued. The fork reads the headers, but registers no propagator, so its traces always start anew.
-- [ ] **Cache metrics**: hits and misses of both levels, invalidations, and whether Garnet is reachable.
-- [ ] `/ping` and `/smp-ready` make no spans; their metrics stay.
-- [ ] README: settings and an example with a collector.
-
-### Tests
-
-With the in-memory exporter:
-
-- [ ] Names, units, attributes and buckets as listed above.
-- [ ] Two participants give one `http.route`; 404, unknown path, exception and 500 as described.
-- [ ] Two nodes have different `service.instance.id`.
-- [ ] A `traceparent` is continued.
-- [ ] No collector: the server starts and answers.
-- [ ] No token or password in any span or log.
+- [ ] Spans for the calls to the SML and to the Peppol Directory, together with these parts.

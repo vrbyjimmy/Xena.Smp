@@ -21,6 +21,7 @@ internal sealed class SmpTestHost : IAsyncDisposable
     {
         _app = app;
         Client = app.GetTestClient();
+        Client.BaseAddress = new Uri("https://localhost/");
     }
 
     public HttpClient Client { get; }
@@ -62,8 +63,7 @@ internal sealed class SmpTestHost : IAsyncDisposable
             app.UsePathBase(pathBase);
         }
 
-        app.MapGet("/ping", () => "pong");
-        app.UseSmpPublicApi();
+        app.UseSmpServer();
         await app.StartAsync();
         return new SmpTestHost(app);
     }

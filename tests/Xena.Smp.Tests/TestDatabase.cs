@@ -8,7 +8,10 @@ using Xena.Smp.Identifiers;
 
 namespace Xena.Smp.Tests;
 
-/// <summary>A database of its own on the PostgreSQL of XENA_SMP_TEST_POSTGRES, dropped at the end.</summary>
+/// <summary>
+/// A database of its own on the PostgreSQL of XENA_SMP_TEST_POSTGRES, dropped at the end. The SMP connects to it through
+/// the PgBouncer of XENA_SMP_TEST_PGBOUNCER, as deployed (see tests/pgbouncer).
+/// </summary>
 internal sealed class TestDatabase : IAsyncDisposable
 {
     private readonly string _server;
@@ -19,7 +22,10 @@ internal sealed class TestDatabase : IAsyncDisposable
         _server = Environment.GetEnvironmentVariable("XENA_SMP_TEST_POSTGRES") is { Length: > 0 } value
             ? value
             : "Host=localhost;Port=5432;Username=postgres;Password=postgres";
-        ConnectionString = new NpgsqlConnectionStringBuilder(_server) { Database = _name }.ConnectionString;
+        var pgBouncer = Environment.GetEnvironmentVariable("XENA_SMP_TEST_PGBOUNCER") is { Length: > 0 } bouncer
+            ? bouncer
+            : "Host=localhost;Port=6432;Username=postgres;Password=postgres";
+        ConnectionString = new NpgsqlConnectionStringBuilder(pgBouncer) { Database = _name }.ConnectionString;
         Services = new ServiceCollection()
             .AddSingleton<TimeProvider>(Clock)
             .AddSingleton<IRegistrationHook>(Hook)

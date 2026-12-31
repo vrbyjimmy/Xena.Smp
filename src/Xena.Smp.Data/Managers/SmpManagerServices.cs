@@ -41,6 +41,9 @@ public sealed partial class SmpManagerServices(
     /// <summary>A new context.</summary>
     public Task<SmpDbContext> CreateContextAsync(CancellationToken cancellationToken) => contextFactory.CreateDbContextAsync(cancellationToken);
 
+    // Every transaction is committed with CancellationToken.None: a commit cancelled half way may have happened, and then
+    // the change would be stored but neither told to the listeners (caches) nor audited.
+
     /// <summary>Calls all listeners; the exception of one is logged.</summary>
     public async Task NotifyAsync(Func<ISmpChangeListener, Task> call)
     {
@@ -62,26 +65,51 @@ public sealed partial class SmpManagerServices(
     /// does this before it changes a row, so that such changes wait for each other and never deadlock. Returns whether
     /// the service group exists.
     /// </summary>
+    /// <exception cref="SmpUnauthorizedException">It is not of the owner of <see cref="SmpOwnerGuard"/>.</exception>
     public async Task<bool> LockServiceGroupAsync(SmpDbContext db, ParticipantIdentifier participantId, CancellationToken cancellationToken)
-        => (await db.Database.SqlQuery<int>(
+    {
+        var exists = false;
+        await WaitForLockAsync(async () => exists = (await db.Database.SqlQuery<int>(
             $"""
             SELECT 1 AS "Value" FROM smp_service_group
             WHERE businessidentifierscheme = {participantId.Scheme} AND businessidentifier = {participantId.Value} FOR UPDATE
-            """).ToListAsync(cancellationToken)).Count > 0;
+            """).ToListAsync(cancellationToken)).Count > 0);
+        if (exists && SmpOwnerGuard.RequiredOwnerId is { } owner
+            && !await db.Ownerships.AnyAsync(
+                x => x.ParticipantScheme == participantId.Scheme && x.ParticipantValue == participantId.Value && x.UserName == owner, cancellationToken))
+        {
+            throw new SmpUnauthorizedException($"The service group '{participantId.UriEncoded}' is owned by another user");
+        }
+
+        return exists;
+    }
 
     /// <summary>
     /// Locks out <see cref="LockSharedEndpointDataAsync"/> until the end of the transaction. For what saves endpoints;
     /// taken before the lock of the service group.
     /// </summary>
     public Task LockForSavingEndpointsAsync(SmpDbContext db, CancellationToken cancellationToken)
-        => db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock_shared({EndpointDataLock})", cancellationToken);
+        => WaitForLockAsync(() => db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock_shared({EndpointDataLock})", cancellationToken));
 
     /// <summary>
     /// Makes this the only transaction that changes data shared by endpoints of many service groups (Access Points, bulk
     /// changes, transport profiles), with no endpoint being saved meanwhile. Taken before any other lock.
     /// </summary>
     public Task LockSharedEndpointDataAsync(SmpDbContext db, CancellationToken cancellationToken)
-        => db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({EndpointDataLock})", cancellationToken);
+        => WaitForLockAsync(() => db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({EndpointDataLock})", cancellationToken));
+
+    // a change of all endpoints can take longer than a caller waits: ask to come back later, it is no error of the server
+    private static async Task WaitForLockAsync(Func<Task> takeLock)
+    {
+        try
+        {
+            await takeLock();
+        }
+        catch (Exception ex) when ((ex as NpgsqlException ?? ex.InnerException as NpgsqlException)?.InnerException is TimeoutException)
+        {
+            throw new SmpServiceUnavailableException("Another change of the endpoints is running. Please try again later");
+        }
+    }
 
     /// <summary>
     /// Locks a service group and sets its last modification. The time is taken after the lock, so that it never goes

@@ -33,13 +33,44 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
     /// </summary>
     /// <exception cref="SmpConflictException">The service group exists already.</exception>
     /// <exception cref="SmpSmlException">The SML refused the participant.</exception>
-    public async Task<SmpServiceGroup> CreateAsync(
+    public Task<SmpServiceGroup> CreateAsync(
         string ownerId,
         ParticipantIdentifier participantId,
         string? extension = null,
         SgCustomPropertyList? customProperties = null,
         bool createInSml = false,
         CancellationToken cancellationToken = default)
+        => CreateCoreAsync(ownerId, participantId, extension, customProperties, null, createInSml, cancellationToken);
+
+    /// <summary>
+    /// Creates a service group with everything below it in one transaction, as <see cref="ReplaceAsync"/> replaces one:
+    /// when anything fails, nothing of it stays, the registration in the SML included.
+    /// </summary>
+    /// <exception cref="SmpConflictException">The service group exists already.</exception>
+    /// <exception cref="SmpSmlException">The SML refused the participant.</exception>
+    /// <exception cref="SmpBadRequestException">A value can not be saved.</exception>
+    public Task<SmpServiceGroup> CreateCompleteAsync(
+        SmpServiceGroup serviceGroup,
+        IEnumerable<SmpServiceInformation> serviceInformation,
+        IEnumerable<SmpRedirect> redirects,
+        SmpBusinessCard? businessCard,
+        bool createInSml = false,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(serviceGroup);
+        var content = Content.Of(serviceGroup.ParticipantId, serviceInformation, redirects, businessCard);
+        return CreateCoreAsync(
+            serviceGroup.OwnerId, serviceGroup.ParticipantId, serviceGroup.Extensions.ToJsonString(), serviceGroup.CustomProperties, content, createInSml, cancellationToken);
+    }
+
+    private async Task<SmpServiceGroup> CreateCoreAsync(
+        string ownerId,
+        ParticipantIdentifier participantId,
+        string? extension,
+        SgCustomPropertyList? customProperties,
+        Content? content,
+        bool createInSml,
+        CancellationToken cancellationToken)
     {
         var serviceGroup = new SmpServiceGroup(ownerId, participantId, extension, customProperties) { LastModified = services.UtcNow };
         var registered = false;
@@ -60,16 +91,24 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
                 registered = true;
             }
 
-            db.ServiceGroups.Add(new ServiceGroupRow
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            if (content is not null)
             {
-                ParticipantScheme = participantId.Scheme,
-                ParticipantValue = participantId.Value,
-                Extension = serviceGroup.Extensions.ToJsonString(),
-                CustomProperties = SgCustomPropertyList.ToDatabaseString(customProperties),
-                LastModified = serviceGroup.LastModified,
-                Ownerships = [new OwnershipRow { UserName = ownerId }],
-            });
+                // the import is no interactive call: it waits for a bulk change as long as that takes
+                db.Database.SetCommandTimeout(0);
+                await services.LockForSavingEndpointsAsync(db, cancellationToken);
+            }
+
+            db.ServiceGroups.Add(ToRow(serviceGroup));
+            content?.AddTo(db);
+            if (content?.BusinessCard is not null)
+            {
+                // a card may be left from a service group that was deleted without it
+                await db.BusinessEntities.Where(x => x.ParticipantId == participantId.UriEncoded).ExecuteDeleteAsync(cancellationToken);
+            }
+
             await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -95,16 +134,36 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
 
         await services.Auditor.AuditAsync(AuditActionType.Create, true, AuditObjectTypes.ServiceGroup, participantId.UriEncoded, ownerId, extension, createInSml);
         await services.NotifyAsync(l => l.ServiceGroupCreatedAsync(serviceGroup, createInSml));
+        if (content?.BusinessCard is { } card)
+        {
+            await services.NotifyAsync(l => l.BusinessCardSavedAsync(card, true));
+        }
+
         return serviceGroup;
     }
 
     /// <summary>Changes owner, extension and custom properties. Returns whether anything changed.</summary>
+    /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
+    public Task<bool> UpdateAsync(
+        ParticipantIdentifier participantId,
+        string newOwnerId,
+        string? newExtension,
+        SgCustomPropertyList? newCustomProperties,
+        CancellationToken cancellationToken = default)
+        => UpdateAsync(participantId, newOwnerId, newExtension, newCustomProperties, false, cancellationToken);
+
+    /// <summary>
+    /// Changes owner and extension, and the custom properties unless <paramref name="keepCustomProperties"/> (then
+    /// <paramref name="newCustomProperties"/> is not used and concurrent changes of the properties are kept). Returns
+    /// whether anything changed.
+    /// </summary>
     /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
     public async Task<bool> UpdateAsync(
         ParticipantIdentifier participantId,
         string newOwnerId,
         string? newExtension,
         SgCustomPropertyList? newCustomProperties,
+        bool keepCustomProperties,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(newOwnerId);
@@ -136,7 +195,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             }
 
             var newProperties = SgCustomPropertyList.ToDatabaseString(newCustomProperties);
-            if (newProperties != SgCustomPropertyList.ToDatabaseString(SgCustomPropertyList.FromDatabaseString(row.CustomProperties)))
+            if (!keepCustomProperties && newProperties != SgCustomPropertyList.ToDatabaseString(SgCustomPropertyList.FromDatabaseString(row.CustomProperties)))
             {
                 row.CustomProperties = newProperties;
                 changed = true;
@@ -146,7 +205,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             {
                 row.LastModified = services.UtcNow;
                 await db.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
+                await transaction.CommitAsync(CancellationToken.None);
             }
         }
         catch (Exception ex)
@@ -167,6 +226,132 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
         }
 
         return changed;
+    }
+
+    /// <summary>
+    /// Changes the custom properties of a service group in one transaction: the change gets a copy of the current ones
+    /// (empty if there are none) and returns the new ones. Concurrent changes wait for each other, so none is lost; an
+    /// exception of the change rolls back. Returns the new properties and whether they differ from the old ones.
+    /// </summary>
+    /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
+    public async Task<(SgCustomPropertyList Properties, bool Changed)> UpdateCustomPropertiesAsync(
+        ParticipantIdentifier participantId,
+        Func<SgCustomPropertyList, SgCustomPropertyList> change,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(participantId);
+        ArgumentNullException.ThrowIfNull(change);
+        SgCustomPropertyList properties;
+        bool changed;
+        try
+        {
+            await using var db = await services.CreateContextAsync(cancellationToken);
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await services.LockServiceGroupAsync(db, participantId, cancellationToken);
+            var row = await db.ServiceGroups.Of(participantId).SingleOrDefaultAsync(cancellationToken)
+                ?? throw NotFound(participantId);
+            var old = SgCustomPropertyList.ToDatabaseString(SgCustomPropertyList.FromDatabaseString(row.CustomProperties));
+            properties = change(SgCustomPropertyList.FromDatabaseString(row.CustomProperties) ?? new SgCustomPropertyList());
+            var value = SgCustomPropertyList.ToDatabaseString(properties);
+            changed = value != old;
+            if (changed)
+            {
+                row.CustomProperties = value;
+                row.LastModified = services.UtcNow;
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(CancellationToken.None);
+            }
+        }
+        catch (Exception ex)
+        {
+            await services.Auditor.AuditAsync(AuditActionType.Modify, false, AuditObjectTypes.ServiceGroup, "custom-properties", participantId.UriEncoded);
+            if (ex is SmpServerException or OperationCanceledException)
+            {
+                throw;
+            }
+
+            throw ex switch
+            {
+                _ when ex.IsInvalidValue() => new SmpBadRequestException("A custom property has an invalid character", ex),
+                _ => new SmpInternalErrorException($"Failed to update ServiceGroup '{participantId.UriEncoded}'", ex),
+            };
+        }
+
+        if (changed)
+        {
+            await services.Auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.ServiceGroup, "custom-properties", participantId.UriEncoded, SgCustomPropertyList.ToDatabaseString(properties));
+            await services.NotifyAsync(l => l.ServiceGroupUpdatedAsync(participantId));
+        }
+
+        return (properties, changed);
+    }
+
+    /// <summary>
+    /// Replaces an existing service group with everything below it in one transaction: owner, extension, custom
+    /// properties, service information and redirects, and the business card when there is a new one. Its participant
+    /// migrations stay. When anything fails the old data stays. Of a document type given more than once the last one
+    /// is saved, and a redirect wins over service information.
+    /// </summary>
+    /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
+    /// <exception cref="SmpBadRequestException">A value can not be saved.</exception>
+    public async Task ReplaceAsync(
+        SmpServiceGroup serviceGroup,
+        IEnumerable<SmpServiceInformation> serviceInformation,
+        IEnumerable<SmpRedirect> redirects,
+        SmpBusinessCard? businessCard,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(serviceGroup);
+        var participantId = serviceGroup.ParticipantId;
+        var content = Content.Of(participantId, serviceInformation, redirects, businessCard);
+        var id = participantId.UriEncoded;
+        try
+        {
+            await using var db = await services.CreateContextAsync(cancellationToken);
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            db.Database.SetCommandTimeout(0);
+            await services.LockForSavingEndpointsAsync(db, cancellationToken);
+            await services.LockServiceGroupAsync(db, participantId, cancellationToken);
+            var row = await db.ServiceGroups.Of(participantId).SingleOrDefaultAsync(cancellationToken) ?? throw NotFound(participantId);
+            await db.Ownerships.Where(x => x.ParticipantScheme == participantId.Scheme && x.ParticipantValue == participantId.Value).ExecuteDeleteAsync(cancellationToken);
+            await db.ServiceMetadata.Of(participantId).ExecuteDeleteAsync(cancellationToken);
+            await db.Redirects.Of(participantId).ExecuteDeleteAsync(cancellationToken);
+            row.Extension = serviceGroup.Extensions.ToJsonString();
+            row.CustomProperties = SgCustomPropertyList.ToDatabaseString(serviceGroup.CustomProperties);
+            row.LastModified = services.UtcNow;
+            db.Ownerships.Add(new OwnershipRow { ParticipantScheme = participantId.Scheme, ParticipantValue = participantId.Value, UserName = serviceGroup.OwnerId });
+            if (businessCard is not null)
+            {
+                await db.BusinessEntities.Where(x => x.ParticipantId == id).ExecuteDeleteAsync(cancellationToken);
+            }
+
+            content.AddTo(db);
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            await services.Auditor.AuditAsync(AuditActionType.Modify, false, AuditObjectTypes.ServiceGroup, "replace", id);
+            if (ex is SmpServerException or OperationCanceledException)
+            {
+                throw;
+            }
+
+            throw ex switch
+            {
+                _ when ex.IsForeignKeyViolation() => new SmpBadRequestException("Something the service group refers to does not exist", ex),
+                _ when ex.IsInvalidValue() => new SmpBadRequestException("A value of the service group is too long or has an invalid character", ex),
+                _ => new SmpInternalErrorException($"Failed to replace ServiceGroup '{id}'", ex),
+            };
+        }
+
+        await services.Auditor.AuditAsync(
+            AuditActionType.Modify, true, AuditObjectTypes.ServiceGroup, "replace", id, serviceGroup.OwnerId, content.ServiceInformation.Count, content.Redirects.Count, businessCard is not null);
+        await services.NotifyAsync(l => l.ServiceGroupUpdatedAsync(participantId));
+        if (businessCard is not null)
+        {
+            await services.NotifyAsync(l => l.BusinessCardSavedAsync(businessCard, true));
+        }
     }
 
     /// <summary>
@@ -197,7 +382,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             await db.ServiceGroups.Of(participantId).ExecuteDeleteAsync(cancellationToken);
             cardDeleted = await db.BusinessEntities.Where(x => x.ParticipantId == pid).ExecuteDeleteAsync(cancellationToken) > 0;
             await db.ParticipantMigrations.Where(x => x.ParticipantId == pid).ExecuteDeleteAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -329,7 +514,25 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
     private static readonly string OutboundId = ParticipantMigrationDirection.Outbound.GetId();
     private static readonly string InProgressId = ParticipantMigrationState.InProgress.GetId();
 
-    private static SmpServiceGroup ToDomain(ServiceGroupRow row) => new(
+    /// <summary>Why the service group can not be saved (a value too long), or <c>null</c>; nothing is saved.</summary>
+    public async Task<string?> FindErrorAsync(SmpServiceGroup serviceGroup, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(serviceGroup);
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        return SmpRowChecker.FindError(db, ToRow(serviceGroup));
+    }
+
+    private static ServiceGroupRow ToRow(SmpServiceGroup serviceGroup) => new()
+    {
+        ParticipantScheme = serviceGroup.ParticipantId.Scheme,
+        ParticipantValue = serviceGroup.ParticipantId.Value,
+        Extension = serviceGroup.Extensions.ToJsonString(),
+        CustomProperties = SgCustomPropertyList.ToDatabaseString(serviceGroup.CustomProperties),
+        LastModified = serviceGroup.LastModified,
+        Ownerships = [new OwnershipRow { UserName = serviceGroup.OwnerId }],
+    };
+
+    internal static SmpServiceGroup ToDomain(ServiceGroupRow row) => new(
         // a service group without an owner is nobody's; phoss-SMP would hide it
         row.Ownerships.Count > 0 ? row.Ownerships[0].UserName : SmpDbAuditor.SystemUserId,
         new ParticipantIdentifier(row.ParticipantScheme, row.ParticipantValue),
@@ -354,4 +557,49 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Failed to undo the SML change of {ParticipantId}; the SML and this SMP differ now")]
     private static partial void LogUndoFailed(ILogger logger, Exception exception, string participantId);
+
+    /// <summary>What is below a service group: per document type one redirect or one service information, and the card.</summary>
+    private sealed record Content(IReadOnlyCollection<SmpServiceInformation> ServiceInformation, IReadOnlyCollection<SmpRedirect> Redirects, SmpBusinessCard? BusinessCard)
+    {
+        public static Content Of(
+            ParticipantIdentifier participantId, IEnumerable<SmpServiceInformation> serviceInformation, IEnumerable<SmpRedirect> redirects, SmpBusinessCard? businessCard)
+        {
+            ArgumentNullException.ThrowIfNull(serviceInformation);
+            ArgumentNullException.ThrowIfNull(redirects);
+            var redirectOf = new Dictionary<DocumentTypeIdentifier, SmpRedirect>();
+            foreach (var redirect in redirects)
+            {
+                redirectOf[redirect.DocumentTypeId] = redirect;
+            }
+
+            var informationOf = new Dictionary<DocumentTypeIdentifier, SmpServiceInformation>();
+            foreach (var information in serviceInformation.Where(i => !redirectOf.ContainsKey(i.DocumentTypeId)))
+            {
+                informationOf[information.DocumentTypeId] = information;
+            }
+
+            if (redirectOf.Values.Any(r => r.ParticipantId != participantId) || informationOf.Values.Any(i => i.ParticipantId != participantId)
+                || (businessCard is not null && businessCard.ParticipantId != participantId))
+            {
+                throw new ArgumentException("The data is of another service group", nameof(participantId));
+            }
+
+            if (businessCard is not null && BusinessCardManager.FindIncomplete(businessCard) is { } incomplete)
+            {
+                throw new SmpBadRequestException(incomplete);
+            }
+
+            return new Content(informationOf.Values, redirectOf.Values, businessCard);
+        }
+
+        public void AddTo(SmpDbContext db)
+        {
+            db.ServiceMetadata.AddRange(ServiceInformation.Select(ServiceInformationManager.ToRow));
+            db.Redirects.AddRange(Redirects.Select(RedirectManager.ToRow));
+            if (BusinessCard is not null)
+            {
+                db.BusinessEntities.AddRange(BusinessCard.Entities.Select(e => BusinessCardManager.ToRow(BusinessCard.ParticipantId.UriEncoded, e)));
+            }
+        }
+    }
 }
