@@ -32,7 +32,9 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | Users (ASP.NET Core Identity), the Administrator role, API tokens of the REST API | done |
 | Logins and TOTP in the administration | planned |
 | Administration (Vue 3) and Docker image | planned |
-| Taking over a phoss-SMP database | planned |
+| The same database structure as phoss-SMP with the Access Points of the fork, also for users, roles, tokens and two-factor logins; taking over a phoss-SMP database | [planned](docs/port-plan.md#1-the-same-database-structure) |
+| Cache as in the fork of phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | [planned](docs/port-plan.md#2-the-cache-as-in-the-fork) |
+| OpenTelemetry as in the fork of phoss-SMP: traces, metrics and logs by OTLP | [planned](docs/port-plan.md#3-opentelemetry-as-in-the-fork) |
 
 ## Projects
 
