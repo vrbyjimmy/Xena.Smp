@@ -31,7 +31,7 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | SML: registration of participants and of the SMP, change of the certificate, comparison and repair, DNS check; Peppol Directory; participant migration between SMPs | done |
 | Users, roles, user groups, API tokens and two-factor logins (ASP.NET Core Identity on the tables of phoss-SMP) | done |
 | [API of the administration](#the-api-of-the-administration): logins with TOTP, users, user groups, API tokens, settings, audit trail, system message, long-running jobs, service groups, endpoints, redirects, business cards, Access Points, transport profiles, SML, migrations, import and export | done |
-| [Web application of the administration](#the-web-application-of-the-administration) (Vue 3, TypeScript): service groups, endpoints, redirects, business cards, Access Points, transport profiles, SML, participant migrations, import and export, settings, users, user groups, API tokens, audit trail, jobs, own account | done |
+| [Web application of the administration](#the-web-application-of-the-administration) (Vue 3, TypeScript): service groups, endpoints, redirects, business cards, Access Points, transport profiles, SML, participant migrations, bulk changes of endpoints and owners, import and export, settings, users, user groups, API tokens, audit trail, jobs, own account | done |
 | [Docker image](#docker) for amd64 and arm64, example with two servers | done, published with the first release |
 | The same database structure as phoss-SMP with the Access Points of the fork | done |
 | [Taking over a phoss-SMP database](#taking-over-a-phoss-smp-database), of phoss-SMP itself and of the fork with Access Points; the answers were compared with those of both | done |
@@ -42,8 +42,7 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 
 *   `src/Xena.Smp.Core`: the domain model, without a database.
 *   `src/Xena.Smp.Data`: the EF Core model, its migrations and the managers that read and change the data.
-*   `src/Xena.Smp.Server`: the ASP.NET Core server with the public REST API, the API of the administration and the cache.
-*   `src/Xena.Smp.Web`: the web application of the administration (Vue 3, TypeScript, Vite), which the server serves.
+*   `src/Xena.Smp.Server`: the ASP.NET Core server with the public REST API, the administration and the cache: one application, one process. The sources of the web pages (Vue 3, TypeScript, Vite) are in its folder `ClientApp` and are built with it.
 *   `tests/Xena.Smp.Tests`: tests on a real PostgreSQL and a Garnet in the test process.
 
 ## Using the storage
@@ -123,6 +122,7 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:Sml:Parallelism` | 4 | How many participants a node registers, removes or migrates at a time; the others wait, after a minute they are answered 503. Each keeps a database connection during the call, a migration up to two: over all nodes stay well below `default_pool_size` of PgBouncer. |
 | `Smp:Sml:SyncPageDelay`, `SyncRetentionDays`, `RepairChunkSize` | 0, 30, 100 | The comparison with the SML: the pause between two pages, how long its reports are kept (0 = for ever), and how many participants a repair sends in one call. |
 | `Smp:Directory:RequestTimeout`, `Parallelism` | 30 s, 4 | The time limit of a call to the Peppol Directory, and how many a node sends at a time. |
+| `Smp:Jobs:ExportRetentionDays`, `ImportRetentionDays` | 30, 365 | After how many days the file of an export or the report of an import is deleted from the list of jobs, when the next one starts; 0 = never. |
 | `Smp:DnsCheck:Servers`, `Parallelism` | empty, 8 | The DNS servers (IP addresses; empty: those of the system) of the DNS check, and how many lookups run at a time. |
 | `Smp:Settings:*` | | The values of the runtime settings until they are saved for the first time: `SmlEnabled` (`false`), `SmlInfoId`, `SmlRequired`, `DirectoryIntegrationEnabled` (`true`), `DirectoryIntegrationAutoUpdate` (`true`), `DirectoryHostName` (`https://directory.peppol.eu`), `RestWritableApiDisabled` (`false`). |
 | `Smp:OpenTelemetry:Enabled` | `false` | Send traces, metrics and logs to an OpenTelemetry collector, see [OpenTelemetry](#opentelemetry). |
@@ -255,15 +255,7 @@ As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity 
 
 The server serves it at `/admin/`, and `/` leads there. Log in as the first administrator (`Smp:InitialAdministrator`) or as another user with the role "Config". As in phoss-SMP, such a user may change all service groups, not only the own ones. A node with `Smp:ReadOnly` has neither the web application nor its API.
 
-It is built by npm (Node.js 22.12 or later) into `src/Xena.Smp.Server/wwwroot/admin`:
-
-```bash
-cd src/Xena.Smp.Web
-npm ci
-npm run build
-```
-
-`dotnet publish` does this by itself and puts it beside the server (`-p:SkipWebApplication=true` leaves it out). To work on it, run the server and `npm run dev`; `XENA_SMP_SERVER` is the address of the server (`https://localhost:5001`).
+It is a part of the server, not an application of its own: `dotnet build`, `dotnet run` and `dotnet publish` of `src/Xena.Smp.Server` build it too, when its sources in `ClientApp` have changed. That needs Node.js 22.12 or later; `-p:SkipWebApplication=true` builds the server without it. To see changes of the pages at once while working on them, run `npm run dev` in `ClientApp` beside the server; `XENA_SMP_SERVER` is the address of the server (`https://localhost:5001`).
 
 *   All of it comes from the server itself, and the content security policy allows nothing else. The QR code of the two-factor login is drawn in the browser.
 *   When a login ends, the page stays below the login form, with everything that was entered.
@@ -292,7 +284,9 @@ The web application uses a JSON API below `/api`, in the same process as the pub
 | `GET`, `POST /api/sml/comparisons`, `GET /api/sml/comparisons/{id}`, `.../participants`, `.../report`, `POST .../repair` (in the background; the result is a job) | administrators |
 | `GET /api/migrations`, `POST /api/migrations/outbound`, `/inbound`, `/{id}/renew`, `/{id}/cancel`, `/{id}/finalize`, `DELETE /api/migrations/{id}` (the record alone) | users with the role "Config", for their own participants; administrators |
 | `POST /api/dns-check` (at most 100 service groups) | users with the role "Config" |
-| `GET /api/export/own`, `/api/export/service-group?id=`; `/api/export/all`, `/owner`, `/outbound-migrations`, `POST /api/import` | users with the role "Config", a service group by its owner; administrators |
+| `GET /api/export/own`, `/api/export/service-group?id=` (at once) | users with the role "Config"; a service group by its owner and by administrators |
+| `GET`, `POST /api/exports` (all, those of an owner or those of the outbound migrations), `GET /api/exports/{id}/file`; `POST /api/import`, `GET /api/import/{id}` (in the background; the result is a job) | administrators |
+| `GET`, `POST /api/bulk-changes/{url, technicalcontacturl, servicevalidity, certificate, owner}`, `GET /api/bulk-changes/{kind}/value?key=` (in the background; the result is a job) | administrators |
 | `GET /api/audit`, `GET /api/jobs`, `/api/jobs/running`, `GET`, `DELETE /api/jobs/{id}` | administrators |
 
 *   **Logins.** Users with the role "Config" may log in; the user groups "Administrators" and "Config user" give it. With two-factor authentication the password is followed by the code of the authenticator app or by a recovery code. The login is a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) that is valid on every node. Each call reads the user again, so a new password, a disabled user or a lost role counts at once on all nodes. A logout ends the logins of the user in all browsers. Only `GET /api/session` extends a login: the web application calls it while it is used, but not at the same time as a change of the password or the two-factor login.
@@ -309,7 +303,7 @@ A node with `Smp:ReadOnly` may use a replica of the database that lags behind, a
 
 ## Building and testing
 
-You need the .NET 11 SDK, a PostgreSQL and a PgBouncer in front of it (`tests/pgbouncer` has its configuration). The tests start their own Garnet. They make a database for each test and drop it again; by default they connect as `postgres` with the password `postgres` to PostgreSQL on `localhost:5432` (to make the databases) and to PgBouncer on `localhost:6432` (everything else). Others are given in `XENA_SMP_TEST_POSTGRES` and `XENA_SMP_TEST_PGBOUNCER`:
+You need the .NET 11 SDK, Node.js 22.12 or later, a PostgreSQL and a PgBouncer in front of it (`tests/pgbouncer` has its configuration). The tests start their own Garnet. They make a database for each test and drop it again; by default they connect as `postgres` with the password `postgres` to PostgreSQL on `localhost:5432` (to make the databases) and to PgBouncer on `localhost:6432` (everything else). Others are given in `XENA_SMP_TEST_POSTGRES` and `XENA_SMP_TEST_PGBOUNCER`:
 
 ```bash
 docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:18
@@ -323,8 +317,7 @@ The web application has unit tests and tests in a browser, on the built server w
 
 ```bash
 dotnet build
-cd src/Xena.Smp.Web
-npm ci && npm run build
+cd src/Xena.Smp.Server/ClientApp
 npm test
 npx playwright install chromium
 npm run e2e

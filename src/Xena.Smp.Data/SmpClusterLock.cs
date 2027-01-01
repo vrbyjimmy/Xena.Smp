@@ -52,6 +52,9 @@ public sealed class SmpClusterLock : IAsyncDisposable
     /// <summary>Sending all business cards to the Peppol Directory.</summary>
     public const long DirectoryPush = 0x58534D500C;
 
+    /// <summary>The bulk change of the owner of service groups.</summary>
+    public const long ServiceGroupOwnerBulkChange = 0x58534D500D;
+
     private readonly SmpDbContext _db;
 
     private SmpClusterLock(SmpDbContext db)

@@ -37,6 +37,9 @@ public sealed class LongRunningJobManager(SmpManagerServices services)
 
     private const string ResultStart = "<result";
 
+    // the start of the XML with everything but the result; a longer description is cut
+    private const int HeadLength = 8192;
+
     /// <summary>Stores a result.</summary>
     public async Task AddAsync(SmpJobResult job, CancellationToken cancellationToken = default)
     {
@@ -69,15 +72,25 @@ public sealed class LongRunningJobManager(SmpManagerServices services)
         var rows = paging.IsEmptyPage ? []
             : await query.OrderByDescending(x => x.StartDateTime).ThenBy(x => x.Id).Skip(paging.Skip).Take(paging.Take)
                 // the texts in the XML have "&lt;" for "<": this is the start of the element
-                .Select(x => new { x.Id, x.StartDateTime, x.JobType, Head = x.JobData.IndexOf(ResultStart) > 0 ? x.JobData.Substring(0, x.JobData.IndexOf(ResultStart)) : x.JobData })
+                .Select(x => new { x.Id, x.StartDateTime, x.JobType, Head = x.JobData.Substring(0, HeadLength) })
                 .ToListAsync(cancellationToken);
-        return new PagedResult<SmpJobResult>(rows.ConvertAll(r => ReadHead(services.TimeZone, r.Id, r.StartDateTime, r.JobType, r.Head)), count);
+        return new PagedResult<SmpJobResult>(rows.ConvertAll(r => ReadHead(services.TimeZone, r.Id, r.StartDateTime, r.JobType, CutResult(r.Head))), count);
     }
 
     /// <summary>The result of the ID, or <c>null</c>.</summary>
-    public async Task<SmpJobResult?> GetAsync(string id, CancellationToken cancellationToken = default)
+    /// <param name="id">The ID.</param>
+    /// <param name="cancellationToken">Cancels it.</param>
+    /// <param name="withoutResultOf">Jobs of this type that succeeded come without their result, which is not even read.</param>
+    public async Task<SmpJobResult?> GetAsync(string id, CancellationToken cancellationToken = default, string? withoutResultOf = null)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
+        if (withoutResultOf is not null
+            && await db.LongRunningJobs.Where(x => x.Id == id && x.JobType == withoutResultOf).Select(x => new { x.StartDateTime, x.JobType, Head = x.JobData.Substring(0, HeadLength) }).SingleOrDefaultAsync(cancellationToken) is { } found
+            && ReadHead(services.TimeZone, id, found.StartDateTime, found.JobType, CutResult(found.Head)) is { Success: true } job)
+        {
+            return job;
+        }
+
         return await db.LongRunningJobs.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, cancellationToken) is { } row ? ToDomain(row, services.TimeZone) : null;
     }
 
@@ -122,6 +135,8 @@ public sealed class LongRunningJobManager(SmpManagerServices services)
             result?.Attribute("type")?.Value ?? ResultText,
             result?.Value ?? string.Empty);
     }
+
+    private static string CutResult(string head) => head.IndexOf(ResultStart, StringComparison.Ordinal) is > 0 and var i ? head[..i] : head;
 
     /// <summary>The job of the start of its XML, which ends before the result.</summary>
     private static SmpJobResult ReadHead(SmpTimeZone zone, string id, DateTimeOffset start, string? jobType, string head)

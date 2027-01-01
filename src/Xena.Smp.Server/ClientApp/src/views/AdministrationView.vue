@@ -15,6 +15,7 @@ const groups: { title: string; entries: Entry[] }[] = [
     title: 'Data',
     entries: [
       { route: 'migrations', title: 'Participant migrations', text: 'Give participants to another SMP, or take them over from one.' },
+      { route: 'bulk-changes', title: 'Bulk changes', text: 'Replace a URL, a certificate, a validity or an owner everywhere at once.', isForAdministrators: true },
       { route: 'exchange', title: 'Export and import', text: 'Service groups with everything of them, as an XML file.' },
       { route: 'transport-profiles', title: 'Transport profiles', text: 'The protocols that endpoints can have.' },
     ],

@@ -2,7 +2,8 @@
   <PropertyGroup>
     <RootNamespace>Xena.Smp.Server</RootNamespace>
     <IsPackable>false</IsPackable>
-    <Description>The Xena.Smp server: the public SMP REST API (Peppol SMP 1, OASIS BDXR SMP 1 and 2) with signed responses, running on any number of nodes with a distributed cache on FusionCache and Garnet.</Description>
+    <DefaultItemExcludes>$(DefaultItemExcludes);ClientApp/**</DefaultItemExcludes>
+    <Description>The Xena.Smp server: the public SMP REST API (Peppol SMP 1, OASIS BDXR SMP 1 and 2) with signed responses and the web application of the administration, running on any number of nodes with a distributed cache on FusionCache and Garnet.</Description>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="DnsClient" />
@@ -18,17 +19,40 @@
     <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
     <PackageReference Include="OpenTelemetry.Instrumentation.Runtime" />
   </ItemGroup>
-  <!-- the web application of the administration, built by npm: not a part of the .NET build, but of what is published -->
+  <!-- the web application of the administration: its sources are in ClientApp, and every build makes it with npm into wwwroot/admin when they have changed -->
   <ItemGroup>
     <Content Remove="wwwroot/**" />
     <None Remove="wwwroot/**" />
+    <WebApplicationSource Include="ClientApp/src/**;ClientApp/public/**;ClientApp/index.html;ClientApp/package.json;ClientApp/package-lock.json;ClientApp/tsconfig.json;ClientApp/vite.config.ts" Exclude="ClientApp/src/**/*.test.ts" />
   </ItemGroup>
-  <Target Name="PublishWebApplication" AfterTargets="Publish" Condition="'$(SkipWebApplication)' != 'true'">
+  <Target Name="CheckNode" Condition="'$(SkipWebApplication)' != 'true' and !Exists('ClientApp/node_modules')">
+    <Exec Command="npm --version &amp;&amp; node --version" WorkingDirectory="ClientApp" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ExitCode" PropertyName="NodeExitCode" />
+      <Output TaskParameter="ConsoleOutput" PropertyName="NodeVersion" />
+    </Exec>
     <PropertyGroup>
-      <WebApplicationOutput>$([System.IO.Path]::GetFullPath('$(PublishDir)', '$(MSBuildProjectDirectory)'))</WebApplicationOutput>
+      <NodeVersion>$([System.Text.RegularExpressions.Regex]::Match('$(NodeVersion)', '(?&lt;=;v)[0-9]+[.][0-9]+[.][0-9]+').Value)</NodeVersion>
     </PropertyGroup>
-    <Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="../Xena.Smp.Web" />
-    <Exec Command="npm run build -- --outDir &quot;$(WebApplicationOutput)wwwroot/admin&quot; --emptyOutDir" WorkingDirectory="../Xena.Smp.Web" />
+    <Error Condition="'$(NodeExitCode)' != '0' or '$(NodeVersion)' == '' or $([MSBuild]::VersionLessThan('$(NodeVersion)', '22.12'))" Text="The web application of the administration needs Node.js 22.12 or later with npm. -p:SkipWebApplication=true builds the server without it." />
+  </Target>
+  <Target Name="RestoreWebApplication" DependsOnTargets="CheckNode" Condition="'$(SkipWebApplication)' != 'true'" Inputs="ClientApp/package-lock.json" Outputs="ClientApp/node_modules/.package-lock.json">
+    <Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="ClientApp" />
+    <Touch Files="ClientApp/node_modules/.package-lock.json" />
+  </Target>
+  <!-- a file that is gone has no time: the list of them is an input too -->
+  <Target Name="ListWebApplicationSources" Condition="'$(SkipWebApplication)' != 'true'">
+    <WriteLinesToFile File="$(BaseIntermediateOutputPath)web-application-sources.txt" Lines="@(WebApplicationSource)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+  <Target Name="BuildWebApplication" BeforeTargets="BeforeBuild" DependsOnTargets="RestoreWebApplication;ListWebApplicationSources" Condition="'$(SkipWebApplication)' != 'true'" Inputs="@(WebApplicationSource);$(BaseIntermediateOutputPath)web-application-sources.txt" Outputs="wwwroot/admin/index.html">
+    <Exec Command="npm run build" WorkingDirectory="ClientApp" />
+  </Target>
+  <Target Name="PublishWebApplication" AfterTargets="Publish" Condition="'$(SkipWebApplication)' != 'true'">
+    <Error Condition="!Exists('wwwroot/admin/index.html')" Text="The web application of the administration is not built: build the server without -p:SkipWebApplication=true. With this property it is published without it." />
+    <ItemGroup>
+      <WebApplicationFile Include="wwwroot/admin/**" />
+    </ItemGroup>
+    <RemoveDir Directories="$(PublishDir)wwwroot/admin" />
+    <Copy SourceFiles="@(WebApplicationFile)" DestinationFolder="$(PublishDir)wwwroot/admin/%(RecursiveDir)" />
   </Target>
   <ItemGroup>
     <ProjectReference Include="..\Xena.Smp.Core\Xena.Smp.Core.csproj" />

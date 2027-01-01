@@ -65,6 +65,9 @@ public sealed class SmpServerOptions
     /// <summary>The check of the participants in the DNS.</summary>
     public SmpDnsCheckOptions DnsCheck { get; set; } = new();
 
+    /// <summary>The jobs that run in the background.</summary>
+    public SmpJobOptions Jobs { get; set; } = new();
+
     /// <summary>
     /// The runtime settings as long as they were never saved, e.g. <c>Smp:Settings:SmlEnabled</c> (the <c>sml.*</c> and
     /// <c>smp.directory.*</c> properties with which phoss-SMP makes its first settings).
@@ -308,6 +311,16 @@ public sealed class SmpSmlOptions
 
     /// <summary>How many participants a repair sends in one call (<c>sml.repair.chunk.size</c>).</summary>
     public int RepairChunkSize { get; set; } = 100;
+}
+
+/// <summary>The jobs that run in the background.</summary>
+public sealed class SmpJobOptions
+{
+    /// <summary>For how many days the files of exports are kept; zero = for ever (<c>smp.export.retention.days</c>).</summary>
+    public int ExportRetentionDays { get; set; } = 30;
+
+    /// <summary>For how many days the reports of imports, and of checks of a file, are kept; zero = for ever.</summary>
+    public int ImportRetentionDays { get; set; } = 365;
 }
 
 /// <summary>The Peppol Directory. Its address, and whether it is used, are runtime settings.</summary>

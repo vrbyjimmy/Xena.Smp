@@ -74,7 +74,7 @@ main { padding: 0 1rem 2rem; }
 }
 .titles { min-width: 0; }
 .subtitle { color: var(--muted); overflow-wrap: anywhere; }
-.commands { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.commands { display: flex; min-width: 0; max-width: 100%; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .search input { width: 20rem; max-width: 100%; }
 .filters, .card.filters { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
 .filters .search-field { width: 20rem; max-width: 100%; }

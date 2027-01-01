@@ -13,10 +13,20 @@ const types = [
   { value: 'sml-sync', title: 'SML comparison' },
   { value: 'sml-repair', title: 'SML repair' },
   { value: 'directory-push', title: 'Peppol Directory' },
+  { value: 'service-group-import', title: 'import' },
+  { value: 'service-group-export', title: 'export' },
+  { value: 'bulk-change-url', title: 'bulk change of the URL' },
+  { value: 'bulk-change-technicalcontacturl', title: 'bulk change of the technical contact' },
+  { value: 'bulk-change-servicevalidity', title: 'bulk change of the validity' },
+  { value: 'bulk-change-certificate', title: 'bulk change of the certificate' },
+  { value: 'bulk-change-owner', title: 'bulk change of the owner' },
 ]
 const reload = () => list.value?.load()
 const { isRunning: isSmlRunning } = useRunning('sml', reload)
 const { isRunning: isPushRunning } = useRunning('directoryPush', reload)
+const { isRunning: isImportRunning } = useRunning('import', reload)
+const { isRunning: isExportRunning } = useRunning('export', reload)
+const { isRunning: isBulkChangeRunning } = useRunning('bulkChange', reload)
 
 async function remove(j: Job) {
   if ((await ask({ title: 'Delete the result?', text: j.description, action: 'Delete', isDangerous: true })) && (await attempt(() => call('DELETE', '/jobs/' + encodeURIComponent(j.id))))) {
@@ -32,6 +42,9 @@ async function remove(j: Job) {
     <template #above>
       <p v-if="isSmlRunning" class="message" role="status">A comparison with the SML or a repair is running.</p>
       <p v-if="isPushRunning" class="message" role="status">All business cards are being sent to the Peppol Directory.</p>
+      <p v-if="isImportRunning" class="message" role="status">An import of service groups is running.</p>
+      <p v-if="isExportRunning" class="message" role="status">An export of service groups is running.</p>
+      <p v-if="isBulkChangeRunning" class="message" role="status">A bulk change is running.</p>
     </template>
     <template #default="{ items }">
       <JobTable :jobs="items"><template #commands="{ job }"><button type="button" class="link danger" @click="remove(job)">Delete</button></template></JobTable>

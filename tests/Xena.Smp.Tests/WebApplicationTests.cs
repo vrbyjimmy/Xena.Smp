@@ -57,12 +57,12 @@ public class WebApplicationTests
     }
 
     [TestMethod]
-    public async Task WithoutTheBuild_ItSaysHowToBuild()
+    public async Task WithoutTheWebApplication_ItSaysSo()
     {
         await using var host = await SmpTestHost.StartAsync(ConnectionString, webRoot: _webRoot);
         using var response = await host.Client.GetAsync("/admin/");
         Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
-        Assert.Contains("npm run build", await response.Content.ReadAsStringAsync());
+        Assert.Contains("SkipWebApplication", await response.Content.ReadAsStringAsync());
     }
 
     [TestMethod]

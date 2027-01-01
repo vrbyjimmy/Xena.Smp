@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using Xena.Smp.Data;
 using Xena.Smp.Data.Entities;
@@ -43,6 +44,8 @@ public sealed partial class SmpExchangeApi(
     SmpDirectoryUpdater directoryUpdater,
     IDbContextFactory<SmpDbContext> contextFactory,
     IServiceScopeFactory scopeFactory,
+    SmpJobRunner jobs,
+    IOptions<SmpServerOptions> options,
     TimeProvider time,
     ILogger<SmpExchangeApi> logger)
 {
@@ -57,6 +60,15 @@ public sealed partial class SmpExchangeApi(
 
     /// <summary>The version written into exports.</summary>
     public static readonly string SmpVersion = typeof(SmpExchangeApi).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
+
+    /// <summary>The type of the job of an export.</summary>
+    public const string ExportJobType = "service-group-export";
+
+    /// <summary>The type of the job of an import, or of the check of its file.</summary>
+    public const string ImportJobType = "service-group-import";
+
+    private const string ExportBusy = "Another Service Group export is already running. Please try again later";
+    private const string ImportBusy = "Another Service Group import is already running. Please try again later";
 
     private enum Level
     {
@@ -124,7 +136,11 @@ public sealed partial class SmpExchangeApi(
     {
         ArgumentNullException.ThrowIfNull(context);
         RequireAdministrator(user, "export the service groups of migrations");
-        var ct = context.RequestAborted;
+        await WriteExportAsync(context, await GetOfOutboundMigrationsAsync(context.RequestAborted));
+    }
+
+    private async Task<IReadOnlyList<SmpServiceGroup>> GetOfOutboundMigrationsAsync(CancellationToken ct)
+    {
         var page = await migrations.GetPageAsync(ParticipantMigrationDirection.Outbound, ParticipantMigrationState.InProgress, new PagingSpec(0, int.MaxValue), cancellationToken: ct);
         var list = new List<SmpServiceGroup>();
         foreach (var migration in page.Items)
@@ -139,14 +155,14 @@ public sealed partial class SmpExchangeApi(
             }
         }
 
-        await WriteExportAsync(context, list);
+        return list;
     }
 
     private async Task ExportLockedAsync(HttpContext context, Func<CancellationToken, Task<IReadOnlyList<SmpServiceGroup>>> select)
     {
         XDocument document;
         await using (await SmpClusterLock.TryAcquireAsync(contextFactory, SmpClusterLock.ServiceGroupExport, context.RequestAborted)
-            ?? throw new SmpServiceUnavailableException("Another Service Group export is already running. Please try again later"))
+            ?? throw new SmpServiceUnavailableException(ExportBusy))
         {
             document = await CreateExportAsync(context, await select(context.RequestAborted));
         }
@@ -155,16 +171,53 @@ public sealed partial class SmpExchangeApi(
         await SmpRestIo.WriteXmlAsync(context, document);
     }
 
+    // ---- export in the background
+
+    /// <summary>Starts an export whose file is kept for all nodes, for an administrator. Returns the ID of the job.</summary>
+    /// <param name="ownerId">Only the service groups of this owner; <c>null</c> = of all.</param>
+    /// <param name="onlyOutboundMigrations">Only those that are being given to another SMP.</param>
+    /// <param name="includeBusinessCards">Whether the business cards are in the file.</param>
+    /// <param name="userId">Who starts it.</param>
+    /// <param name="cancellationToken">Cancels the start.</param>
+    /// <exception cref="SmpServiceUnavailableException">An export is running.</exception>
+    public async Task<string> StartExportAsync(string? ownerId, bool onlyOutboundMigrations, bool includeBusinessCards, string userId, CancellationToken cancellationToken)
+    {
+        var owner = ownerId is null ? null : await FindUserAsync(ownerId) ?? throw new SmpBadRequestException("The owner does not exist");
+        var description = owner is not null ? $"Export the service groups of {owner.UserName}"
+            : onlyOutboundMigrations ? "Export the service groups that are being given to another SMP"
+            : "Export all service groups";
+        return await jobs.StartAsync(
+            new SmpJob(ExportJobType, description, SmpClusterLock.ServiceGroupExport, ExportBusy, options.Value.Jobs.ExportRetentionDays, async ct =>
+            {
+                var selected = owner is not null ? await serviceGroups.GetAllOfOwnerAsync(owner.Id, ct)
+                    : onlyOutboundMigrations ? await GetOfOutboundMigrationsAsync(ct)
+                    : await serviceGroups.GetAllAsync(ct);
+                var document = await CreateExportCoreAsync(includeBusinessCards, selected, ct);
+                var count = document.Root!.Elements(SmpExchangeXml.ElementServiceGroup).Count();
+                var cards = document.Root.Elements(SmpExchangeXml.ElementBusinessCard).Count();
+                return new SmpJobOutcome(true, LongRunningJobManager.ResultXml, SmpExportFile.Create(document, count, cards).ToString(SaveOptions.DisableFormatting))
+                {
+                    Summary = string.Create(CultureInfo.InvariantCulture, $"{count} service groups, {cards} business cards"),
+                };
+            }),
+            userId,
+            cancellationToken);
+    }
+
+    // ---- export in the request
+
     private async Task WriteExportAsync(HttpContext context, IEnumerable<SmpServiceGroup> selected)
         => await SmpRestIo.WriteXmlAsync(context, await CreateExportAsync(context, selected));
 
     private Task<XDocument> CreateExportAsync(HttpContext context, IEnumerable<SmpServiceGroup> selected)
-        => SmpTelemetry.TraceAsync("smp.export", () => CreateExportCoreAsync(context, selected));
+        => SmpTelemetry.TraceAsync("smp.export", async () =>
+        {
+            var ct = context.RequestAborted;
+            return await CreateExportCoreAsync(SmpRestIo.GetBoolParameter(context, ParamIncludeBusinessCards, await serviceGroupApi.IsDirectoryIntegrationEnabledAsync(ct)), selected, ct);
+        });
 
-    private async Task<XDocument> CreateExportCoreAsync(HttpContext context, IEnumerable<SmpServiceGroup> selected)
+    private async Task<XDocument> CreateExportCoreAsync(bool includeBusinessCards, IEnumerable<SmpServiceGroup> selected, CancellationToken ct)
     {
-        var ct = context.RequestAborted;
-        var includeBusinessCards = SmpRestIo.GetBoolParameter(context, ParamIncludeBusinessCards, await serviceGroupApi.IsDirectoryIntegrationEnabledAsync(ct));
         var sorted = selected.OrderBy(sg => sg.Id, StringComparer.Ordinal).ToList();
         var root = SmpExchangeXml.CreateRoot(SmpVersion);
         var exported = new List<SmpServiceGroup>();
@@ -205,17 +258,7 @@ public sealed partial class SmpExchangeApi(
         ArgumentNullException.ThrowIfNull(body);
         RequireAdministrator(user, "import service groups");
         var ct = context.RequestAborted;
-        var defaultOwner = await FindUserAsync(pathUserName);
-        if (defaultOwner is null)
-        {
-            throw new SmpBadRequestException($"The user ID or login name '{pathUserName}' does not exist");
-        }
-
-        var root = body.Root;
-        if (root is null || root.Name != SmpExchangeXml.ElementSmpData || root.Attribute(SmpExchangeXml.AttrVersion)?.Value != SmpExchangeXml.Version10)
-        {
-            throw new SmpBadRequestException("The provided payload is not an XML file version 1.0");
-        }
+        var (root, defaultOwner) = await CheckImportAsync(pathUserName, body);
 
         var overwrite = SmpRestIo.GetBoolParameter(context, ParamOverwriteExisting, false);
         var dryRun = SmpRestIo.GetBoolParameter(context, ParamDryRun, false);
@@ -226,7 +269,7 @@ public sealed partial class SmpExchangeApi(
         // one import at a time in the cluster, so that two imports of the same data do not mix
         // the others are not queued: each would hold a connection of PgBouncer and its file in memory
         await using (await SmpClusterLock.TryAcquireAsync(contextFactory, SmpClusterLock.ServiceGroupImport, ct)
-            ?? throw new SmpServiceUnavailableException("Another Service Group import is already running. Please try again later"))
+            ?? throw new SmpServiceUnavailableException(ImportBusy))
         {
             // a client that goes away does not stop an import halfway
             await SmpTelemetry.TraceAsync("smp.import", async () =>
@@ -246,6 +289,75 @@ public sealed partial class SmpExchangeApi(
         {
             await SmpRestIo.WriteJsonAsync(context, report.ToJson(started, overwrite, dryRun, defaultOwner, watch.ElapsedMilliseconds));
         }
+    }
+
+    /// <summary>
+    /// Starts an import in the background, for an administrator. Its result is the report as XML, which
+    /// <see cref="ReadImportReport"/> reads. Returns the ID of the job.
+    /// </summary>
+    /// <exception cref="SmpBadRequestException">It is no exchange file, or the owner does not exist.</exception>
+    /// <exception cref="SmpServiceUnavailableException">An import is running.</exception>
+    public async Task<string> StartImportAsync(string defaultOwnerId, XDocument body, bool overwrite, bool dryRun, string userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        var (root, defaultOwner) = await CheckImportAsync(defaultOwnerId, body);
+        return await jobs.StartAsync(
+            new SmpJob(ImportJobType, dryRun ? "Check a file of service groups" : "Import service groups", SmpClusterLock.ServiceGroupImport, ImportBusy, options.Value.Jobs.ImportRetentionDays, async ct =>
+            {
+                var started = serviceGroupApi.TimeZone.Convert(time.GetUtcNow());
+                var watch = Stopwatch.StartNew();
+                var report = new ImportReport(time, serviceGroupApi.TimeZone);
+                try
+                {
+                    await ImportCoreAsync(root, overwrite, dryRun, defaultOwner, report, ct);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    // what was done until now stays, so the report has to tell it
+                    report.Error(null, "The import was stopped before its end: " + (ex is OperationCanceledException ? "the server stops" : Reason(ex)));
+                }
+
+                return new SmpJobOutcome(
+                    !report.ContainsError, LongRunningJobManager.ResultXml, report.ToXml(started, overwrite, dryRun, defaultOwner, watch.ElapsedMilliseconds).ToString(SaveOptions.DisableFormatting));
+            }),
+            userId,
+            cancellationToken);
+    }
+
+    /// <summary>The report of an import of <see cref="StartImportAsync"/> in the JSON of the REST API.</summary>
+    public static JsonObject ReadImportReport(SmpJobResult job)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+
+        // it ended without a report
+        var root = job.ResultType == LongRunningJobManager.ResultXml ? XElement.Parse(job.Result)
+            : new XElement("importresult", new XElement("action", new XAttribute("datetime", job.End), new XAttribute("level", "error"), new XElement("message", job.Result)));
+        var settings = root.Element("settings");
+        return new JsonObject
+        {
+            ["settings"] = new JsonObject
+            {
+                ["overwriteExisting"] = settings?.Attribute("overwriteExisting")?.Value == "true",
+                ["dryRun"] = settings?.Attribute("dryRun")?.Value == "true",
+                ["defaultOwnerID"] = settings?.Attribute("defaultOwnerID")?.Value,
+                ["defaultOwnerLoginName"] = settings?.Attribute("defaultOwnerLoginName")?.Value,
+            },
+            ["actions"] = new JsonArray([.. root.Elements("action").Select(a => new JsonObject
+            {
+                ["datetime"] = a.Attribute("datetime")?.Value,
+                ["level"] = a.Attribute("level")?.Value,
+                ["participantID"] = a.Attribute("participantID")?.Value,
+                ["message"] = a.Element("message")?.Value,
+            })]),
+        };
+    }
+
+    private async Task<(XElement Root, SmpUser DefaultOwner)> CheckImportAsync(string defaultOwner, XDocument body)
+    {
+        var owner = await FindUserAsync(defaultOwner) ?? throw new SmpBadRequestException($"The user ID or login name '{defaultOwner}' does not exist");
+        return body.Root is { } root && root.Name == SmpExchangeXml.ElementSmpData && root.Attribute(SmpExchangeXml.AttrVersion)?.Value == SmpExchangeXml.Version10
+            ? (root, owner)
+            : throw new SmpBadRequestException("The provided payload is not an XML file version 1.0");
     }
 
     /// <summary>Whether the Accept header prefers XML over JSON (JSON when it names neither).</summary>
@@ -455,7 +567,7 @@ public sealed partial class SmpExchangeApi(
                     await serviceGroups.CreateCompleteAsync(sg, imported.ServiceInformation, imported.Redirects, card, true, ct);
                 }
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
+            catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
             {
                 report.Error(id, (overwritten ? "Error overwriting the Service Group, it stays as it was: " : "Error creating the new Service Group: ") + Reason(ex), "create-servicegroup");
                 continue;
@@ -491,7 +603,7 @@ public sealed partial class SmpExchangeApi(
                 await businessCards.CreateOrUpdateAsync(card, true, ct);
                 ReportCard(id);
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
+            catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
             {
                 report.Error(id, "Failed to create Business Card: " + Reason(ex), "create-business-card");
             }

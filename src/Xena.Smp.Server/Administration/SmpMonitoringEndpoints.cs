@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Xena.Smp.Data;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Paging;
+using Xena.Smp.Server.Rest;
 
 namespace Xena.Smp.Server.Administration;
 
@@ -37,11 +38,19 @@ public sealed record JobResponse(
 /// <param name="Sml">A comparison with the SML, or a repair of its differences.</param>
 /// <param name="DirectoryPush">All business cards are being sent to the Peppol Directory.</param>
 /// <param name="Import">An import of service groups.</param>
-public sealed record RunningJobsResponse(bool Sml, bool DirectoryPush, bool Import);
+/// <param name="Export">An export of service groups.</param>
+/// <param name="BulkChange">A bulk change of endpoints or owners.</param>
+public sealed record RunningJobsResponse(bool Sml, bool DirectoryPush, bool Import, bool Export, bool BulkChange);
 
 /// <summary>The audit trail, the results of long running jobs and the change of the system message, for administrators.</summary>
 internal static class SmpMonitoringEndpoints
 {
+    private static readonly long[] BulkChangeLocks =
+    [
+        SmpClusterLock.EndpointUrlBulkChange, SmpClusterLock.EndpointTechnicalContactUrlBulkChange, SmpClusterLock.EndpointServiceValidityBulkChange,
+        SmpClusterLock.EndpointCertificateBulkChange, SmpClusterLock.ServiceGroupOwnerBulkChange,
+    ];
+
     public static void Map(IEndpointRouteBuilder api)
     {
         api.MapGet("/audit", async (
@@ -73,12 +82,21 @@ internal static class SmpMonitoringEndpoints
         // on any node; a finished one is in the list
         api.MapGet("/jobs/running", async (IDbContextFactory<SmpDbContext> contextFactory, CancellationToken cancellationToken) =>
         {
-            var held = await SmpClusterLock.GetHeldAsync(contextFactory, [SmpClusterLock.SmlReconciliation, SmpClusterLock.DirectoryPush, SmpClusterLock.ServiceGroupImport], cancellationToken);
-            return new RunningJobsResponse(held.Contains(SmpClusterLock.SmlReconciliation), held.Contains(SmpClusterLock.DirectoryPush), held.Contains(SmpClusterLock.ServiceGroupImport));
+            var held = await SmpClusterLock.GetHeldAsync(
+                contextFactory,
+                [SmpClusterLock.SmlReconciliation, SmpClusterLock.DirectoryPush, SmpClusterLock.ServiceGroupImport, SmpClusterLock.ServiceGroupExport, .. BulkChangeLocks],
+                cancellationToken);
+            return new RunningJobsResponse(
+                held.Contains(SmpClusterLock.SmlReconciliation),
+                held.Contains(SmpClusterLock.DirectoryPush),
+                held.Contains(SmpClusterLock.ServiceGroupImport),
+                held.Contains(SmpClusterLock.ServiceGroupExport),
+                BulkChangeLocks.Any(held.Contains));
         });
         api.MapGet("/jobs/{id}", async (string id, LongRunningJobManager jobs, UserDirectory directory, CancellationToken cancellationToken) =>
         {
-            var job = await jobs.GetAsync(id, cancellationToken) ?? throw NoJob(id);
+            // the file of an export is long and not for reading
+            var job = await jobs.GetAsync(id, cancellationToken, withoutResultOf: SmpExchangeApi.ExportJobType) ?? throw NoJob(id);
             return ToResponse(job, await directory.GetNamesAsync([job.UserId], cancellationToken));
         });
         api.MapDelete("/jobs/{id}", async (string id, LongRunningJobManager jobs, CancellationToken cancellationToken) =>

@@ -46,8 +46,9 @@ public sealed class AdminApiTests : ManagementApiTestBase
             ("GET", "/api/sml/comparisons/x/report", true), ("POST", "/api/sml/comparisons/x/repair", true),
             ("GET", "/api/migrations", false), ("POST", "/api/migrations/outbound", false), ("POST", "/api/migrations/inbound", false), ("POST", "/api/migrations/x/renew", false),
             ("POST", "/api/migrations/x/cancel", false), ("POST", "/api/migrations/x/finalize", false), ("DELETE", "/api/migrations/x", false), ("POST", "/api/dns-check", false),
-            ("GET", "/api/export/own", false), ("GET", "/api/export/service-group", false), ("GET", "/api/export/all", true), ("GET", "/api/export/owner", true),
-            ("GET", "/api/export/outbound-migrations", true), ("POST", "/api/import", true),
+            ("GET", "/api/export/own", false), ("GET", "/api/export/service-group", false), ("GET", "/api/exports", true), ("POST", "/api/exports", true), ("GET", "/api/exports/x/file", true),
+            ("POST", "/api/import", true), ("GET", "/api/import/x", true),
+            ("GET", "/api/bulk-changes/url", true), ("GET", "/api/bulk-changes/url/value", true), ("POST", "/api/bulk-changes/url", true),
         ];
         var admin = await AdminAsync();
         await admin.CallAsync(HttpMethod.Post, "/api/users", NewUser("config@example.org", "ugconfig"), HttpStatusCode.Created);

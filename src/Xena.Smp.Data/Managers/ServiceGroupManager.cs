@@ -282,6 +282,74 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
     }
 
     /// <summary>
+    /// Gives service groups of an owner to another one; the extension and the custom properties stay. Those that do not
+    /// belong to the old owner (any more) are left out. Returns the number of service groups changed.
+    /// </summary>
+    /// <param name="oldOwnerId">The present owner.</param>
+    /// <param name="newOwnerId">The new owner.</param>
+    /// <param name="participantIds">The service groups (URI encoded); <c>null</c> = all of the old owner.</param>
+    /// <param name="cancellationToken">Cancels before the change.</param>
+    public async Task<int> ChangeOwnerAsync(string oldOwnerId, string newOwnerId, IReadOnlyCollection<string>? participantIds, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(oldOwnerId);
+        ArgumentException.ThrowIfNullOrEmpty(newOwnerId);
+        if (oldOwnerId == newOwnerId)
+        {
+            return 0;
+        }
+
+        var ids = participantIds?.Distinct(StringComparer.Ordinal).ToArray();
+        var changed = new List<ParticipantIdentifier>();
+        await using (var db = await services.CreateContextAsync(cancellationToken))
+        {
+            db.Database.SetCommandTimeout(0);
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+            // as every change of many service groups: two of them would lock the rows in different orders
+            await services.LockSharedEndpointDataAsync(db, cancellationToken);
+            var query = db.ServiceGroups.Where(g => g.Ownerships.Any(o => o.UserName == oldOwnerId));
+            if (ids is not null)
+            {
+                query = query.Where(g => ids.Contains(g.ParticipantScheme + SmpIdentifierHelper.UrlSchemeValueSeparator + g.ParticipantValue));
+            }
+
+            // locks them as every other change does; what another change took away meanwhile is not read below
+            await query.ExecuteUpdateAsync(s => s.SetProperty(g => g.LastModified, g => g.LastModified), cancellationToken);
+            var rows = await query.Include(g => g.Ownerships).ToListAsync(cancellationToken);
+            foreach (var row in rows)
+            {
+                // the user is a part of the key, so the row is replaced
+                db.Ownerships.RemoveRange(row.Ownerships.Where(o => o.UserName != newOwnerId));
+                if (!row.Ownerships.Exists(o => o.UserName == newOwnerId))
+                {
+                    row.Ownerships.Add(new OwnershipRow { ParticipantScheme = row.ParticipantScheme, ParticipantValue = row.ParticipantValue, UserName = newOwnerId });
+                }
+
+                row.LastModified = services.UtcNow;
+                changed.Add(ToDomain(row).ParticipantId);
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
+        }
+
+        foreach (var participantId in changed)
+        {
+            await services.Auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.ServiceGroup, "owner", participantId.UriEncoded, oldOwnerId, newOwnerId);
+            await services.NotifyAsync(l => l.ServiceGroupUpdatedAsync(participantId));
+        }
+
+        return changed.Count;
+    }
+
+    /// <summary>How many service groups each owner has, by the ID of the user.</summary>
+    public async Task<IReadOnlyDictionary<string, int>> GetCountsOfOwnersAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        return await db.Ownerships.GroupBy(o => o.UserName).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Count, cancellationToken);
+    }
+
+    /// <summary>
     /// Changes the custom properties of a service group in one transaction: the change gets a copy of the current ones
     /// (empty if there are none) and returns the new ones. Concurrent changes wait for each other, so none is lost; an
     /// exception of the change rolls back. Returns the new properties and whether they differ from the old ones.

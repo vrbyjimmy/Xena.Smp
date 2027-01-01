@@ -10,7 +10,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   ended.mockClear()
   answers.length = 0
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ sml: answers.shift() ?? false, directoryPush: false, import: false }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ sml: answers.shift() ?? false, directoryPush: false, import: false, export: false, bulkChange: false }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
 })
 afterEach(() => {
   vi.useRealTimers()

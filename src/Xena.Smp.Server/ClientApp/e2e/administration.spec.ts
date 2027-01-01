@@ -24,7 +24,7 @@ test('every page of the administration opens and fits the screen', async ({ page
   await logIn(page)
   await open(page, '/administration', 'Administration')
   const links = page.locator('main .links a')
-  await expect(links).toHaveCount(14)
+  await expect(links).toHaveCount(15)
   const titles = await links.locator('strong').allTextContents()
   for (const title of titles) {
     await links.filter({ has: page.locator('strong').getByText(title, { exact: true }) }).click()
@@ -181,15 +181,92 @@ test('service groups are exported and imported', async ({ page }) => {
   await page.getByLabel('File *').setInputFiles({ name: 'export.xml', mimeType: 'application/xml', buffer: (await import('node:fs')).readFileSync(await file.path()) })
   // the server runs one import at a time, and the same test runs in the other project
   await expect(async () => {
-    await page.getByRole('button', { name: 'Only check the file' }).click()
-    await expect(page.getByRole('heading', { name: 'Result of the check' })).toBeVisible({ timeout: 2000 })
+    await page.getByRole('button', { name: 'Only check the file' }).click({ timeout: 2000 })
+    await expect(page.getByRole('heading', { name: 'Result of the check' })).toBeVisible({ timeout: 3000 })
   }).toPass()
   await expect(async () => {
-    await page.getByRole('button', { name: 'Import', exact: true }).click()
+    await page.getByRole('button', { name: 'Import', exact: true }).click({ timeout: 2000 })
     await confirm(page, 'Import')
-    await expect(page.getByRole('heading', { name: 'Result of the import' })).toBeVisible({ timeout: 2000 })
+    await expect(page.getByRole('heading', { name: 'Result of the import' })).toBeVisible({ timeout: 3000 })
   }).toPass()
   await expect(page.getByText(id).first()).toBeVisible()
+  await expectFits(page)
+  await api(page, 'DELETE', `/service-group?id=${encodeURIComponent(id)}&deleteInSml=false`)
+})
+
+test('all service groups are exported in the background', async ({ page }) => {
+  await logIn(page)
+  await open(page, '/exchange', 'Export and import')
+  await page.getByRole('combobox', { name: 'Service groups' }).selectOption('all')
+  // one at a time, and the same test runs in the other project
+  await expect(async () => {
+    await page.getByRole('button', { name: 'Create the file' }).click({ timeout: 2000 })
+    await expect(page.getByText('The export has ended.')).toBeVisible({ timeout: 3000 })
+  }).toPass()
+  await page.getByRole('link', { name: 'Open the files' }).click()
+  const waiting = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download' }).first().click()
+  expect((await waiting).suggestedFilename()).toMatch(/^smp-data-.*\.xml$/)
+  await expectFits(page)
+})
+
+test('a failed export is no success', async ({ page }) => {
+  await logIn(page)
+  await page.route('**/api/exports', (route) => route.fulfill({ status: 202, json: { jobId: 'x' } }))
+  await page.route('**/api/jobs/x', (route) => route.fulfill({ json: { id: 'x', success: false, result: 'The disk is full' } }))
+  await open(page, '/exchange', 'Export and import')
+  await page.getByRole('combobox', { name: 'Service groups' }).selectOption('all')
+  await page.getByRole('button', { name: 'Create the file' }).click()
+  await expect(page.getByText('The export has failed: The disk is full')).toBeVisible()
+})
+
+test('values are replaced everywhere by bulk changes', async ({ page }) => {
+  await logIn(page)
+  const key = newId()
+  const id = await createServiceGroup(page, '9915:e2e-' + key)
+  await api(page, 'POST', '/endpoints', newEndpoint(id, { url: `https://${key}.example.org/old`, technicalContact: key + '@example.org' }))
+  const change = async (kind: string, value: string, fill: () => Promise<void>) => {
+    await open(page, `/bulk-changes?kind=${kind}&search=${encodeURIComponent(value)}`, 'Bulk changes')
+    await expectFits(page)
+    await page.getByRole('link', { name: value }).click()
+    await expect(page.getByText('Used by')).toBeVisible()
+    await fill()
+    await expectFits(page)
+    // one at a time, and the same test runs in the other project
+    await expect(async () => {
+      await page.getByRole('button', { name: 'Change', exact: true }).click({ timeout: 2000 })
+      await confirm(page, 'Change')
+      await expect(page.getByRole('heading', { name: 'Bulk changes', level: 1 })).toBeVisible({ timeout: 2000 })
+    }).toPass()
+  }
+  await change('url', `https://${key}.example.org/old`, () => page.getByLabel('New URL *').fill(`https://${key}.example.org/new`))
+  await change('technicalcontacturl', key + '@example.org', () => page.getByLabel('New technical contact *').fill(key + '@example.com'))
+  await expect(async () => {
+    const group = JSON.stringify(await api(page, 'GET', '/service-group?id=' + encodeURIComponent(id)))
+    expect(group).toContain(key + '.example.org/new')
+  }).toPass()
+  await open(page, '/jobs?type=bulk-change-url', 'Jobs')
+  await expect(page.getByRole('link', { name: 'Bulk change of the endpoint URL' }).first()).toBeVisible()
+  // only of this service group, as the other tests have endpoints of the same document type
+  await change('servicevalidity', 'Invoice-2::Invoice', async () => {
+    await page.getByLabel('Service group', { exact: true }).selectOption(id)
+    await page.getByLabel('Valid to', { exact: true }).selectOption('set')
+    await page.getByLabel('New end').fill('2035-03-31')
+    await expect(page.getByText('They end at the start of this day.')).toBeVisible()
+  })
+  await expect(async () => {
+    expect(JSON.stringify(await api(page, 'GET', '/service-group?id=' + encodeURIComponent(id)))).toContain('2035-03-3')
+  }).toPass()
+  await open(page, '/bulk-changes?kind=servicevalidity', 'Bulk changes')
+  await page.locator('tbody a').first().click()
+  await page.getByLabel('Valid to', { exact: true }).selectOption('set')
+  await page.getByRole('button', { name: 'Change', exact: true }).click()
+  await expect(page.getByText('The date is missing.')).toBeVisible()
+  await page.getByLabel('Valid to', { exact: true }).selectOption('keep')
+  await open(page, '/bulk-changes?kind=owner', 'Bulk changes')
+  await page.locator('tbody a').first().click()
+  await page.getByLabel('Search by participant ID').fill(key)
+  await expect(page.getByText(id)).toBeVisible()
   await expectFits(page)
   await api(page, 'DELETE', `/service-group?id=${encodeURIComponent(id)}&deleteInSml=false`)
 })
@@ -234,7 +311,7 @@ test('the SMP is registered in the SML, and its differences are repaired', async
   const jobs: object[] = []
   let asked = 0
   const repairs: unknown[] = []
-  await page.route('**/api/jobs/running', (route) => answer(route, { sml: asked++ % 2 === 1, directoryPush: false, import: false }))
+  await page.route('**/api/jobs/running', (route) => answer(route, { sml: asked++ % 2 === 1, directoryPush: false, import: false, export: false, bulkChange: false }))
   await page.route(/\/api\/sml\/comparisons(\?|$)/, (route) => {
     if (route.request().method() === 'POST') {
       jobs.push(job)
