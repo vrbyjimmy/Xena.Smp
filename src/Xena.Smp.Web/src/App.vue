@@ -1,0 +1,77 @@
+<script setup lang="ts">
+import { onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import NoticeList from './components/NoticeList.vue'
+import QuestionDialog from './components/QuestionDialog.vue'
+import { keepAlive, loadSession, logOut, session } from './session'
+import { ask, attempt, messageOf } from './ui'
+import LoginView from './views/LoginView.vue'
+
+const menu = [
+  { name: 'home', title: 'Overview' },
+  { name: 'service-groups', title: 'Service groups' },
+  { name: 'endpoints', title: 'Endpoints' },
+  { name: 'redirects', title: 'Redirects' },
+  { name: 'business-cards', title: 'Business cards' },
+]
+const route = useRoute()
+const isMenuOpen = ref(false)
+const error = ref<string>()
+
+async function start() {
+  error.value = undefined
+  try {
+    await loadSession()
+  } catch (e) {
+    error.value = messageOf(e)
+  }
+}
+
+async function onLogOut() {
+  if (await ask({ title: 'Log out?', text: 'This ends your logins in all browsers. Changes that are not saved are lost.', action: 'Log out' })) {
+    await attempt(logOut)
+  }
+}
+
+watch(() => route.fullPath, () => {
+  isMenuOpen.value = false
+  keepAlive()
+})
+onMounted(() => {
+  void start()
+  for (const event of ['pointerdown', 'keydown'] as const) {
+    window.addEventListener(event, keepAlive, { passive: true })
+  }
+})
+</script>
+
+<template>
+  <div v-if="error && !session.user" class="message error start" role="alert">
+    <p>{{ error }}</p>
+    <button type="button" @click="start">Try again</button>
+  </div>
+  <template v-else-if="session.loaded">
+    <!-- below the login form when the login has ended: what was entered stays -->
+    <div v-if="session.user || session.ended" class="app" :inert="!session.user" :class="{ covered: !session.user }">
+      <div class="top">
+        <span class="brand">Xena.Smp</span>
+        <button type="button" class="menu-button" :aria-expanded="isMenuOpen" aria-controls="menu" @click="isMenuOpen = !isMenuOpen">Menu</button>
+        <nav id="menu" aria-label="Main menu" :class="{ open: isMenuOpen }">
+          <RouterLink v-for="m in menu" :key="m.name" :to="{ name: m.name }" :class="{ current: route.meta.menu === m.name }">{{ m.title }}</RouterLink>
+          <span class="user">
+            <RouterLink :to="{ name: 'account' }" :class="{ current: route.meta.menu === 'account' }">{{ session.user?.userName ?? 'My account' }}</RouterLink>
+            <button type="button" @click="onLogOut">Log out</button>
+          </span>
+        </nav>
+      </div>
+      <main>
+        <RouterView v-slot="{ Component, route: r }">
+          <component :is="Component" :key="r.meta.isList ? String(r.name) : r.fullPath" />
+        </RouterView>
+      </main>
+    </div>
+    <LoginView v-if="!session.user" />
+  </template>
+  <QuestionDialog />
+  <NoticeList />
+</template>
