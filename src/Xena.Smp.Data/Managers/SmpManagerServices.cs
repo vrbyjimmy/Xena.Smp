@@ -17,6 +17,7 @@ public sealed partial class SmpManagerServices(
     IDbContextFactory<SmpDbContext> contextFactory,
     ISmpAuditor auditor,
     TimeProvider timeProvider,
+    SmpTimeZone timeZone,
     IRegistrationHook registrationHook,
     IEnumerable<ISmpChangeListener> listeners,
     ILogger<SmpManagerServices> logger)
@@ -34,6 +35,9 @@ public sealed partial class SmpManagerServices(
 
     /// <summary>The current time (UTC).</summary>
     public DateTimeOffset UtcNow => timeProvider.GetUtcNow();
+
+    /// <summary>The time zone of the texts and the times of phoss-SMP in the database.</summary>
+    public SmpTimeZone TimeZone => timeZone;
 
     /// <summary>The logger of the managers.</summary>
     public ILogger Logger => logger;

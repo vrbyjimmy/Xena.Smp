@@ -75,6 +75,9 @@ public sealed record SmpXmlOptions
 
     /// <summary>The <c>TypeCode</c> of certificates in OASIS BDXR SMP 2 (<c>smp.bdxr2.certificate.typecode</c>).</summary>
     public string Bdxr2CertificateTypeCode { get; init; } = DefaultBdxr2CertificateTypeCode;
+
+    /// <summary>The time zone of the days of certificates in OASIS BDXR SMP 2.</summary>
+    public SmpTimeZone TimeZone { get; init; } = SmpTimeZone.Utc;
 }
 
 /// <summary>Namespaces of the SMP specifications.</summary>
@@ -563,8 +566,8 @@ public static partial class SmpXmlWriter
             return new XElement(
                 SmpNamespaces.Bdxr2Aggregate + "Certificate",
                 new XElement(cbc + "TypeCode", options.Bdxr2CertificateTypeCode),
-                new XElement(cbc + "ActivationDate", FormatUtcDate(x509.NotBefore)),
-                new XElement(cbc + "ExpirationDate", FormatUtcDate(x509.NotAfter)),
+                new XElement(cbc + "ActivationDate", FormatDateOfCertificate(x509.NotBefore, options.TimeZone)),
+                new XElement(cbc + "ExpirationDate", FormatDateOfCertificate(x509.NotAfter, options.TimeZone)),
                 new XElement(cbc + "ContentBinaryObject", new XAttribute("mimeCode", options.Bdxr2CertificateMimeCode), Convert.ToBase64String(x509.RawData)));
         }
     }
@@ -598,7 +601,11 @@ public static partial class SmpXmlWriter
     // the local date of the offset date time, as phoss-SMP takes it for OASIS BDXR SMP 2
     private static string FormatLocalDate(DateTimeOffset value) => value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-    private static string FormatUtcDate(DateTime value) => value.ToUniversalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "Z";
+    private static string FormatDateOfCertificate(DateTime value, SmpTimeZone zone)
+    {
+        var time = zone.Convert(value.ToUniversalTime());
+        return time.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + (time.Offset == TimeSpan.Zero ? "Z" : time.ToString("zzz", CultureInfo.InvariantCulture));
+    }
 
     /// <summary>The Base64 of a certificate (PEM or plain) without BEGIN/END lines and whitespace, or <c>null</c> when empty.</summary>
     public static string? GetWithoutPemHeader(string? certificate)

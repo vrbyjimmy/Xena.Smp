@@ -19,7 +19,7 @@ export function formatPeriod(from: string | null, to: string | null): string {
 
 export type Validity = 'valid' | 'future' | 'ended'
 
-/** Whether something is valid now; it ends at the start of its last day (UTC). */
+/** Whether something is valid now. */
 export function getValidity(from: string | null, to: string | null, now = new Date()): Validity {
   return from && new Date(from) > now ? 'future' : to && new Date(to) <= now ? 'ended' : 'valid'
 }

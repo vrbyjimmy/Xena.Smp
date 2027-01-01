@@ -54,6 +54,9 @@ public sealed class SmpFormReader(IOptions<SmpServerOptions> options)
     /// <summary>The identifiers of the configuration.</summary>
     public SmpIdentifierFactory Identifiers { get; } = SmpIdentifierFactory.Of(options.Value.GetIdentifierType());
 
+    /// <summary>The time zone of the dates.</summary>
+    public SmpTimeZone TimeZone { get; } = options.Value.GetTimeZone();
+
     /// <summary>The participant of a parameter of the address, as it is stored: the configuration may have become stricter since.</summary>
     public ParticipantIdentifier ParseParticipant(string id)
         => SimpleIdentifierFactory.Instance.ParseParticipantIdentifier(id) ?? throw new SmpBadRequestException($"'{id}' is no valid participant ID");

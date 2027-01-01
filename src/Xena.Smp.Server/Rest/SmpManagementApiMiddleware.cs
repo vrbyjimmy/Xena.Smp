@@ -91,7 +91,8 @@ public sealed partial class SmpManagementApiMiddleware(
         {
             case "list" when get && s.Count == 2:
                 return Read("getServiceGroupReferenceList", "/list/{UserId}", async (c, u) => await SmpRestIo.WriteXmlAsync(
-                    c, await serviceGroups.GetServiceGroupReferenceListAsync(s[1], u, new SmpPublicUrl(c.Request, _options), c.RequestAborted)));
+                    c, await serviceGroups.GetServiceGroupReferenceListAsync(s[1], u, new SmpPublicUrl(c.Request, _options), c.RequestAborted),
+                    contentType: SmpPublicApiMiddleware.XmlContentType));
             case "servicegroupids" when get && s.Count == 2 && s[1] == "all":
                 return Read("getServiceGroupIDs", "/servicegroupids/all", async (c, _) => await SmpRestIo.WriteXmlAsync(c, await serviceGroups.GetServiceGroupIdsAsync(c.RequestAborted)));
             case "businesscard" when s.Count == 2 && put:

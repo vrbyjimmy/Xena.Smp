@@ -15,7 +15,14 @@ using Xena.Smp.Server.Rest;
 namespace Xena.Smp.Server.Administration;
 
 /// <summary>An endpoint in a list. <c>Url</c> is that of the Access Point when one is used.</summary>
-public sealed record EndpointSummary(string Id, string TransportProfile, string? Url, string? AccessPointId, string? AccessPointName, DateOnly? ValidFrom, DateOnly? ValidTo, DateTimeOffset? CertificateNotAfter);
+public sealed record EndpointSummary(string Id, string TransportProfile, string? Url, string? AccessPointId, string? AccessPointName, DateOnly? ValidFrom, DateOnly? ValidTo, DateTimeOffset? CertificateNotAfter)
+{
+    /// <summary>The moment it becomes valid.</summary>
+    public DateTimeOffset? StartsAt { get; init; }
+
+    /// <summary>The moment it ends.</summary>
+    public DateTimeOffset? EndsAt { get; init; }
+}
 
 /// <summary>A process with its endpoints.</summary>
 public sealed record ProcessResponse(IdentifierResponse Process, IReadOnlyList<EndpointSummary> Endpoints);
@@ -34,7 +41,11 @@ public sealed record ServiceInformationResponse(string ServiceGroupId, Identifie
                 IdentifierResponse.Of(p.ProcessId),
                 [.. p.Endpoints.Select(e => new EndpointSummary(
                     e.Id, e.TransportProfile, e.EndpointReference, e.AccessPointId, e.AccessPoint?.Name,
-                    SmpEndpointEndpoints.ToDate(e.ServiceActivation), SmpEndpointEndpoints.ToDate(e.ServiceExpiration), CertificateResponse.Of(e.Certificate)?.NotAfter))]))]);
+                    SmpEndpointEndpoints.ToDate(e.ServiceActivation), SmpEndpointEndpoints.ToDate(e.ServiceExpiration), CertificateResponse.Of(e.Certificate)?.NotAfter)
+                {
+                    StartsAt = e.ServiceActivation,
+                    EndsAt = e.ServiceExpiration,
+                })]))]);
     }
 }
 
@@ -219,7 +230,7 @@ internal static class SmpEndpointEndpoints
                 errors.Add("transportProfile", "UnknownTransportProfile", $"The transport profile '{profile}' does not exist");
             }
 
-            var endpoint = await ReadAsync(SmpEndpoint.CreateUniqueId(), profile, null, request, accessPoints, errors, cancellationToken);
+            var endpoint = await ReadAsync(SmpEndpoint.CreateUniqueId(), profile, null, request, forms.TimeZone, accessPoints, errors, cancellationToken);
             errors.ThrowIfAny();
             var (saved, _) = await manager.UpdateUnlessRedirectedAsync(
                 participant!,
@@ -247,7 +258,7 @@ internal static class SmpEndpointEndpoints
             var (participant, documentType, process) = (forms.ParseParticipant(serviceGroupId), forms.ParseDocumentType(documentTypeId), forms.ParseProcess(processId));
             var before = Find(await manager.GetAsync(participant, documentType, cancellationToken), process, endpointId).Endpoint;
             var errors = new SmpFormErrors();
-            var endpoint = await ReadAsync(before.Id, before.TransportProfile, before, request, accessPoints, errors, cancellationToken);
+            var endpoint = await ReadAsync(before.Id, before.TransportProfile, before, request, forms.TimeZone, accessPoints, errors, cancellationToken);
             errors.ThrowIfAny();
             var (saved, _) = await manager.UpdateAsync(
                 participant,
@@ -281,7 +292,7 @@ internal static class SmpEndpointEndpoints
         });
     }
 
-    public static DateOnly? ToDate(DateTimeOffset? time) => time is { } t ? DateOnly.FromDateTime(t.UtcDateTime) : null;
+    public static DateOnly? ToDate(DateTimeOffset? time) => time is { } t ? DateOnly.FromDateTime(t.DateTime) : null;
 
     /// <summary>The participant of an existing service group.</summary>
     public static async Task<ParticipantIdentifier?> ReadServiceGroupAsync(
@@ -307,7 +318,7 @@ internal static class SmpEndpointEndpoints
     }
 
     private static async Task<SmpEndpoint?> ReadAsync(
-        string id, string transportProfile, SmpEndpoint? before, EndpointRequest request, AccessPointManager accessPoints, SmpFormErrors errors, CancellationToken cancellationToken)
+        string id, string transportProfile, SmpEndpoint? before, EndpointRequest request, SmpTimeZone zone, AccessPointManager accessPoints, SmpFormErrors errors, CancellationToken cancellationToken)
     {
         SmpAccessPoint? accessPoint = null;
         var (url, certificate) = (string.Empty, string.Empty);
@@ -348,8 +359,8 @@ internal static class SmpEndpointEndpoints
         }
 
         var endpoint = accessPoint is null ? new SmpEndpoint(id, transportProfile, url, certificate) : new SmpEndpoint(id, transportProfile, accessPoint);
-        endpoint.ServiceActivation = ToTime(request.ValidFrom, before?.ServiceActivation);
-        endpoint.ServiceExpiration = ToTime(request.ValidTo, before?.ServiceExpiration);
+        endpoint.ServiceActivation = ToTime(zone, request.ValidFrom, before?.ServiceActivation);
+        endpoint.ServiceExpiration = ToTime(zone, request.ValidTo, before?.ServiceExpiration);
         endpoint.ServiceDescription = description;
         endpoint.TechnicalContactUrl = contact;
         endpoint.TechnicalInformationUrl = SmpFormReader.Trim(request.TechnicalInformation);
@@ -360,8 +371,8 @@ internal static class SmpEndpointEndpoints
     }
 
     // the REST API may have set a time, which the form does not show: it stays with its day
-    private static DateTimeOffset? ToTime(DateOnly? date, DateTimeOffset? before)
-        => date is null ? null : date == ToDate(before) ? before : new DateTimeOffset(date.Value, TimeOnly.MinValue, TimeSpan.Zero);
+    private static DateTimeOffset? ToTime(SmpTimeZone zone, DateOnly? date, DateTimeOffset? before)
+        => date is null ? null : date == ToDate(before) ? before : zone.StartOf(date.Value);
 
     private static void CheckOverlap(SmpProcess process, SmpEndpoint endpoint)
     {

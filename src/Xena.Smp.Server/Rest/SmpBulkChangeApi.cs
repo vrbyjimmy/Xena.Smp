@@ -168,8 +168,8 @@ public sealed partial class SmpBulkChangeApi(
             throw new SmpBadRequestException("At least one of the fields 'serviceActivationDate' and 'serviceExpirationDate' is required");
         }
 
-        var activation = changeActivation ? ParseDate(body, "serviceActivationDate") : null;
-        var expiration = changeExpiration ? ParseDate(body, "serviceExpirationDate") : null;
+        var activation = changeActivation ? ParseDate(body, serviceGroupApi.TimeZone, "serviceActivationDate") : null;
+        var expiration = changeExpiration ? ParseDate(body, serviceGroupApi.TimeZone, "serviceExpirationDate") : null;
         if (activation is not null && expiration is not null && activation > expiration)
         {
             throw new SmpBadRequestException("'serviceActivationDate' must not be after 'serviceExpirationDate'");
@@ -251,7 +251,7 @@ public sealed partial class SmpBulkChangeApi(
         }
     }
 
-    private static DateTimeOffset? ParseDate(JsonObject body, string field)
+    private static DateTimeOffset? ParseDate(JsonObject body, SmpTimeZone timeZone, string field)
     {
         // null or an empty string removes the date (as phoss-SMP); any other value must be a date
         var node = body[field];
@@ -263,7 +263,7 @@ public sealed partial class SmpBulkChangeApi(
         var text = SmpRestIo.GetString(body, field) ?? node.ToJsonString();
 
         return DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
-            ? new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero)
+            ? timeZone.StartOf(date)
             : throw new SmpBadRequestException($"Field '{field}' must be a date in the format yyyy-MM-dd but is '{text}'");
     }
 

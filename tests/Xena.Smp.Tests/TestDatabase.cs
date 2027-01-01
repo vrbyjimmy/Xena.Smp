@@ -41,6 +41,8 @@ internal sealed class TestDatabase : IAsyncDisposable
 
     public string ConnectionString { get; }
 
+    public string Name => _name;
+
     public TestClock Clock { get; } = new();
 
     public TestHook Hook { get; } = new();
@@ -114,9 +116,10 @@ internal sealed class TestDatabase : IAsyncDisposable
         await ExecuteOnServerAsync($"DROP DATABASE IF EXISTS {_name} WITH (FORCE)");
     }
 
-    private async Task ExecuteOnServerAsync(string sql)
+    /// <summary>Runs SQL without PgBouncer, in the database "postgres" or in this one.</summary>
+    public async Task ExecuteOnServerAsync(string sql, bool here = false)
     {
-        await using var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(_server) { Database = "postgres", Pooling = false }.ConnectionString);
+        await using var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(_server) { Database = here ? _name : "postgres", Pooling = false }.ConnectionString);
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync();

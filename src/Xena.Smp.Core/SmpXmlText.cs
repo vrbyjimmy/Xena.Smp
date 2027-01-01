@@ -11,10 +11,10 @@ namespace Xena.Smp;
 public static partial class SmpXmlText
 {
     /// <summary>
-    /// Reads an <c>xs:dateTime</c> (or an <c>xs:date</c>, its start); UTC without a zone. Not the formats of any
+    /// Reads an <c>xs:dateTime</c> (or an <c>xs:date</c>, its start), in the given zone (UTC) without one of its own. Not the formats of any
     /// culture: <c>05/02/2027</c> would be read as another day than meant.
     /// </summary>
-    public static bool TryParseDateTime(string text, out DateTimeOffset value)
+    public static bool TryParseDateTime(string text, out DateTimeOffset value, SmpTimeZone? timeZone = null)
     {
         ArgumentNullException.ThrowIfNull(text);
         value = default;
@@ -29,11 +29,25 @@ public static partial class SmpXmlText
             text = text.Insert(10, "T00:00:00");
         }
 
-        return DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out value);
+        if (ZoneRegex().IsMatch(text))
+        {
+            return DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out value);
+        }
+
+        if (!DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
+        {
+            return false;
+        }
+
+        value = (timeZone ?? SmpTimeZone.Utc).FromLocal(local);
+        return true;
     }
 
     [GeneratedRegex(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?)?(Z|[+-][0-9]{2}:[0-9]{2})?\z")]
     private static partial Regex DateTimeRegex();
+
+    [GeneratedRegex(@"(Z|[+-][0-9]{2}:[0-9]{2})\z")]
+    private static partial Regex ZoneRegex();
 
     /// <summary>The text with U+FFFD in place of what XML 1.0 can not hold: for old data that was stored unchecked.</summary>
     public static string Clean(string text)

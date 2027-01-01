@@ -80,6 +80,12 @@ public sealed class SmpServerOptions
     /// </summary>
     public bool ReadOnly { get; set; }
 
+    /// <summary>
+    /// The time zone of the times in the database, and of dates and times without a zone in requests
+    /// (<c>smp.timezone</c>), e.g. <c>Europe/Vienna</c>. It must stay what it was when the data was written.
+    /// </summary>
+    public string TimeZone { get; set; } = "UTC";
+
     /// <summary>Whether <c>/smp-status/</c> tells the configuration (<c>smp.status.enabled</c>).</summary>
     public bool StatusEnabled { get; set; }
 
@@ -124,8 +130,11 @@ public sealed class SmpServerOptions
         _ => throw new InvalidOperationException($"Unknown Smp:PublicUrlMode '{PublicUrlMode}'"),
     };
 
+    /// <summary>The time zone as a value.</summary>
+    public SmpTimeZone GetTimeZone() => SmpTimeZone.Of(TimeZone);
+
     /// <summary>The XML options.</summary>
-    public SmpXmlOptions GetXmlOptions() => new() { Bdxr2CertificateMimeCode = Bdxr2CertificateMimeCode, Bdxr2CertificateTypeCode = Bdxr2CertificateTypeCode };
+    public SmpXmlOptions GetXmlOptions() => new() { Bdxr2CertificateMimeCode = Bdxr2CertificateMimeCode, Bdxr2CertificateTypeCode = Bdxr2CertificateTypeCode, TimeZone = GetTimeZone() };
 }
 
 /// <summary>

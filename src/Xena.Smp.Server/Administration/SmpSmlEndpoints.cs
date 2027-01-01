@@ -132,13 +132,13 @@ internal static class SmpSmlEndpoints
             var (count, hasMore) = await registration.CountFirstPageAsync(cancellationToken);
             return new SmlParticipantCountResponse(count, hasMore);
         });
-        api.MapPost("/certificate", async (SmlCertificateRequest request, SmlPublisherRegistration registration, TimeProvider time, CancellationToken cancellationToken) =>
+        api.MapPost("/certificate", async (SmlCertificateRequest request, SmlPublisherRegistration registration, CancellationToken cancellationToken) =>
         {
             var errors = new SmpFormErrors();
             var certificate = SmpFormReader.ReadRequired(request.Certificate, "certificate", "The certificate", errors);
             if (errors.Count == 0)
             {
-                if (SmlPublisherRegistration.ReadNewCertificate(certificate, request.MigrationDate, time.GetUtcNow(), out var read) is { } error)
+                if (registration.ReadNewCertificate(certificate, request.MigrationDate, out var read) is { } error)
                 {
                     errors.Add(error.IsDate ? "migrationDate" : "certificate", error.IsDate ? "InvalidDate" : "InvalidCertificate", error.Message);
                 }

@@ -68,7 +68,7 @@ async function removeAll(processId?: string) {
             <td data-label="URL">{{ e.url }} <span v-if="e.accessPointName" class="badge">Access Point {{ e.accessPointName }}</span></td>
             <td data-label="Valid">
               {{ formatPeriod(e.validFrom, e.validTo) }}
-              <span v-if="getValidity(e.validFrom, e.validTo) !== 'valid'" class="badge warning">{{ getValidity(e.validFrom, e.validTo) === 'ended' ? 'ended' : 'not yet' }}</span>
+              <span v-if="getValidity(e.startsAt, e.endsAt) !== 'valid'" class="badge warning">{{ getValidity(e.startsAt, e.endsAt) === 'ended' ? 'ended' : 'not yet' }}</span>
             </td>
             <td data-label="Certificate until">
               {{ formatDate(e.certificateNotAfter) || 'unknown' }}

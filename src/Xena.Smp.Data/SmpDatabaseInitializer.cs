@@ -5,6 +5,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Xena.Smp.Data.Entities;
 using Xena.Smp.Data.Managers;
@@ -13,7 +14,7 @@ using Xena.Smp.Domain;
 namespace Xena.Smp.Data;
 
 /// <summary>Brings the database up to date when the application starts.</summary>
-public sealed class SmpDatabaseInitializer(IDbContextFactory<SmpDbContext> contextFactory, TimeProvider timeProvider)
+public sealed class SmpDatabaseInitializer(IDbContextFactory<SmpDbContext> contextFactory, TimeProvider timeProvider, ILogger<SmpDatabaseInitializer> logger)
 {
     /// <summary>The ID under which the creation of the predefined data is recorded in <c>smp_sys_migration</c>.</summary>
     public const string PredefinedDataMigrationId = "xena-smp-predefined-data";
@@ -37,8 +38,10 @@ public sealed class SmpDatabaseInitializer(IDbContextFactory<SmpDbContext> conte
 
     /// <summary>
     /// Applies the pending migrations and creates the predefined transport profiles and SMLs once. What an administrator
-    /// deletes later does not come back. Any number of instances may start at the same time.
+    /// deletes later does not come back. A database of phoss-SMP is taken over
+    /// (<see cref="PhossDatabaseTakeover"/>). Any number of instances may start at the same time.
     /// </summary>
+    /// <exception cref="SmpDatabaseTakeoverException">A database of phoss-SMP can not be taken over; it is unchanged.</exception>
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -61,6 +64,7 @@ public sealed class SmpDatabaseInitializer(IDbContextFactory<SmpDbContext> conte
         // instances out until all migrations are applied
         await using (await SmpClusterLock.AcquireAsync(contextFactory, MigrationLockKey, cancellationToken))
         {
+            await PhossDatabaseTakeover.TakeOverAsync(db, timeProvider, logger, cancellationToken);
             await db.Database.MigrateAsync(cancellationToken);
         }
 

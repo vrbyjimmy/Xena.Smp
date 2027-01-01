@@ -48,7 +48,7 @@ public static class SmpServerServiceCollectionExtensions
                     o.Cache.Garnet = configuration.GetConnectionString("Garnet");
                 }
             })
-            .Validate(o => AreOptionsValid(o), "Smp:IdentifierType, Smp:RestType, Smp:PublicUrlMode or Smp:TrustedProxies is invalid, or Smp:PublicUrl is no https URL")
+            .Validate(o => AreOptionsValid(o), "Smp:IdentifierType, Smp:RestType, Smp:PublicUrlMode, Smp:TrustedProxies or Smp:TimeZone is invalid, or Smp:PublicUrl is no https URL")
             .Validate(o => AreOutboundOptionsValid(o), "Smp:Sml:LogicalAddress is no http or https URL, Smp:DnsCheck:Servers has something else than IP addresses, or a number or time of Smp:Sml, Smp:Directory or Smp:DnsCheck is out of range")
             .Validate(o => o.Administration.SessionTimeout >= TimeSpan.FromMinutes(1) && o.Administration.LongestSession >= o.Administration.SessionTimeout && o.Administration.LoginAttemptsPerMinute >= 0 && !string.IsNullOrWhiteSpace(o.Administration.TwoFactorIssuer)
                 && !o.Administration.TwoFactorIssuer.Contains(':', StringComparison.Ordinal), "Smp:Administration:SessionTimeout is less than a minute, LongestSession is shorter than SessionTimeout, LoginAttemptsPerMinute is negative, or TwoFactorIssuer is empty or has a colon")
@@ -57,6 +57,7 @@ public static class SmpServerServiceCollectionExtensions
         services.AddSmpTelemetry(configuration);
 
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton(p => p.GetRequiredService<IOptions<SmpServerOptions>>().Value.GetTimeZone());
         services.TryAddSingleton<SmpGarnetConnection>();
         services.TryAddSingleton<SmpCacheEpoch>();
         services.TryAddSingleton<ISmpPublicDataSource, SmpPublicDataSource>();
@@ -198,6 +199,7 @@ public static class SmpServerServiceCollectionExtensions
             _ = options.GetRestType();
             _ = options.GetPublicUrlMode();
             _ = options.GetTrustedProxies();
+            _ = options.GetTimeZone();
             return options.GetPublicUrlMode() != SmpPublicUrlMode.Default || string.IsNullOrWhiteSpace(options.PublicUrl)
                 || (Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps);
         }

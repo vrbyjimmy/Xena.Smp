@@ -19,7 +19,7 @@ public static class SmpDataServiceCollectionExtensions
 {
     /// <summary>
     /// Adds the database and all managers. Register an <see cref="ICurrentUserProvider"/>, an
-    /// <see cref="IRegistrationHook"/>, <see cref="ISmpChangeListener"/>s or <see cref="SmpSettingsDefaults"/> before
+    /// <see cref="SmpTimeZone"/>, an <see cref="IRegistrationHook"/>, <see cref="ISmpChangeListener"/>s or <see cref="SmpSettingsDefaults"/> before
     /// to replace the defaults; they are used as singletons. The connection is made for PgBouncer in the transaction mode.
     /// </summary>
     public static IServiceCollection AddSmpData(this IServiceCollection services, string connectionString)
@@ -32,6 +32,7 @@ public static class SmpDataServiceCollectionExtensions
         services.AddDbContextFactory<SmpDbContext>(o => o.UseNpgsql(connectionString));
         services.AddLogging();
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton(SmpTimeZone.Utc);
         services.TryAddSingleton<ICurrentUserProvider, NoCurrentUserProvider>();
         services.TryAddSingleton<ISmpAuditor, SmpDbAuditor>();
         services.TryAddSingleton<IRegistrationHook>(NullRegistrationHook.Instance);

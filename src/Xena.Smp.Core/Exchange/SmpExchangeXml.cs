@@ -242,8 +242,9 @@ public static class SmpExchangeXml
     /// <paramref name="resolveOwner"/> of the stored owner ID.
     /// </summary>
     /// <exception cref="FormatException">The element is invalid.</exception>
-    public static SmpExchangeServiceGroup ReadServiceGroup(XElement element, SmpIdentifierFactory identifiers, Func<string?, string> resolveOwner)
+    public static SmpExchangeServiceGroup ReadServiceGroup(XElement element, SmpIdentifierFactory identifiers, Func<string?, string> resolveOwner, SmpTimeZone? timeZone = null)
     {
+        var zone = timeZone ?? SmpTimeZone.Utc;
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(identifiers);
         ArgumentNullException.ThrowIfNull(resolveOwner);
@@ -274,11 +275,11 @@ public static class SmpExchangeXml
 
         var serviceGroup = new SmpServiceGroup(resolveOwner(element.Attribute("ownerid")?.Value), participantId, Extension(element), properties)
         {
-            LastModified = ParseDateTime(element.Attribute("lastmoddt")?.Value),
+            LastModified = ParseDateTime(element.Attribute("lastmoddt")?.Value, zone),
         };
         try
         {
-            var infos = element.Elements(ElementServiceInfo).Select(i => ReadServiceInformation(i, participantId, identifiers)).ToList();
+            var infos = element.Elements(ElementServiceInfo).Select(i => ReadServiceInformation(i, participantId, identifiers, zone)).ToList();
             var redirects = element.Elements(ElementRedirect).Select(r => ReadRedirect(r, participantId, identifiers)).ToList();
             return new SmpExchangeServiceGroup(serviceGroup, infos, redirects);
         }
@@ -346,20 +347,20 @@ public static class SmpExchangeXml
         return new SmpBusinessCard(participantId, entities);
     }
 
-    private static SmpServiceInformation ReadServiceInformation(XElement element, ParticipantIdentifier participantId, SmpIdentifierFactory identifiers)
+    private static SmpServiceInformation ReadServiceInformation(XElement element, ParticipantIdentifier participantId, SmpIdentifierFactory identifiers, SmpTimeZone zone)
     {
         var documentTypeId = ReadIdentifier(element.Element("doctypeidentifier"), identifiers.CreateDocumentTypeIdentifier, "document type");
         var processes = new List<SmpProcess>();
         foreach (var p in element.Elements("process"))
         {
             var processId = ReadIdentifier(p.Element("processidentifier"), identifiers.CreateProcessIdentifier, "process");
-            processes.Add(new SmpProcess(processId, p.Elements("endpoint").Select(ReadEndpoint), Extension(p)));
+            processes.Add(new SmpProcess(processId, p.Elements("endpoint").Select(e => ReadEndpoint(e, zone)), Extension(p)));
         }
 
         return new SmpServiceInformation(participantId, documentTypeId, processes, Extension(element));
     }
 
-    private static SmpEndpoint ReadEndpoint(XElement element)
+    private static SmpEndpoint ReadEndpoint(XElement element, SmpTimeZone zone)
     {
         // the ID of the file is not used: it is not unique across installations
         var transportProfile = element.Attribute("transportprofile")?.Value;
@@ -372,8 +373,8 @@ public static class SmpExchangeXml
         {
             RequireBusinessLevelSignature = string.Equals(element.Attribute("reqblsig")?.Value?.Trim(), "true", StringComparison.OrdinalIgnoreCase),
             MinimumAuthenticationLevel = element.Attribute("minauthlevel")?.Value,
-            ServiceActivation = ParseDateTime(element.Attribute("activation")?.Value),
-            ServiceExpiration = ParseDateTime(element.Attribute("expiration")?.Value),
+            ServiceActivation = ParseDateTime(element.Attribute("activation")?.Value, zone),
+            ServiceExpiration = ParseDateTime(element.Attribute("expiration")?.Value, zone),
             ServiceDescription = ChildText(element, "svcdescription"),
             TechnicalContactUrl = element.Attribute("techcontacturl")?.Value,
             TechnicalInformationUrl = element.Attribute("techinfourl")?.Value,
@@ -397,20 +398,34 @@ public static class SmpExchangeXml
 
     // ---- helpers
 
-    /// <summary>A date and time as phoss-SMP writes it (ISO 8601 with offset).</summary>
-    public static string FormatDateTime(DateTimeOffset value) => value.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz", CultureInfo.InvariantCulture);
+    /// <summary>
+    /// A date and time as phoss-SMP writes it (<c>OffsetDateTime.toString</c> of Java): without seconds when they are zero,
+    /// with a fraction of 3, 6 or 9 digits, and <c>Z</c> for UTC.
+    /// </summary>
+    public static string FormatDateTime(DateTimeOffset value)
+    {
+        var fraction = value.Ticks % TimeSpan.TicksPerSecond;
+        var format = (fraction % TimeSpan.TicksPerMillisecond, fraction % TimeSpan.TicksPerMicrosecond) switch
+        {
+            _ when fraction == 0 => value.Second == 0 ? "yyyy-MM-dd'T'HH:mm" : "yyyy-MM-dd'T'HH:mm:ss",
+            (0, _) => "yyyy-MM-dd'T'HH:mm:ss.fff",
+            (_, 0) => "yyyy-MM-dd'T'HH:mm:ss.ffffff",
+            _ => "yyyy-MM-dd'T'HH:mm:ss.fffffff'00'",
+        };
+        return value.ToString(format, CultureInfo.InvariantCulture) + (value.Offset == TimeSpan.Zero ? "Z" : value.ToString("zzz", CultureInfo.InvariantCulture));
+    }
 
-    /// <summary>Reads a date and time; without offset it is UTC.</summary>
+    /// <summary>Reads a date and time, as a time of the zone; a text without offset is a local time of it.</summary>
     /// <exception cref="FormatException">The text is no date and time.</exception>
-    public static DateTimeOffset? ParseDateTime(string? text)
+    public static DateTimeOffset? ParseDateTime(string? text, SmpTimeZone zone)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
             return null;
         }
 
-        return SmpXmlText.TryParseDateTime(text, out var value)
-            ? value
+        return SmpXmlText.TryParseDateTime(text, out var value, zone)
+            ? zone.Convert(value)
             : throw new FormatException($"'{text}' is not a valid date and time");
     }
 
@@ -425,7 +440,8 @@ public static class SmpExchangeXml
     private static DateOnly? ParseDate(string text)
         => DateOnly.TryParseExact(text.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
             ? date
-            : ParseDateTime(text) is { } dateTime ? DateOnly.FromDateTime(text.Contains('T', StringComparison.Ordinal) ? dateTime.UtcDateTime : dateTime.DateTime) : null;
+            : !SmpXmlText.TryParseDateTime(text, out var time) ? throw new FormatException($"'{text}' is not a valid date")
+            : DateOnly.FromDateTime(text.Contains('T', StringComparison.Ordinal) ? time.UtcDateTime : time.DateTime);
 
     private static T ReadIdentifier<T>(XElement? element, Func<string?, string?, T?> create, string kind)
         where T : class

@@ -63,7 +63,7 @@ public sealed class ApiTokenManager(SmpManagerServices services, ICurrentUserPro
         {
             Id = Guid.CreateVersion7().ToString(),
             UserId = userId,
-            AccessTokens = SmpAccessTokens.Create(secret, now, expirationDateTime),
+            AccessTokens = SmpAccessTokens.Create(secret, now, expirationDateTime, services.TimeZone),
             Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
             CreationDateTime = now,
             CreationUserId = SmpUserGroups.GetCurrentUserId(currentUser),
@@ -97,7 +97,7 @@ public sealed class ApiTokenManager(SmpManagerServices services, ICurrentUserPro
             row =>
             {
                 var userId = SmpUserGroups.GetCurrentUserId(currentUser);
-                if (SmpAccessTokens.Revoke(row.AccessTokens, userId, services.UtcNow, "Revoked") is not { } revoked)
+                if (SmpAccessTokens.Revoke(row.AccessTokens, userId, services.UtcNow, "Revoked", services.TimeZone) is not { } revoked)
                 {
                     return false;
                 }
@@ -184,7 +184,7 @@ public sealed class ApiTokenManager(SmpManagerServices services, ICurrentUserPro
         var rows = await db.UserTokens.AsNoTracking()
             .Where(t => t.DeletionDateTime == null && t.AccessTokens != null && (t.AccessTokens.Contains(hash) || t.AccessTokens.Contains(text))).ToListAsync(cancellationToken);
         var now = services.UtcNow;
-        var token = rows.Where(r => SmpAccessTokens.GetCurrent(r.AccessTokens) is { } current && SmpAccessTokens.IsOf(current.Token, secret))
+        var token = rows.Where(r => SmpAccessTokens.GetCurrent(r.AccessTokens, services.TimeZone) is { } current && SmpAccessTokens.IsOf(current.Token, secret))
             .Select(ToDomain).FirstOrDefault(t => t.IsValidAt(now));
         if (token is null || token.LastUsedDateTime > now - LastUsedResolution)
         {
@@ -211,9 +211,9 @@ public sealed class ApiTokenManager(SmpManagerServices services, ICurrentUserPro
 
     private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    private static SmpApiToken ToDomain(UserTokenRow row)
+    private SmpApiToken ToDomain(UserTokenRow row)
     {
-        var current = SmpAccessTokens.GetCurrent(row.AccessTokens);
+        var current = SmpAccessTokens.GetCurrent(row.AccessTokens, services.TimeZone);
         DateTimeOffset? lastUsed = DateTimeOffset.TryParse(
             SmpAttributes.Get(row.Attributes, SmpAttributes.LastUsed), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var used) ? used : null;
         return new(row.Id, row.UserId, row.Description, row.CreationDateTime, current?.NotBefore, current?.NotAfter, lastUsed, current?.RevocationDateTime)

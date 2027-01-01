@@ -121,8 +121,8 @@ public static class SmpRestIo
     }
 
     /// <summary>Answers with XML.</summary>
-    public static Task WriteXmlAsync(HttpContext context, XDocument document, int status = StatusCodes.Status200OK)
-        => WriteBytesAsync(context, SmpXmlWriter.ToBytes(document), SmpPublicApiMiddleware.XmlContentType, status);
+    public static Task WriteXmlAsync(HttpContext context, XDocument document, int status = StatusCodes.Status200OK, string contentType = "application/xml; charset=UTF-8")
+        => WriteBytesAsync(context, SmpXmlWriter.ToBytes(document), contentType, status);
 
     /// <summary>Answers with text.</summary>
     public static Task WriteTextAsync(HttpContext context, string text, int status = StatusCodes.Status200OK)

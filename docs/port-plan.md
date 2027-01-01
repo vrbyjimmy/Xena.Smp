@@ -5,9 +5,9 @@ What is still to do so that Xena.Smp keeps its data as phoss-SMP does, and cache
 Two sources:
 
 - **phoss-SMP** is [phax/phoss-smp](https://github.com/phax/phoss-smp), with the PostgreSQL scripts V1 to V42.
-- **The fork** is phoss-SMP with what phoss-SMP itself does not have: Access Points (added to its script V38), the cache of responses on Redis or Garnet, and OpenTelemetry.
+- **The fork** is phoss-SMP with what phoss-SMP itself does not have: Access Points (its script V39), the cache of responses on Redis or Garnet, and OpenTelemetry.
 
-The structure of the database, with users, roles, tokens and two-factor logins, is done. Taking over a database and the cache are left; they do not depend on each other.
+The structure of the database, with users, roles, tokens and two-factor logins, is done. So is taking over a database. The cache is left.
 
 ## 1. The same database structure
 
@@ -25,11 +25,13 @@ The only tables beside those of phoss-SMP are the housekeeping of .NET, which ph
 - [x] **API tokens.** Tokens of phoss-SMP go on working (`token`, `notbefore`, `notafter`, `revocation` in `accesstokens`). phoss-SMP stores the token itself, readable for everyone who can read the database; Xena.Smp stores the SHA-256 of a new token in the same field, marked with `{SHA-256}` in front, and accepts both. The last use is kept in `attrs`. phoss-SMP would not accept such a token; that is fine, as the two never run on one database at the same time.
 - [x] **Two-factor logins.** Secret, last used time slot and hashes of the recovery codes in the format of phoss-SMP (SHA-512 as hex, one per line), so that nobody has to enrol again. The authenticator provider of ASP.NET Core Identity does not record the used time slot: the own token provider (`SmpAuthenticatorTokenProvider`) refuses a code that was used before.
 - [x] **Owners.** `smp_ownership.username` has the ID of the user, as in phoss-SMP since V15.
-- [ ] **Time zone.** phoss-SMP stores local time of `smp.timezone` (default `UTC`), Xena.Smp stores UTC. Add `Smp:TimeZone` with the same default and meaning.
-- [ ] **Taking over a database**, when `flyway_schema_history` exists and `__EFMigrationsHistory` does not. V41 must be applied successfully. What is there decides, not the version: V38 has the same number in phoss-SMP and in the fork, but only the one of the fork creates the Access Points.
+- [x] **Time zone.** phoss-SMP stores local time of `smp.timezone` (default `UTC`); `Smp:TimeZone` has the same default and meaning. It holds for the columns, the times inside of the texts of jobs and API tokens, and dates and times without a zone in requests. Only `smp_service_group.lastmoddt` is always UTC, as in phoss-SMP.
+- [x] **Taking over a database** (`PhossDatabaseTakeover`), when `flyway_schema_history` exists and `InitialCreate` is not recorded. V38 must be applied and nothing may have failed: the newest release of phoss-SMP (8.8.1) has V39, V40 to V42 are in none yet. What is there decides, not the version: V39 is an empty script in phoss-SMP and creates the Access Points in the fork.
+  - Without V40 to V42: add `smp_service_group.lastmoddt`, `smp_sectotp.confdt` and `smp_secusersetting`.
   - From phoss-SMP: add `smp_access_point`, `smp_endpoint.accesspointid` with its index, and allow `endpointreference` and `certificate` of an endpoint to be empty.
   - Without V42: add `id` and the primary key to `smp_sys_message` and `smp_sys_migration`.
-  - Add the two tables of .NET, compare the structure, and record `InitialCreate` as applied without running it. Any other difference stops the start with a list of the differences and changes nothing. Indexes are compared by their columns, not their names, and additional ones are allowed: V38 of the fork itself keeps an index of another name.
+  - Add the two tables of .NET, compare the structure with the tables `InitialCreate` makes (as temporary tables), and record `InitialCreate` as applied without running it. Any other difference stops the start with a list of the differences and changes nothing. Indexes are compared by their columns, not their names, and additional ones are allowed.
+  - phoss-SMP uses the schema `smp` by default. When its tables are in another schema than the one the connection uses, the start stops and says how to set `search_path`, instead of making an empty SMP beside them.
   - Record the predefined data (`xena-smp-predefined-data` in `smp_sys_migration`) as created too, else transport profiles and SMLs that an administrator deleted come back.
 - [ ] **Read-only nodes** (`Smp:ReadOnly`) never migrate; they refuse to start when a migration is pending, as phoss-SMP does.
 
@@ -38,7 +40,8 @@ The only tables beside those of phoss-SMP are the housekeeping of .NET, which ph
 - [x] The expected schema comes from the PostgreSQL scripts of phoss-SMP themselves and the Access Points of the fork: the test applies them to one database, the EF Core migrations to another, and compares columns, defaults, keys, foreign keys and indexes. Of its Java migrations only V15 changes the structure (it drops `smp_user` and its foreign key); the test does the same.
 - [x] No table exists beside those of phoss-SMP and the two named above.
 - [x] Users, user groups, passwords, API tokens, two-factor logins and recovery codes with stored values made by the libraries of phoss-SMP work.
-- [ ] A database filled by phoss-SMP and one filled by the fork, each with and without V42, are taken over: deleted transport profiles stay deleted; password login, API token, two-factor login, owners and signed responses work.
+- [x] A database filled by phoss-SMP 8.8.1 and one filled by the fork, each with and without V40 to V42, are taken over: deleted transport profiles stay deleted; password login, API token, two-factor login, owners and signed responses work.
+- [x] The answers of the REST API on both are those that phoss-SMP and the fork gave, for all three REST types (`PhossOutputTests`).
 
 ## 2. The cache as in the fork
 

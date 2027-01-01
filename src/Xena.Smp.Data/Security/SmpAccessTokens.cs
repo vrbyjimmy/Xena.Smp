@@ -34,13 +34,13 @@ public static class SmpAccessTokens
     public static string Hash(string secret) => HashMarker + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
 
     /// <summary>The column of a new API token.</summary>
-    internal static string Create(string secret, DateTimeOffset now, DateTimeOffset? notAfter)
+    internal static string Create(string secret, DateTimeOffset now, DateTimeOffset? notAfter, SmpTimeZone zone)
     {
         // phoss-SMP can not read an end before the start
-        var token = new JsonObject { ["token"] = Hash(secret), ["notbefore"] = ToText(notAfter < now ? notAfter.Value : now) };
+        var token = new JsonObject { ["token"] = Hash(secret), ["notbefore"] = ToText(notAfter < now ? notAfter.Value : now, zone) };
         if (notAfter is { } end)
         {
-            token["notafter"] = ToText(end);
+            token["notafter"] = ToText(end, zone);
         }
 
         token["revocation"] = new JsonObject { ["revoked"] = false };
@@ -48,17 +48,17 @@ public static class SmpAccessTokens
     }
 
     /// <summary>The current access token, or <c>null</c> when there is none that can be read.</summary>
-    internal static SmpAccessToken? GetCurrent(string? accessTokens)
+    internal static SmpAccessToken? GetCurrent(string? accessTokens, SmpTimeZone zone)
     {
         if (SmpJson.TryParse(accessTokens) is not JsonArray { Count: > 0 } list || list[^1] is not JsonObject json
             || SmpJson.GetString(json, "token") is not { Length: > 0 } token
-            || ParseDate(SmpJson.GetString(json, "notbefore")) is not { } notBefore)
+            || ParseDate(SmpJson.GetString(json, "notbefore"), zone) is not { } notBefore)
         {
             return null;
         }
 
         var notAfterText = SmpJson.GetString(json, "notafter");
-        var notAfter = ParseDate(notAfterText);
+        var notAfter = ParseDate(notAfterText, zone);
         if (notAfterText is not null && notAfter is null)
         {
             // never valid for ever by mistake
@@ -67,21 +67,21 @@ public static class SmpAccessTokens
 
         var revocation = json["revocation"] as JsonObject;
         var revoked = revocation is null || SmpJson.GetString(revocation, "revoked") != "false";
-        return new SmpAccessToken(token, notBefore, notAfter, revoked, revocation is null ? null : ParseDate(SmpJson.GetString(revocation, "dt")));
+        return new SmpAccessToken(token, notBefore, notAfter, revoked, revocation is null ? null : ParseDate(SmpJson.GetString(revocation, "dt"), zone));
     }
 
     /// <summary>The column after the revocation of the current access token, or <c>null</c> when there is none to revoke.</summary>
-    internal static string? Revoke(string? accessTokens, string userId, DateTimeOffset now, string reason)
+    internal static string? Revoke(string? accessTokens, string userId, DateTimeOffset now, string reason, SmpTimeZone zone)
     {
-        if (GetCurrent(accessTokens) is not { Revoked: false } current)
+        if (GetCurrent(accessTokens, zone) is not { Revoked: false } current)
         {
             return null;
         }
 
         var list = (JsonArray)SmpJson.TryParse(accessTokens)!;
         var json = (JsonObject)list[^1]!;
-        json["notafter"] = ToText(now < current.NotBefore ? current.NotBefore : now);
-        json["revocation"] = new JsonObject { ["revoked"] = true, ["userid"] = userId, ["dt"] = ToText(now), ["reason"] = reason };
+        json["notafter"] = ToText(now < current.NotBefore ? current.NotBefore : now, zone);
+        json["revocation"] = new JsonObject { ["revoked"] = true, ["userid"] = userId, ["dt"] = ToText(now, zone), ["reason"] = reason };
         return list.ToJsonString(SmpJson.Options);
     }
 
@@ -93,9 +93,9 @@ public static class SmpAccessTokens
         return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(stored), Encoding.UTF8.GetBytes(expected));
     }
 
-    private static string ToText(DateTimeOffset time) => time.UtcDateTime.ToString(DateFormat, CultureInfo.InvariantCulture);
+    private static string ToText(DateTimeOffset time, SmpTimeZone zone) => zone.ToLocal(time).ToString(DateFormat, CultureInfo.InvariantCulture);
 
-    private static DateTimeOffset? ParseDate(string? text)
+    private static DateTimeOffset? ParseDate(string? text, SmpTimeZone zone)
     {
         if (text is null)
         {
@@ -115,6 +115,7 @@ public static class SmpAccessTokens
             text = text[..Math.Min(end, dot + 8)] + text[end..];
         }
 
-        return DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var time) ? time : null;
+        return DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var time)
+            ? time.Kind == DateTimeKind.Utc ? zone.Convert(time) : zone.FromLocal(time) : null;
     }
 }
