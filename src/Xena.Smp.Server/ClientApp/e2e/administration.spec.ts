@@ -143,7 +143,7 @@ test('a user gets a group, a password and an API token, and sees less than an ad
   await fillLogin(other, name, 'Other-Pass2')
   await expect(other.getByRole('heading', { name: 'Overview' })).toBeVisible()
   await other.goto(page.url().split('#')[0] + '#/administration')
-  await expect(other.locator('main .links a')).toHaveCount(5)
+  await expect(other.locator('main .links a strong')).toHaveText(['Participant migrations', 'Export and import', 'Transport profiles', 'Names of identifiers', 'SMLs', 'Settings'])
   await other.goto(page.url().split('#')[0] + '#/smls/edit?id=peppolprod')
   await expect(other.getByLabel('Name *')).toBeDisabled()
   await expect(other.getByRole('button', { name: 'Save' })).toHaveCount(0)
