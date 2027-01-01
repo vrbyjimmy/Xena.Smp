@@ -33,7 +33,7 @@ The only tables beside those of phoss-SMP are the housekeeping of .NET, which ph
   - Add the two tables of .NET, compare the structure with the tables `InitialCreate` makes (as temporary tables), and record `InitialCreate` as applied without running it. Any other difference stops the start with a list of the differences and changes nothing. Indexes are compared by their columns, not their names, and additional ones are allowed.
   - phoss-SMP uses the schema `smp` by default. When its tables are in another schema than the one the connection uses, the start stops and says how to set `search_path`, instead of making an empty SMP beside them.
   - Record the predefined data (`xena-smp-predefined-data` in `smp_sys_migration`) as created too, else transport profiles and SMLs that an administrator deleted come back.
-- [ ] **Read-only nodes** (`Smp:ReadOnly`) never migrate; they refuse to start when a migration is pending, as phoss-SMP does.
+- [x] **Read-only nodes** (`Smp:ReadOnly`) never migrate; they refuse to start when a migration is pending, as phoss-SMP does.
 
 ### Tests
 
@@ -53,17 +53,17 @@ The design is already the same: memory of the node first, Garnet (or Redis) shar
 | --- | --- | --- | --- |
 | First level | Caffeine | FusionCache in memory | - |
 | Second level, messages | Redis or Garnet, Pub/Sub | Garnet or Redis, backplane | - |
-| What is cached | the bytes of the responses, signed ones included, one entry per participant | the data of the participant in both levels; signed bytes only in the memory of the node | keep signed bytes in Garnet too |
-| Read-only node | memory only, never writes to Redis or announces anything, still listens to changes | reads and writes Garnet | do as the fork |
-| Limits | at most 1 hour, 1000 participants per cache, 200 responses per participant | 30 min in Garnet, 1 min in memory, 100 000 values; signed responses without a limit | limit signed responses per participant to 200 |
+| What is cached | the bytes of the responses, signed ones included, one entry per participant | the data of the participant and its signed responses, both in both levels | - |
+| Read-only node | memory only, never writes to Redis or announces anything, still listens to changes | the same | - |
+| Limits | at most 1 hour, 1000 participants per cache, 200 responses per participant | 30 min in Garnet, 1 min in memory, 100 000 values; 200 signed responses per participant | - |
 | Change of one participant | drops the participant on all nodes | the same, repeated after 2 s | - |
 | Access Point or bulk change | drops every participant | new epoch, drops everything at once | - |
-| New signing key | drops every participant | loaded at start only | thumbprint of the certificate in the key of each signed response |
+| New signing key | drops every participant | loaded at start only; the thumbprint of the certificate is in the key of each signed response | - |
 
-- [ ] **Signed responses in Garnet**: an entry per participant beside its data, with at most 200 document types, dropped together with the data. Today every node signs every response again, and again each time its memory copy expires (1 min); the fork signs once for all nodes. The REST type, the thumbprint of the signing certificate and the BDXR 2 MimeCode and TypeCode of certificates are part of the key of a response inside the entry, not of the key of the entry: nodes with another configuration never share a response, and one removal still drops the responses of all of them.
-- [ ] **A signed response belongs to the data it was made of.** The guard against a read that started before a change must cover it as well.
-- [ ] **Read-only nodes** may read a replica that lags behind. They keep values in memory only and never write to Garnet, but receive the invalidations and the epoch. That includes the epoch itself: `SmpCacheEpoch` raises and publishes it also from its poll every 10 s, which a read-only node must not do.
-- [ ] Tests with two nodes and Garnet: signed once for both nodes; a change drops the signed response on both; a read-only node writes nothing to Garnet and still drops what another node changed; another certificate never gets the old response.
+- [x] **Signed responses in Garnet**: an entry per participant beside its data, with at most 200 document types, dropped together with the data. The REST type, the thumbprint of the signing certificate and the BDXR 2 MimeCode and TypeCode of certificates are part of the key of a response inside the entry, not of the key of the entry: nodes with another configuration never share a response, and one removal still drops the responses of all of them.
+- [x] **A signed response belongs to the data it was made of.** Each response in Garnet begins with the SHA-256 of the data it was made of and is used only for the same data, so one that is written late, after both removals, is never given out.
+- [x] **Read-only nodes** may read a replica that lags behind. They keep values in memory only and never write to Garnet, but receive the invalidations and the epoch. That includes the epoch itself: when Garnet has lost it, a read-only node takes the lower one and empties its memory instead of giving its own back.
+- [x] Tests with two nodes and Garnet: signed once for both nodes; a change drops the signed response on both; a read-only node writes nothing to Garnet and still drops what another node changed; another certificate never gets the old response.
 
 Kept as they are, better than in the fork: the generation guard and the second invalidation, the epoch, the short memory of unknown participants, and data instead of `Last-Modified` in the key.
 

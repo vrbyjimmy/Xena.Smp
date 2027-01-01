@@ -76,7 +76,7 @@ public sealed class SmpServerOptions
 
     /// <summary>
     /// Whether the SMP only answers the public reads (<c>smp.readonly</c>): no write API, no management. For nodes that
-    /// only serve the published data.
+    /// only serve the published data. Such a node writes neither to the database, which may be a replica, nor to Garnet.
     /// </summary>
     public bool ReadOnly { get; set; }
 

@@ -13,6 +13,30 @@ namespace Xena.Smp.Tests;
 public sealed class ApiAuthenticationTests : ManagementApiTestBase
 {
     [TestMethod]
+    public async Task ReadOnlyNode_ChecksCredentialsWithoutWriting()
+    {
+        await Host.Get<ServiceGroupManager>().CreateAsync(UserId, Participant);
+        using (var put = await SendAsync(HttpMethod.Put, Path(Participant) + "/customproperties/private/color", Basic(UserName), "blue", "text/plain"))
+        {
+            Assert.AreEqual(HttpStatusCode.NoContent, put.StatusCode);
+        }
+
+        // a token never used yet, and a password of an old algorithm of phoss-SMP ("password"), which a login stores anew
+        var (_, secret) = await Host.Get<ApiTokenManager>().CreateAsync(UserId);
+        await Db.ExecuteAsync($"""
+            UPDATE smp_secuser SET pwalgo = 'PBKDF2_SHA256_1000_48', pwsalt = 'abdbfd67fc05bf70c71f35a0242e84932aaf74d171e0e46b8fe0c5c5a5133298',
+            pwhash = '4354e3eb3bc6bbb1cf18a1c58ef850c81a232c005924e412d5ae7fbc7c25e31630d03309fa11c9fe7fc628b3cfd31f10' WHERE id = '{UserId}'
+            """);
+        await Db.RefuseWritesAsync();
+        var reader = await StartAsync(new() { ["Smp:ReadOnly"] = "true" });
+        foreach (var (auth, status) in new[] { (Bearer(secret), HttpStatusCode.OK), (Basic(UserName, "password"), HttpStatusCode.OK), (Basic(UserName, "wrong"), HttpStatusCode.NotFound), (null, HttpStatusCode.NotFound) })
+        {
+            using var response = await SendAsync(HttpMethod.Get, Path(Participant) + "/customproperties/color", auth, host: reader);
+            Assert.AreEqual(status, response.StatusCode, auth?.Scheme);
+        }
+    }
+
+    [TestMethod]
     public async Task Basic_UserNameWithNulIsRefused()
     {
         var request = new HttpRequestMessage(HttpMethod.Put, "/" + Participant.UriEncoded) { Content = new StringContent("<a/>") };

@@ -35,7 +35,7 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | [Docker image](#docker) for amd64 and arm64, example with two servers | done, published with the first release |
 | The same database structure as phoss-SMP with the Access Points of the fork | done |
 | [Taking over a phoss-SMP database](#taking-over-a-phoss-smp-database), of phoss-SMP itself and of the fork with Access Points; the answers were compared with those of both | done |
-| Cache as in the fork of phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | [planned](docs/port-plan.md#2-the-cache-as-in-the-fork) |
+| Cache as in the fork of phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | done |
 | OpenTelemetry as in the fork of phoss-SMP: traces, metrics and logs by OTLP | done |
 
 ## Projects
@@ -108,7 +108,7 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:Rest:BasicAuthEnabled` | `true` | Accept `Authorization: Basic` (user name and password) beside API tokens. |
 | `Smp:Rest:DeleteNotFoundOk` | `false` | Answer a DELETE of something that does not exist with 204 instead of 404. |
 | `Smp:Rest:MaxRequestBodySize`, `MaxImportBodySize` | 10 MB, 512 MB | The largest request body of the API and of an import. |
-| `Smp:ReadOnly` | `false` | A node that only answers the public queries: no writing API, no import or export, no administration. |
+| `Smp:ReadOnly` | `false` | A node that only answers the public queries: no writing API, no import or export, no administration. It writes neither to the database nor to Garnet; see [Several nodes](#several-nodes). |
 | `Smp:TimeZone` | `UTC` | The time zone of the times in the database, and of dates and times without a zone in requests (`smp.timezone` of phoss-SMP), e.g. `Europe/Vienna`. Set it only for a database of phoss-SMP that had it, and never change it later. |
 | `Smp:StatusEnabled` | `false` | Answer `/smp-status/` with the versions and the configuration. |
 | `Smp:ReadyTimeout` | 2 s | The time limit of the database check of `/smp-ready`. |
@@ -303,7 +303,9 @@ The web application uses a JSON API below `/api`, in the same process as the pub
 
 ### Several nodes
 
-Run any number of nodes on one database and one Garnet behind a load balancer. Each node keeps the public data in its memory and in Garnet, and every change is announced to all nodes over Garnet, after it is committed. A read that started before a change can not put the old data back: the node drops what it read when a change arrives meanwhile, and every change is announced a second time a moment later. If Garnet can not be reached, the nodes read from the database and keep working. The keys of ASP.NET Core Data Protection are in the database, so that a login is valid on every node. They are stored as they are: whoever can read the database can read them, so protect the database and its backups like the signing key.
+Run any number of nodes on one database and one Garnet behind a load balancer. Each node keeps the public data in its memory and in Garnet, and every change is announced to all nodes over Garnet, after it is committed. A read that started before a change can not put the old data back: the node drops what it read when a change arrives meanwhile, and every change is announced a second time a moment later. If Garnet can not be reached, the nodes read from the database and keep working. A signed response is made once for all nodes: it is kept in Garnet beside the data of its participant, at most 200 of each participant, and is used only for the same data, certificate and configuration. The keys of ASP.NET Core Data Protection are in the database, so that a login is valid on every node. They are stored as they are: whoever can read the database can read them, so protect the database and its backups like the signing key.
+
+A node with `Smp:ReadOnly` may use a replica of the database that lags behind, and a user of the database who may only read. It never changes the database, also not at its start: when the database is empty or not up to date, it refuses to start until a node without `Smp:ReadOnly` has migrated it. It keeps what it reads in its memory only and writes nothing to Garnet, but it drops what other nodes change. It hears of changes only over Garnet, so give it one when other nodes have one. When the replica gets a change later than the second announcement (`Smp:Cache:SecondInvalidationDelay`, 2 seconds), the node may answer with the old data until its memory expires (`Smp:Cache:MemoryDuration`, 1 minute). Without Garnet that is so after every change. Credentials, which only the custom properties ask for there, are checked without noting the use of the token.
 
 ## Building and testing
 

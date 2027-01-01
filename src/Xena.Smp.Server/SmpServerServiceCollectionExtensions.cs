@@ -3,6 +3,7 @@
 
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -108,17 +109,29 @@ public static class SmpServerServiceCollectionExtensions
         services.AddDataProtection()
             .SetApplicationName(DataProtectionApplicationName)
             .PersistKeysToDbContext<SmpDbContext>();
+
+        // a read-only node has no logins and must not write a key
+        services.AddOptions<KeyManagementOptions>().Configure<IOptions<SmpServerOptions>>((keys, options) => keys.AutoGenerateKeys = !options.Value.ReadOnly);
         return services;
     }
 
     /// <summary>
     /// Migrates the database, creates the predefined data, the roles and, in an empty database, the first
-    /// administrator. Safe when several nodes start at once.
+    /// administrator. Safe when several nodes start at once. A read-only node changes nothing and only checks that the
+    /// database is up to date.
     /// </summary>
+    /// <exception cref="InvalidOperationException">A read-only node, and another node has to bring the database up to date first.</exception>
     public static async Task InitializeSmpAsync(this IServiceProvider services, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(services);
-        await services.GetRequiredService<SmpDatabaseInitializer>().InitializeAsync(cancellationToken);
+        var database = services.GetRequiredService<SmpDatabaseInitializer>();
+        if (services.GetRequiredService<IOptions<SmpServerOptions>>().Value.ReadOnly)
+        {
+            await database.CheckAsync(cancellationToken);
+            return;
+        }
+
+        await database.InitializeAsync(cancellationToken);
         await services.GetRequiredService<SmpIdentityInitializer>().InitializeAsync(cancellationToken);
     }
 
