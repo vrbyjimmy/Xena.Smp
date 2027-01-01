@@ -5,6 +5,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # the release runs all of it first
+  workflow_call:
 
 permissions:
   contents: read
@@ -84,3 +86,17 @@ jobs:
           name: browser-tests
           path: src/Xena.Smp.Web/test-results/tests
           if-no-files-found: ignore
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build the image
+        run: docker build --tag xena-smp:ci .
+
+      # two servers behind a reverse proxy, with Garnet and PgBouncer
+      - name: Try the example of docker/compose.yml
+        env:
+          XENA_SMP_IMAGE: xena-smp:ci
+        run: docker/smoke-test.sh

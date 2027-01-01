@@ -1,0 +1,89 @@
+# An example with everything an installation of several nodes has: two servers behind a reverse proxy where HTTPS ends,
+# Garnet as the shared cache, and PostgreSQL behind PgBouncer. See "Docker" in the README.
+name: xena-smp
+
+x-smp: &smp
+  image: ${XENA_SMP_IMAGE:-ghcr.io/vrbyjimmy/xena.smp:latest}
+  restart: unless-stopped
+  depends_on:
+    pgbouncer: { condition: service_started }
+    garnet: { condition: service_started }
+  environment:
+    ConnectionStrings__Smp: Host=pgbouncer;Port=6432;Database=smp;Username=smp;Password=${POSTGRES_PASSWORD:?set it in .env}
+    ConnectionStrings__Garnet: garnet:6379
+    Smp__PublicUrl: ${PUBLIC_URL:-https://${SMP_HOST:-localhost}}
+    # only the reverse proxy may tell how the client has connected
+    Smp__TrustedProxies__0: ${NETWORK:-172.30.77}.10
+    Smp__InitialAdministrator__UserName: ${ADMIN_NAME:?set it in .env}
+    # needed only for the first start with an empty database
+    Smp__InitialAdministrator__Password: ${ADMIN_PASSWORD:-}
+    # the defaults are on and the production Peppol Directory; once the settings were saved, these count no more
+    Smp__Settings__DirectoryIntegrationEnabled: "false"
+    Smp__Settings__DirectoryHostName: https://test-directory.peppol.eu
+    # the certificate of the SMP, which signs the responses:
+    # Smp__Keystore__Path: /keystore/smp.p12
+    # Smp__Keystore__Password: ${KEYSTORE_PASSWORD:?set it in .env}
+  # volumes:
+  #   - ./keystore:/keystore:ro
+
+services:
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["${HTTPS_PORT:-443}:443"]
+    environment:
+      SMP_HOST: ${SMP_HOST:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    networks:
+      default:
+        ipv4_address: ${NETWORK:-172.30.77}.10
+
+  smp1: *smp
+  smp2: *smp
+
+  garnet:
+    image: ghcr.io/microsoft/garnet:2.2.14
+    restart: unless-stopped
+
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.26.2-p0
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DB_HOST: postgres
+      DB_USER: smp
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      AUTH_TYPE: scram-sha-256
+      LISTEN_PORT: 6432
+      POOL_MODE: transaction
+      DEFAULT_POOL_SIZE: 20
+      MAX_CLIENT_CONN: 1000
+
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: smp
+      POSTGRES_DB: smp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: pg_isready -h 127.0.0.1 -U smp
+      interval: 5s
+      retries: 20
+
+networks:
+  default:
+    ipam:
+      # the addresses outside of ip_range are free for fixed ones
+      config:
+        - subnet: ${NETWORK:-172.30.77}.0/24
+          ip_range: ${NETWORK:-172.30.77}.128/25
+
+volumes:
+  postgres:
+  caddy:

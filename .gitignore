@@ -11,3 +11,5 @@ dist/
 /src/Xena.Smp.Server/wwwroot/
 test-results/
 playwright-report/
+/docker/.env
+/docker/keystore/

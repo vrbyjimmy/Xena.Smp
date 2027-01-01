@@ -1,0 +1,15 @@
+*
+!Directory.Build.props
+!Directory.Packages.props
+!README.md
+!NOTICE
+!LICENSE
+!LICENSE-MPL-2.0
+!src
+**/bin
+**/obj
+**/node_modules
+**/test-results
+**/wwwroot
+**/*.local
+**/appsettings.*.json

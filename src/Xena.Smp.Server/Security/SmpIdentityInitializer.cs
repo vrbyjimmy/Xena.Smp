@@ -33,6 +33,12 @@ public sealed partial class SmpIdentityInitializer(
         var admin = options.Value.InitialAdministrator;
         if (string.IsNullOrWhiteSpace(admin.UserName) || string.IsNullOrEmpty(admin.Password))
         {
+            await using var database = await contextFactory.CreateDbContextAsync(cancellationToken);
+            if (!await database.Users.AnyAsync(cancellationToken))
+            {
+                LogNoUser();
+            }
+
             return;
         }
 
@@ -80,6 +86,9 @@ public sealed partial class SmpIdentityInitializer(
             throw new InvalidOperationException($"Failed to {action}: {string.Join("; ", result.Errors.Select(e => e.Description))}");
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The database has no user, so nobody can log in: set Smp:InitialAdministrator:UserName and Password and start again")]
+    private partial void LogNoUser();
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Created the first administrator '{UserName}' of Smp:InitialAdministrator; remove the password from the configuration")]
     private partial void LogCreated(string userName);
