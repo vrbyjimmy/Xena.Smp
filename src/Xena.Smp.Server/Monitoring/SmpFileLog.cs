@@ -83,7 +83,8 @@ public sealed class SmpFileLog : ILoggerProvider
         var text = $"{time.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture)} {GetLevel(level)} {category}: {message.ReplaceLineEndings("\\n")}";
         if (exception is not null)
         {
-            text += Environment.NewLine + exception;
+            // indented, for the same reason
+            text += Environment.NewLine + "    " + exception.ToString().ReplaceLineEndings(Environment.NewLine + "    ");
         }
 
         try
@@ -107,6 +108,7 @@ public sealed class SmpFileLog : ILoggerProvider
             // a folder that can not be written is tried again after a minute, not with every entry
             if (_hasFailed && Environment.TickCount64 < _retryAt)
             {
+                Interlocked.Increment(ref _lost);
                 continue;
             }
 
@@ -115,9 +117,11 @@ public sealed class SmpFileLog : ILoggerProvider
                 Write(time, text);
                 _hasFailed = false;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
+            catch (Exception e)
             {
+                // whatever it is: the log must not end the server
                 CloseFile();
+                Interlocked.Increment(ref _lost);
                 if (!_hasFailed)
                 {
                     Console.Error.WriteLine($"The log can not be written into the folder '{_folder}': {e.Message}");
@@ -139,10 +143,12 @@ public sealed class SmpFileLog : ILoggerProvider
             OpenFile(time, day);
         }
 
-        var lost = Interlocked.Exchange(ref _lost, 0);
+        var lost = Volatile.Read(ref _lost);
         if (lost > 0)
         {
-            _file!.WriteLine($"({lost} entries are missing: they came faster than they could be written)");
+            _file!.WriteLine($"({lost} entries are missing here: they could not be written)");
+            _file.Flush();
+            Interlocked.Add(ref _lost, -lost);
         }
 
         _file!.WriteLine(text);
@@ -157,7 +163,9 @@ public sealed class SmpFileLog : ILoggerProvider
         {
             _fileDay = day;
             _fileIndex = 0;
-            DeleteOldFiles(DateOnly.FromDateTime(time).AddDays(1 - _retainedDays));
+            // more days than there ever were: all are kept
+            var today = DateOnly.FromDateTime(time);
+            DeleteOldFiles(_retainedDays > today.DayNumber ? DateOnly.MinValue : today.AddDays(1 - _retainedDays));
         }
 
         // goes on with the last file of the day, unless it is full
@@ -201,7 +209,7 @@ public sealed class SmpFileLog : ILoggerProvider
         {
             _file?.Dispose();
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // the disk is full
         }

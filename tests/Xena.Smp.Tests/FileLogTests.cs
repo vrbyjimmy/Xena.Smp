@@ -25,7 +25,7 @@ public sealed class FileLogTests
         {
             var logger = log.CreateLogger("Xena.Test");
             logger.LogWarning("Login of '{User}' failed", "a\r\n2027-01-01 00:00:00.000 INFO  forged");
-            logger.LogError(new InvalidOperationException("boom"), "It failed");
+            logger.LogError(new InvalidOperationException("boom\n2027-01-01 00:00:00.000 INFO  forged"), "It failed");
         }
 
         CollectionAssert.AreEqual(
@@ -33,7 +33,8 @@ public sealed class FileLogTests
             {
                 "2027-01-01 23:59:00.000 WARN  Xena.Test: Login of 'a\\n2027-01-01 00:00:00.000 INFO  forged' failed",
                 "2027-01-01 23:59:00.000 ERROR Xena.Test: It failed",
-                "System.InvalidOperationException: boom",
+                "    System.InvalidOperationException: boom",
+                "    2027-01-01 00:00:00.000 INFO  forged",
             },
             File.ReadAllLines(Path.Combine(_root, "smp-20270101.log")));
     }
@@ -80,6 +81,20 @@ public sealed class FileLogTests
 
         CollectionAssert.AreEquivalent(kept.Concat(["smp-20270101.log", "smp-20270102.log"]).ToArray(), Directory.GetFiles(_root).Select(Path.GetFileName).ToArray());
         StringAssert.EndsWith(File.ReadLines(Path.Combine(_root, "smp-20270102.log")).Single(), "after midnight");
+    }
+
+    [TestMethod]
+    [DataRow(1_000_000)]
+    [DataRow(int.MaxValue)]
+    public void VeryManyDaysKeepEverything(int days)
+    {
+        File.WriteAllText(Path.Combine(_root, "smp-00010101.log"), "old");
+        using (var log = new SmpFileLog(_root, "smp", days, 1024, _clock))
+        {
+            log.CreateLogger("Test").LogInformation("kept");
+        }
+
+        Assert.HasCount(2, Directory.GetFiles(_root));
     }
 
     [TestMethod]
