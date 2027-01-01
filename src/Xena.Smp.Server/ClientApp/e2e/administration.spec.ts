@@ -278,7 +278,7 @@ test('problems are found and lead to the endpoint', async ({ page }) => {
   await api(page, 'POST', '/endpoints', newEndpoint(id, { url: `https://${key}.example.org/as4`, validFrom: '2020-01-01', validTo: '2021-01-01' }))
   await open(page, '/problems', 'Tasks and problems')
   await page.getByRole('searchbox').fill(key)
-  await expect(page.getByText('1 found')).toBeVisible()
+  await expect(page.getByText('1 found', { exact: true })).toBeVisible()
   await expect(page.getByText('An endpoint is not valid any more')).toBeVisible()
   await expectFits(page)
   await page.getByRole('combobox', { name: 'Show' }).selectOption('info')

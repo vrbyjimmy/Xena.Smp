@@ -34,6 +34,7 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | [Web application of the administration](#the-web-application-of-the-administration) (Vue 3, TypeScript): service groups, endpoints, redirects, business cards, Access Points, transport profiles, SML, participant migrations, bulk changes of endpoints and owners, import and export, settings, users, user groups, API tokens, audit trail, jobs, own account | done |
 | [Docker image](#docker) for amd64 and arm64, example with two servers | done, published with the first release |
 | The same database structure as phoss-SMP with the Access Points of the fork | done |
+| The whole REST API in XML and JSON, and its [OpenAPI document and page](#xml-json-and-openapi) | done |
 | Everything else that phoss-SMP can do: [the comparison](docs/phoss-parity.md) has each page, call and setting | done |
 | [Taking over a phoss-SMP database](#taking-over-a-phoss-smp-database), of phoss-SMP itself and of the fork with Access Points; the answers were compared with those of both | done |
 | Cache as in the fork of phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | done |
@@ -230,13 +231,34 @@ service:
     logs: { receivers: [otlp], exporters: [debug] }
 ```
 
+### XML, JSON and OpenAPI
+
+Every call of the REST API takes and answers both XML and JSON. Three public addresses describe it, without a login:
+
+*   `/scalar/`: a page ([Scalar](https://github.com/scalar/scalar)) with every call, its parameters and examples, which can also be tried there. It loads nothing from other servers.
+*   `/openapi/v1.json`: the OpenAPI 3.1 document, for generators of clients. It follows the configuration: the documents of `Smp:RestType`, and only the calls that the server answers (a read-only node has no writing ones).
+*   `/public/`: the start page, which links both.
+
+`Content-Type` says what the body is (`application/json` is JSON, anything else XML), `Accept` what the answer should be. Without a preference in `Accept` the answer is as in phoss-SMP: XML, and JSON for the bulk changes, the status and the questions to other SMPs. Errors are a text, or `{ "status": 404, "message": "…" }` when JSON is asked for.
+
+```bash
+curl -H 'Accept: application/json' https://smp.example.org/iso6523-actorid-upis%3A%3A9915%3Atest
+curl -X PUT -H 'Authorization: Bearer …' -H 'Content-Type: application/json' \
+  -d '{ "ParticipantIdentifier": { "scheme": "iso6523-actorid-upis", "value": "9915:test" }, "ServiceMetadataReferenceCollection": {} }' \
+  https://smp.example.org/iso6523-actorid-upis%3A%3A9915%3Atest
+```
+
+The JSON has the names of the XML: an element is an object with its attributes and elements. What may repeat is always an array, the text of an element that can have attributes is its `value`, and an extension is a text with its XML (`any`). An unknown name is refused. **Service metadata in JSON has no signature**, because the signature of the specifications is one of the XML: an Access Point that sends documents asks for the XML, which is what it gets without an `Accept` header.
+
+The paths of the export and import say the format themselves (`/xml/v1`, `/json/v1`).
+
 ### Compression
 
 Responses are compressed when the client accepts it: by `zstd` when it is in `Accept-Encoding`, else by `gzip`.
 
 ### The writing REST API
 
-The REST API of phoss-SMP: the same paths, bodies and answers. A call that changes something needs `Authorization: Bearer <API token>` or `Authorization: Basic <user name:password>`; a service group can be changed only by its owner.
+The REST API of phoss-SMP: the same paths, bodies and answers, and [all of it in JSON too](#xml-json-and-openapi). A call that changes something needs `Authorization: Bearer <API token>` or `Authorization: Basic <user name:password>`; a service group can be changed only by its owner.
 
 | Call | Who |
 | --- | --- |
@@ -248,14 +270,14 @@ The REST API of phoss-SMP: the same paths, bodies and answers. A call that chang
 | `POST /businesscard/{participant}/push` (tell the Peppol Directory again) | the owner |
 | `GET /migration/outbound`, `/migration/inbound` (`?state=inprogress`, `migrated` or `cancelled`) | the owner sees those of own participants; administrators all |
 | `PUT /migration/outbound/{start, cancel, finalize}/{participant}` (`start?renew=true` makes a new key) | the owner; administrators |
-| `PUT /migration/inbound/{participant}/{key}`, `PUT /migration/inbound` (XML) | any user, who becomes the owner; for a participant that is here already its owner; administrators |
+| `PUT /migration/inbound/{participant}/{key}`, `PUT /migration/inbound` (the key in the body) | any user, who becomes the owner; for a participant that is here already its owner; administrators |
 | `GET /list/{user}` | the user |
 | `GET /servicegroupids/all` | any user |
 | `GET /accesspoint/list`, `GET`, `PUT`, `DELETE /accesspoint/name/{name}`, `POST /accesspoint/name/{name}/use-for-matching-endpoints` | administrators |
-| `POST /endpoints/{url, technicalcontacturl, servicevalidity, certificate}/bulk-change` (JSON; `?wait=true` waits for the result) | administrators |
-| `GET /exchange/export/all/xml/v1`, `/exchange/export/outboundmigip/xml/v1` | administrators |
-| `GET /exchange/export/byowner/{user}/xml/v1`, `/exchange/export/specific/{participant}/xml/v1` | the user or the owner; administrators |
-| `PUT /exchange/import/xml/v1/{default owner}` (`?overwrite-existing=true`, `?dry-run=true`) | administrators |
+| `POST /endpoints/{url, technicalcontacturl, servicevalidity, certificate}/bulk-change` (`?wait=true` waits for the result) | administrators |
+| `GET /exchange/export/all/{xml or json}/v1`, `/exchange/export/outboundmigip/{xml or json}/v1` | administrators |
+| `GET /exchange/export/byowner/{user}/{xml or json}/v1`, `/exchange/export/specific/{participant}/{xml or json}/v1` | the user or the owner; administrators |
+| `PUT /exchange/import/{xml or json}/v1/{default owner}` (`?overwrite-existing=true`, `?dry-run=true`) | administrators |
 | `GET /ping`, `/smp-ready`, `/smp-status/` | anyone |
 | `GET /smpquery/{participant}`, `/smpquery/{participant}/{document type}`, `/businesscardquery/{participant}` | anyone, when `Smp:Rest:RemoteQueryEnabled` is on |
 
@@ -270,7 +292,7 @@ As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity 
 *   Endpoints and a redirect of one document type replace each other (phoss-SMP keeps both and keeps answering the redirect).
 *   An export, an import and a bulk change run once at a time in the whole cluster (a PostgreSQL advisory lock), not only on one node; a second bulk change is answered 503 while one runs.
 *   A write that conflicts with a concurrent one is answered 409.
-*   A migration is seen, started, cancelled and finished only by the owner of the participant and by administrators; one call at a time for a participant in the whole cluster, another one is answered 503. In the same way a service group is not created or deleted twice at once in the SML; the second call is answered 409. The migration key is left out of the traces and of the logs (except those of ASP.NET Core itself, which write the path of each request once `Logging:LogLevel:Microsoft.AspNetCore` is `Information` or lower; the call with the XML has the key in the body).
+*   A migration is seen, started, cancelled and finished only by the owner of the participant and by administrators; one call at a time for a participant in the whole cluster, another one is answered 503. In the same way a service group is not created or deleted twice at once in the SML; the second call is answered 409. The migration key is left out of the traces and of the logs (except those of ASP.NET Core itself, which write the path of each request once `Logging:LogLevel:Microsoft.AspNetCore` is `Information` or lower; the call without it in the path has the key in the body).
 *   A finished outbound migration only deletes the entry in the Peppol Directory and does not take it over first (phoss-SMP does both), so that this SMP does not become the owner of an entry that the new SMP may have made already.
 *   The text of an error is without the kind (`Not found: `) and the URL of the request. With OASIS BDXR SMP 2, which has no complete service group and no list of service groups, these calls are answered 404 and 400 and not 500.
 *   The TLS certificate and the host name of the SML and of the Peppol Directory are always checked.
@@ -278,7 +300,7 @@ As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity 
 
 ### Participants of other SMPs
 
-With `Smp:Rest:RemoteQueryEnabled`, `/smpquery/` and `/businesscardquery/` answer as JSON what the SMP of any participant says about it. The server finds that SMP by the DNS of the configured SML, asks it, follows one redirect and checks the signature. Whose certificate signed it is checked only with `Smp:Truststore`; else the answer tells the certificate (`signatureCertificateDetails`). It calls only `http` and `https` URLs at public addresses, so that nobody reaches the servers beside it by this way. With an HTTP proxy it checks the addresses that it can find itself; the proxy should refuse those of the private network too. As in phoss-SMP it is off (and answered 412), because everybody can make the server send requests by it.
+With `Smp:Rest:RemoteQueryEnabled`, `/smpquery/` and `/businesscardquery/` answer (in JSON, or in XML when `Accept` asks for it) what the SMP of any participant says about it. The server finds that SMP by the DNS of the configured SML, asks it, follows one redirect and checks the signature. Whose certificate signed it is checked only with `Smp:Truststore`; else the answer tells the certificate (`signatureCertificateDetails`). It calls only `http` and `https` URLs at public addresses, so that nobody reaches the servers beside it by this way. With an HTTP proxy it checks the addresses that it can find itself; the proxy should refuse those of the private network too. As in phoss-SMP it is off (and answered 412), because everybody can make the server send requests by it.
 
 ### The web application of the administration
 

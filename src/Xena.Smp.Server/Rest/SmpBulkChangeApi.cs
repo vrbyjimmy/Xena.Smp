@@ -40,6 +40,12 @@ public sealed partial class SmpBulkChangeApi(
     /// <summary>The kinds of bulk change (the path segment after <c>/endpoints/</c>).</summary>
     public static readonly IReadOnlySet<string> Kinds = new HashSet<string>(StringComparer.Ordinal) { "url", "technicalcontacturl", "servicevalidity", "certificate" };
 
+    /// <summary>The root element of a request in XML.</summary>
+    public const string ElementRequest = "bulkChange";
+
+    /// <summary>The root element of an answer in XML.</summary>
+    public const string ElementResult = "bulkChangeResult";
+
     /// <summary>The bulk change of the owner of service groups, which only the administration has.</summary>
     public const string OwnerKind = "owner";
 
@@ -62,7 +68,7 @@ public sealed partial class SmpBulkChangeApi(
         if (!SmpRestIo.GetBoolParameter(context, ParamWait, false))
         {
             await StartAsync(kind, body, user.Id, ct);
-            await SmpRestIo.WriteJsonAsync(context, new JsonObject { ["status"] = "accepted" }, StatusCodes.Status202Accepted);
+            await SmpRestIo.WriteObjectAsync(context, ElementResult, new JsonObject { ["status"] = "accepted" }, StatusCodes.Status202Accepted);
             return;
         }
 
@@ -73,7 +79,7 @@ public sealed partial class SmpBulkChangeApi(
             changed = await SmpTelemetry.TraceAsync("smp." + JobTypePrefix + kind, () => change.Run(ct));
         }
 
-        await SmpRestIo.WriteJsonAsync(context, new JsonObject { ["status"] = "completed", ["endpointsChanged"] = changed });
+        await SmpRestIo.WriteObjectAsync(context, ElementResult, new JsonObject { ["status"] = "completed", ["endpointsChanged"] = changed });
     }
 
     /// <summary>Starts a bulk change in the background, for an administrator. Returns the ID its result will have.</summary>

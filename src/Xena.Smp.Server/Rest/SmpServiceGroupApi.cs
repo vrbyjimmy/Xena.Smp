@@ -466,11 +466,14 @@ public sealed class SmpServiceGroupApi(
 
     /// <summary>The XML of custom properties: <c>&lt;customproperties&gt;&lt;customproperty type name value/&gt;…</c>.</summary>
     public static XElement WriteCustomProperties(IEnumerable<SgCustomProperty> properties, string elementName = "customproperties")
-        => new(elementName, properties.Select(p => new XElement(
-            "customproperty",
-            new XAttribute("type", p.Type.GetId()),
-            new XAttribute("name", p.Name),
-            new XAttribute("value", p.Value))));
+        => new(elementName, properties.Select(WriteCustomProperty));
+
+    /// <summary>The XML of one custom property.</summary>
+    public static XElement WriteCustomProperty(SgCustomProperty property)
+    {
+        ArgumentNullException.ThrowIfNull(property);
+        return new("customproperty", new XAttribute("type", property.Type.GetId()), new XAttribute("name", property.Name), new XAttribute("value", property.Value));
+    }
 
     /// <summary>Reads the XML of custom properties.</summary>
     /// <exception cref="SmpBadRequestException">A property is invalid or a name is there twice.</exception>

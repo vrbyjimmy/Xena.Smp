@@ -1,0 +1,207 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The XML of phoss-SMP that no specification describes, without a namespace: what it looks like in JSON and in the OpenAPI document. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="servicegroupids">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="servicegroupid" type="xs:string" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="count" type="xs:int"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="customproperties" type="CustomPropertiesType"/>
+  <xs:complexType name="CustomPropertiesType">
+    <xs:sequence>
+      <xs:element name="customproperty" type="CustomPropertyType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="customproperty" type="CustomPropertyType"/>
+  <xs:complexType name="CustomPropertyType">
+    <xs:attribute name="type" type="CustomPropertyKind">
+      <xs:annotation><xs:documentation>A private property is shown to the owner of the service group only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="name" type="xs:string"/>
+    <xs:attribute name="value" type="xs:string" use="required"/>
+  </xs:complexType>
+  <xs:simpleType name="CustomPropertyKind">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="public"/>
+      <xs:enumeration value="private"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:element name="custompropertiesdeletion">
+    <xs:complexType>
+      <xs:attribute name="deleted" type="xs:int" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="accesspoints">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="accesspoint" type="AccessPointType" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="count" type="xs:int"/>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="accesspoint" type="AccessPointType"/>
+  <xs:complexType name="AccessPointType">
+    <xs:sequence>
+      <xs:element name="name" type="xs:string" minOccurs="0">
+        <xs:annotation><xs:documentation>The name; in a request the one of the path counts.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="endpointreference" type="xs:anyURI" minOccurs="0">
+        <xs:annotation><xs:documentation>The URL of the Access Point; required in a request.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="certificate" type="xs:string" minOccurs="0">
+        <xs:annotation><xs:documentation>The certificate as PEM or as the Base64 of its DER; required in a request.</xs:documentation></xs:annotation>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="accesspointadoption">
+    <xs:complexType>
+      <xs:attribute name="changedendpoints" type="xs:int" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="migrationList">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="migration" type="MigrationType" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="direction" type="xs:string" use="required"/>
+      <xs:attribute name="state" type="xs:string"/>
+      <xs:attribute name="count" type="xs:int" use="required"/>
+    </xs:complexType>
+  </xs:element>
+  <xs:complexType name="MigrationType">
+    <xs:sequence>
+      <xs:element name="participantID" type="xs:string"/>
+      <xs:element name="initiationDateTime" type="xs:string"/>
+      <xs:element name="migrationKey" type="xs:string"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:string" use="required"/>
+    <xs:attribute name="state" type="xs:string" use="required"/>
+  </xs:complexType>
+  <xs:element name="migrationOutboundResponse">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="participantID" type="xs:string"/>
+        <xs:element name="migrationKey" type="xs:string"/>
+      </xs:sequence>
+      <xs:attribute name="success" type="xs:boolean"/>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="migrationInboundResponse">
+    <xs:complexType>
+      <xs:attribute name="success" type="xs:boolean" use="required"/>
+      <xs:attribute name="serviceGroupCreated" type="xs:boolean" use="required"/>
+      <xs:attribute name="migrationCreated" type="xs:boolean" use="required"/>
+      <xs:attribute name="outboundMigrationFinalized" type="xs:boolean"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- the exchange file version 1.0 -->
+  <xs:element name="smp-data">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="servicegroup" type="ExchangeServiceGroupType" minOccurs="0" maxOccurs="unbounded"/>
+        <xs:element name="businesscard" type="ExchangeBusinessCardType" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="version" type="xs:string" use="required"/>
+      <xs:attribute name="smp-version" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+  <xs:complexType name="ExchangeIdentifierType">
+    <xs:attribute name="scheme" type="xs:string"/>
+    <xs:attribute name="value" type="xs:string" use="required"/>
+  </xs:complexType>
+  <xs:complexType name="ExchangeServiceGroupType">
+    <xs:sequence>
+      <xs:element name="participant" type="ExchangeIdentifierType"/>
+      <xs:element name="extension" type="xs:string" minOccurs="0"/>
+      <xs:element name="customproperties" type="CustomPropertiesType" minOccurs="0"/>
+      <xs:element name="serviceinfo" type="ExchangeServiceInformationType" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="redirect" type="ExchangeRedirectType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="ownerid" type="xs:string"/>
+    <xs:attribute name="lastmoddt" type="xs:string"/>
+  </xs:complexType>
+  <xs:complexType name="ExchangeServiceInformationType">
+    <xs:sequence>
+      <xs:element name="doctypeidentifier" type="ExchangeIdentifierType"/>
+      <xs:element name="process" type="ExchangeProcessType" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="extension" type="xs:string" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="servicegroupid" type="xs:string"/>
+  </xs:complexType>
+  <xs:complexType name="ExchangeProcessType">
+    <xs:sequence>
+      <xs:element name="processidentifier" type="ExchangeIdentifierType"/>
+      <xs:element name="endpoint" type="ExchangeEndpointType" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="extension" type="xs:string" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="ExchangeEndpointType">
+    <xs:sequence>
+      <xs:element name="certificate" type="xs:string" minOccurs="0"/>
+      <xs:element name="svcdescription" type="xs:string" minOccurs="0"/>
+      <xs:element name="extension" type="xs:string" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="transportprofile" type="xs:string" use="required"/>
+    <xs:attribute name="endpointref" type="xs:string"/>
+    <xs:attribute name="reqblsig" type="xs:boolean"/>
+    <xs:attribute name="minauthlevel" type="xs:string"/>
+    <xs:attribute name="activation" type="xs:string"/>
+    <xs:attribute name="expiration" type="xs:string"/>
+    <xs:attribute name="techcontacturl" type="xs:string"/>
+    <xs:attribute name="techinfourl" type="xs:string"/>
+  </xs:complexType>
+  <xs:complexType name="ExchangeRedirectType">
+    <xs:sequence>
+      <xs:element name="doctypeidentifier" type="ExchangeIdentifierType"/>
+      <xs:element name="suid" type="xs:string" minOccurs="0"/>
+      <xs:element name="certificate" type="xs:string" minOccurs="0"/>
+      <xs:element name="extension" type="xs:string" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="servicegroupid" type="xs:string"/>
+    <xs:attribute name="targethref" type="xs:string" use="required"/>
+  </xs:complexType>
+  <xs:complexType name="ExchangeBusinessCardType">
+    <xs:sequence>
+      <xs:element name="entity" type="ExchangeBusinessEntityType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="servicegroupid" type="xs:string" use="required"/>
+  </xs:complexType>
+  <xs:complexType name="ExchangeBusinessEntityType">
+    <xs:sequence>
+      <xs:element name="name" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:attribute name="name" type="xs:string" use="required"/>
+          <xs:attribute name="language" type="xs:string"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="geoinfo" type="xs:string" minOccurs="0"/>
+      <xs:element name="identifier" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:attribute name="id" type="xs:string"/>
+          <xs:attribute name="scheme" type="xs:string" use="required"/>
+          <xs:attribute name="value" type="xs:string" use="required"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="website" type="xs:string" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="contact" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:attribute name="id" type="xs:string"/>
+          <xs:attribute name="type" type="xs:string"/>
+          <xs:attribute name="name" type="xs:string"/>
+          <xs:attribute name="phone" type="xs:string"/>
+          <xs:attribute name="email" type="xs:string"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="additional" type="xs:string" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="country" type="xs:string" use="required"/>
+    <xs:attribute name="regdate" type="xs:string"/>
+  </xs:complexType>
+</xs:schema>

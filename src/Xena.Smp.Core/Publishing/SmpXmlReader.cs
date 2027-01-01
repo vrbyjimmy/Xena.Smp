@@ -191,15 +191,34 @@ public static partial class SmpXmlReader
         reader.MoveToElement();
     }
 
+    /// <summary>The root element of a service group.</summary>
+    public static XName GetServiceGroupName(SmpRestType type) => type switch
+    {
+        SmpRestType.Peppol => SmpNamespaces.PeppolSmp + "ServiceGroup",
+        SmpRestType.Bdxr1 => SmpNamespaces.Bdxr1 + "ServiceGroup",
+        _ => SmpNamespaces.Bdxr2ServiceGroup + "ServiceGroup",
+    };
+
+    /// <summary>The root element of service metadata.</summary>
+    public static XName GetServiceMetadataName(SmpRestType type) => type switch
+    {
+        SmpRestType.Peppol => SmpNamespaces.PeppolSmp + "ServiceMetadata",
+        SmpRestType.Bdxr1 => SmpNamespaces.Bdxr1 + "ServiceMetadata",
+        _ => SmpNamespaces.Bdxr2ServiceMetadata + "ServiceMetadata",
+    };
+
+    /// <summary>The root element of a single endpoint.</summary>
+    public static XName GetEndpointName(SmpRestType type) => type switch
+    {
+        SmpRestType.Peppol => SmpNamespaces.PeppolSmp + "Endpoint",
+        SmpRestType.Bdxr1 => SmpNamespaces.Bdxr1 + "Endpoint",
+        _ => SmpNamespaces.Bdxr2Aggregate + "Endpoint",
+    };
+
     /// <summary>Reads a service group of the REST type.</summary>
     public static SmpServiceGroupPayload ReadServiceGroup(SmpRestType type, XDocument document)
     {
-        var root = CheckRoot(document, type switch
-        {
-            SmpRestType.Peppol => SmpNamespaces.PeppolSmp + "ServiceGroup",
-            SmpRestType.Bdxr1 => SmpNamespaces.Bdxr1 + "ServiceGroup",
-            _ => SmpNamespaces.Bdxr2ServiceGroup + "ServiceGroup",
-        });
+        var root = CheckRoot(document, GetServiceGroupName(type));
         Validate(document, "ServiceGroup");
         return type switch
         {
@@ -213,12 +232,7 @@ public static partial class SmpXmlReader
     public static SmpServiceMetadataPayload ReadServiceMetadata(SmpRestType type, XDocument document, SmpTimeZone? timeZone = null)
     {
         var zone = timeZone ?? SmpTimeZone.Utc;
-        var root = CheckRoot(document, type switch
-        {
-            SmpRestType.Peppol => SmpNamespaces.PeppolSmp + "ServiceMetadata",
-            SmpRestType.Bdxr1 => SmpNamespaces.Bdxr1 + "ServiceMetadata",
-            _ => SmpNamespaces.Bdxr2ServiceMetadata + "ServiceMetadata",
-        });
+        var root = CheckRoot(document, GetServiceMetadataName(type));
         Validate(document, "ServiceMetadata");
         return type switch
         {
@@ -232,13 +246,7 @@ public static partial class SmpXmlReader
     public static SmpEndpointPayload ReadEndpoint(SmpRestType type, XDocument document, SmpTimeZone? timeZone = null)
     {
         var zone = timeZone ?? SmpTimeZone.Utc;
-        var expected = type switch
-        {
-            SmpRestType.Peppol => SmpNamespaces.PeppolSmp + "Endpoint",
-            SmpRestType.Bdxr1 => SmpNamespaces.Bdxr1 + "Endpoint",
-            _ => SmpNamespaces.Bdxr2Aggregate + "Endpoint",
-        };
-        var root = CheckRoot(document, expected);
+        var root = CheckRoot(document, GetEndpointName(type));
         switch (type)
         {
             case SmpRestType.Peppol:

@@ -6,6 +6,8 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
@@ -31,7 +33,7 @@ public sealed partial class SmpPublicApiMiddleware
     /// <summary>First path segments that are never a service group (the other parts of the application).</summary>
     public static readonly IReadOnlySet<string> ReservedSegments = new HashSet<string>(StringComparer.Ordinal)
     {
-        "admin", "ajax", "api", "favicon.ico", "go", "health", "logout", "ping", "public", "secure", "smp-ready",
+        "admin", "ajax", "api", "favicon.ico", "go", "health", "logout", "openapi", "ping", "public", "scalar", "secure", "smp-ready",
         "smp-status", "smpquery", "businesscardquery", "smp-cspreporting", "stream", "user", "userupload", ".well-known",
     };
 
@@ -268,7 +270,7 @@ public sealed partial class SmpPublicApiMiddleware
 
         LogQuery("GET", serviceGroupId);
         var document = SmpXmlWriter.ServiceGroup(_restType, participant, d => url.GetServiceMetadataHref(participant.ParticipantId, d));
-        await WriteXmlAsync(context, SmpXmlWriter.ToBytes(document), url, participant.LastModified, true);
+        await WriteAsync(context, GetBytes(context, document), url, participant.LastModified, true);
     }
 
     private async Task ServiceMetadataAsync(HttpContext context, string serviceGroupId, string documentTypeId, bool isHead)
@@ -291,9 +293,18 @@ public sealed partial class SmpPublicApiMiddleware
         }
 
         LogQuery("GET", serviceGroupId + "/services/" + documentTypeId);
+        if (IsJson(context))
+        {
+            // a signature is one of XML: the JSON is what is signed there, without it
+            var root = SmpXmlWriter.ServiceMetadata(_restType, participant, docTypeId, _xmlOptions)!.Root!;
+            var metadata = root.Name == SmpXmlReader.GetServiceMetadataName(_restType) ? root : root.Element(SmpXmlReader.GetServiceMetadataName(_restType))!;
+            await WriteAsync(context, SmpRestIo.ToBytes(SmpXmlJson.ToJson(metadata)), url, participant.LastModified, true);
+            return;
+        }
+
         var signer = _signingKey.Signer ?? throw new SmpInternalErrorException("The SMP has no key to sign the response");
         var bytes = await GetSignedAsync(participant, docTypeId, signer);
-        await WriteXmlAsync(context, bytes, url, participant.LastModified, true);
+        await WriteAsync(context, bytes, url, participant.LastModified, true);
     }
 
     private Task<byte[]> GetSignedAsync(SmpPublicParticipant participant, DocumentTypeIdentifier documentTypeId, SmpXmlSigner signer)
@@ -337,7 +348,7 @@ public sealed partial class SmpPublicApiMiddleware
         LogQuery("GET", "complete/" + serviceGroupId);
         var url = new SmpPublicUrl(context.Request, _options);
         var document = SmpXmlWriter.CompleteServiceGroup(_restType, participant, d => url.GetServiceMetadataHref(participant.ParticipantId, d));
-        await WriteXmlAsync(context, SmpXmlWriter.ToBytes(document), url, participant.LastModified, false);
+        await WriteAsync(context, GetBytes(context, document), url, participant.LastModified, false);
     }
 
     private async Task BusinessCardAsync(HttpContext context, string serviceGroupId)
@@ -352,14 +363,22 @@ public sealed partial class SmpPublicApiMiddleware
         var businessCard = participant.BusinessCard
             ?? throw new SmpNotFoundException($"No Business Card assigned to Service Group '{serviceGroupId}'");
         LogQuery("GET", "businesscard/" + serviceGroupId);
-        var bytes = SmpXmlWriter.ToBytes(SmpXmlWriter.BusinessCard(participant.ParticipantId, businessCard));
+        var bytes = GetBytes(context, SmpXmlWriter.BusinessCard(participant.ParticipantId, businessCard));
+        context.Response.Headers.Append(HeaderNames.Vary, HeaderNames.Accept);
         context.Response.StatusCode = StatusCodes.Status200OK;
-        context.Response.ContentType = XmlContentType;
+        context.Response.ContentType = GetContentType(context);
         context.Response.ContentLength = bytes.Length;
         await context.Response.Body.WriteAsync(bytes, context.RequestAborted);
     }
 
-    private async Task WriteXmlAsync(HttpContext context, byte[] bytes, SmpPublicUrl url, DateTimeOffset? lastModified, bool withLastModified)
+    private static bool IsJson(HttpContext context) => SmpRestIo.GetFormat(context, SmpRestFormat.Xml) == SmpRestFormat.Json;
+
+    private static byte[] GetBytes(HttpContext context, XDocument document)
+        => IsJson(context) ? SmpRestIo.ToBytes(SmpXmlJson.ToJson(document.Root!)) : SmpXmlWriter.ToBytes(document);
+
+    private static string GetContentType(HttpContext context) => IsJson(context) ? SmpRestIo.JsonContentType : XmlContentType;
+
+    private async Task WriteAsync(HttpContext context, byte[] bytes, SmpPublicUrl url, DateTimeOffset? lastModified, bool withLastModified)
     {
         var response = context.Response;
         if (ApplyCachingHeaders(context, url, bytes, withLastModified ? lastModified : null, withLastModified))
@@ -368,7 +387,7 @@ public sealed partial class SmpPublicApiMiddleware
         }
 
         response.StatusCode = StatusCodes.Status200OK;
-        response.ContentType = XmlContentType;
+        response.ContentType = GetContentType(context);
         response.ContentLength = bytes.Length;
         await response.Body.WriteAsync(bytes, context.RequestAborted);
     }
@@ -378,7 +397,7 @@ public sealed partial class SmpPublicApiMiddleware
         if (!ApplyCachingHeaders(context, url, null, lastModified, true))
         {
             context.Response.StatusCode = StatusCodes.Status200OK;
-            context.Response.ContentType = XmlContentType;
+            context.Response.ContentType = GetContentType(context);
         }
 
         return Task.CompletedTask;
@@ -389,6 +408,7 @@ public sealed partial class SmpPublicApiMiddleware
     {
         var rest = _options.Rest;
         var headers = context.Response.Headers;
+        headers.Append(HeaderNames.Vary, HeaderNames.Accept);
         if (!rest.IsAnyHttpCachingEnabled)
         {
             return false;
@@ -522,8 +542,11 @@ public sealed partial class SmpPublicApiMiddleware
         if (payloadOnError && status != StatusCodes.Status204NoContent && !string.IsNullOrEmpty(exception.Message)
             && !HttpMethods.IsHead(context.Request.Method))
         {
-            var bytes = Encoding.UTF8.GetBytes(exception.Message);
-            response.ContentType = "text/plain; charset=UTF-8";
+            // a text as phoss-SMP, but for a client that asks for JSON
+            response.Headers.Append(HeaderNames.Vary, HeaderNames.Accept);
+            var isJson = IsJson(context);
+            var bytes = isJson ? SmpRestIo.ToBytes(new JsonObject { ["status"] = status, ["message"] = exception.Message }) : Encoding.UTF8.GetBytes(exception.Message);
+            response.ContentType = isJson ? SmpRestIo.JsonContentType : "text/plain; charset=UTF-8";
             response.ContentLength = bytes.Length;
             await response.Body.WriteAsync(bytes, context.RequestAborted);
         }

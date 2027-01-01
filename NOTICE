@@ -21,3 +21,6 @@ under the Apache License, Version 2.0:
 - ph-oton (https://github.com/phax/ph-oton): the format of the audit trail
 - phoss-smp-webapp (https://github.com/phax/phoss-smp): the readable names of document types and
   processes
+
+The page of the REST API is Scalar (https://github.com/scalar/scalar), Copyright Scalar, licensed
+under the MIT License, in the package Scalar.AspNetCore.

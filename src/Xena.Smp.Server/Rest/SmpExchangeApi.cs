@@ -31,7 +31,7 @@ using Xena.Smp.Server.Telemetry;
 namespace Xena.Smp.Server.Rest;
 
 /// <summary>
-/// The export and import of service groups in the exchange XML version 1.0 (<c>/exchange/export/…/xml/v1</c> and
+/// The export and import of service groups in the exchange XML version 1.0 or its JSON (<c>/exchange/export/…/xml/v1</c> and
 /// <c>/exchange/import/xml/v1/{user}</c> of phoss-SMP).
 /// </summary>
 public sealed partial class SmpExchangeApi(
@@ -81,14 +81,14 @@ public sealed partial class SmpExchangeApi(
     // ---- export
 
     /// <summary>Exports all service groups (<c>GET /exchange/export/all/xml/v1</c>); administrators only.</summary>
-    public async Task ExportAllAsync(HttpContext context, SmpApiUser user)
+    public async Task ExportAllAsync(HttpContext context, SmpApiUser user, SmpRestFormat format = SmpRestFormat.Xml)
     {
         RequireAdministrator(user, "export all service groups");
-        await ExportLockedAsync(context, ct => serviceGroups.GetAllAsync(ct));
+        await ExportLockedAsync(context, ct => serviceGroups.GetAllAsync(ct), format);
     }
 
     /// <summary>Exports the service groups of a user (<c>GET /exchange/export/byowner/{user}/xml/v1</c>).</summary>
-    public async Task ExportByOwnerAsync(HttpContext context, string pathUserName, SmpApiUser user)
+    public async Task ExportByOwnerAsync(HttpContext context, string pathUserName, SmpApiUser user, SmpRestFormat format = SmpRestFormat.Xml)
     {
         ArgumentNullException.ThrowIfNull(user);
         string ownerId;
@@ -105,15 +105,15 @@ public sealed partial class SmpExchangeApi(
             throw new SmpUnauthorizedException($"URL user '{pathUserName}' does not match HTTP Basic Auth user name '{user.UserName}'");
         }
 
-        await ExportLockedAsync(context, ct => serviceGroups.GetAllOfOwnerAsync(ownerId, ct));
+        await ExportLockedAsync(context, ct => serviceGroups.GetAllOfOwnerAsync(ownerId, ct), format);
     }
 
     /// <summary>Exports one service group (<c>GET /exchange/export/specific/{sg}/xml/v1</c>); its owner or an administrator.</summary>
-    public Task ExportSpecificAsync(HttpContext context, string pathServiceGroupId, SmpApiUser user)
-        => ExportSpecificAsync(context, serviceGroupApi.ParseServiceGroupId(pathServiceGroupId), user);
+    public Task ExportSpecificAsync(HttpContext context, string pathServiceGroupId, SmpApiUser user, SmpRestFormat format = SmpRestFormat.Xml)
+        => ExportSpecificAsync(context, serviceGroupApi.ParseServiceGroupId(pathServiceGroupId), user, format);
 
-    /// <inheritdoc cref="ExportSpecificAsync(HttpContext, string, SmpApiUser)"/>
-    public async Task ExportSpecificAsync(HttpContext context, ParticipantIdentifier participantId, SmpApiUser user)
+    /// <inheritdoc cref="ExportSpecificAsync(HttpContext, string, SmpApiUser, SmpRestFormat)"/>
+    public async Task ExportSpecificAsync(HttpContext context, ParticipantIdentifier participantId, SmpApiUser user, SmpRestFormat format = SmpRestFormat.Xml)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(participantId);
@@ -125,18 +125,18 @@ public sealed partial class SmpExchangeApi(
             throw new SmpUnauthorizedException($"User '{user.UserName}' does not own '{serviceGroup.Id}'");
         }
 
-        await WriteExportAsync(context, [serviceGroup]);
+        await WriteExportAsync(context, [serviceGroup], format);
     }
 
     /// <summary>
     /// Exports the service groups of the outbound participant migrations in progress
     /// (<c>GET /exchange/export/outboundmigip/xml/v1</c>); administrators only.
     /// </summary>
-    public async Task ExportOutboundMigrationsInProgressAsync(HttpContext context, SmpApiUser user)
+    public async Task ExportOutboundMigrationsInProgressAsync(HttpContext context, SmpApiUser user, SmpRestFormat format = SmpRestFormat.Xml)
     {
         ArgumentNullException.ThrowIfNull(context);
         RequireAdministrator(user, "export the service groups of migrations");
-        await WriteExportAsync(context, await GetOfOutboundMigrationsAsync(context.RequestAborted));
+        await WriteExportAsync(context, await GetOfOutboundMigrationsAsync(context.RequestAborted), format);
     }
 
     private async Task<IReadOnlyList<SmpServiceGroup>> GetOfOutboundMigrationsAsync(CancellationToken ct)
@@ -158,7 +158,7 @@ public sealed partial class SmpExchangeApi(
         return list;
     }
 
-    private async Task ExportLockedAsync(HttpContext context, Func<CancellationToken, Task<IReadOnlyList<SmpServiceGroup>>> select)
+    private async Task ExportLockedAsync(HttpContext context, Func<CancellationToken, Task<IReadOnlyList<SmpServiceGroup>>> select, SmpRestFormat format)
     {
         XDocument document;
         await using (await SmpClusterLock.TryAcquireAsync(contextFactory, SmpClusterLock.ServiceGroupExport, context.RequestAborted)
@@ -168,7 +168,7 @@ public sealed partial class SmpExchangeApi(
         }
 
         // without the lock: a slow client must not block the exports of others
-        await SmpRestIo.WriteXmlAsync(context, document);
+        await SmpRestIo.WriteDocumentAsync(context, document, format: format);
     }
 
     // ---- export in the background
@@ -206,8 +206,8 @@ public sealed partial class SmpExchangeApi(
 
     // ---- export in the request
 
-    private async Task WriteExportAsync(HttpContext context, IEnumerable<SmpServiceGroup> selected)
-        => await SmpRestIo.WriteXmlAsync(context, await CreateExportAsync(context, selected));
+    private async Task WriteExportAsync(HttpContext context, IEnumerable<SmpServiceGroup> selected, SmpRestFormat format)
+        => await SmpRestIo.WriteDocumentAsync(context, await CreateExportAsync(context, selected), format: format);
 
     private Task<XDocument> CreateExportAsync(HttpContext context, IEnumerable<SmpServiceGroup> selected)
         => SmpTelemetry.TraceAsync("smp.export", async () =>
@@ -280,8 +280,8 @@ public sealed partial class SmpExchangeApi(
         }
 
         watch.Stop();
-        var asXml = PrefersXml(context.Request.Headers.Accept.ToString());
-        if (asXml)
+        context.Response.Headers.Append(HeaderNames.Vary, HeaderNames.Accept);
+        if (SmpRestIo.GetFormat(context, SmpRestFormat.Json) == SmpRestFormat.Xml)
         {
             await SmpRestIo.WriteXmlAsync(context, report.ToXml(started, overwrite, dryRun, defaultOwner, watch.ElapsedMilliseconds));
         }
@@ -358,24 +358,6 @@ public sealed partial class SmpExchangeApi(
         return body.Root is { } root && root.Name == SmpExchangeXml.ElementSmpData && root.Attribute(SmpExchangeXml.AttrVersion)?.Value == SmpExchangeXml.Version10
             ? (root, owner)
             : throw new SmpBadRequestException("The provided payload is not an XML file version 1.0");
-    }
-
-    /// <summary>Whether the Accept header prefers XML over JSON (JSON when it names neither).</summary>
-    public static bool PrefersXml(string? accept)
-    {
-        if (string.IsNullOrWhiteSpace(accept) || !MediaTypeHeaderValue.TryParseList([accept], out var types))
-        {
-            return false;
-        }
-
-        double Quality(params string[] names) => types
-            .Where(t => names.Contains(t.MediaType.Value, StringComparer.OrdinalIgnoreCase))
-            .Select(t => t.Quality ?? 1.0)
-            .DefaultIfEmpty(-1)
-            .Max();
-        var xml = Quality("application/xml", "text/xml");
-        var json = Quality("application/json");
-        return xml > json;
     }
 
     private async Task ImportCoreAsync(XElement root, bool overwrite, bool dryRun, SmpUser defaultOwner, ImportReport report, CancellationToken ct)

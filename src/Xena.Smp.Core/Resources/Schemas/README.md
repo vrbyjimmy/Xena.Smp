@@ -11,5 +11,6 @@ validates the XML of the write REST API against them, and the tests validate wha
 | `xmldsig-core-schema.xsd`, `xmldsig11-schema.xsd`, `ws-addr.xsd` | W3C, via [ph-xsds](https://github.com/phax/ph-xsds) |
 | `XAdES01903v132-201601.xsd`, `XAdES01903v141-201601.xsd` | ETSI, via [ph-xsds](https://github.com/phax/ph-xsds) |
 | `CCTS_CCT_SchemaModule.xsd` | UN/CEFACT, via [ph-xsds](https://github.com/phax/ph-xsds) |
+| `xena-smp-rest.xsd` | Xena.Smp: the XML of phoss-SMP that has no published schema, for its JSON and the OpenAPI document |
 
 Each file keeps its own copyright notice.

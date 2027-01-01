@@ -54,7 +54,7 @@ These pages show the inside of the Java framework. There is nothing to show in X
 
 ## REST API
 
-All calls of phoss-SMP are there with the same paths, bodies and answers; the [README](../README.md#the-writing-rest-api) has the list and the differences.
+All calls of phoss-SMP are there with the same paths, bodies and answers; the [README](../README.md#the-writing-rest-api) has the list and the differences. Beyond phoss-SMP every call takes and answers JSON as well as XML, and `/scalar/` and `/openapi/v1.json` describe them.
 
 ## Configuration
 
