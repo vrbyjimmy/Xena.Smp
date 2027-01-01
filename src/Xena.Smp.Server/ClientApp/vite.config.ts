@@ -8,7 +8,7 @@ export default defineConfig({
   // relative: a reverse proxy may serve the site below a path
   base: './',
   build: {
-    outDir: fileURLToPath(new URL('../Xena.Smp.Server/wwwroot/admin', import.meta.url)),
+    outDir: fileURLToPath(new URL('../wwwroot/admin', import.meta.url)),
     emptyOutDir: true,
     // the content security policy of the server allows no inlined files but pictures
     assetsInlineLimit: 0,

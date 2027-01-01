@@ -1,5 +1,5 @@
 {
-  "name": "xena-smp-web",
+  "name": "xena-smp-administration",
   "version": "1.0.0",
   "private": true,
   "description": "The web application of the administration of Xena.Smp.",

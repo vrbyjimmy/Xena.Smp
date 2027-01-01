@@ -12,7 +12,7 @@ using Xena.Smp.Server.Telemetry;
 namespace Xena.Smp.Server.Administration;
 
 /// <summary>
-/// The web application of the administration: the files that <c>npm run build</c> of <c>src/Xena.Smp.Web</c> writes to
+/// The web application of the administration: the build makes it of <c>ClientApp</c> into
 /// <c>wwwroot/admin</c>, at <c>/admin/</c>. The start of the site leads there. Not on a read-only node.
 /// </summary>
 public static class SmpWebApplication
@@ -80,7 +80,7 @@ public static class SmpWebApplication
                 context.Response.ContentType = "text/plain; charset=utf-8";
                 context.Response.Headers.CacheControl = "no-store";
                 await context.Response.WriteAsync(
-                    files.GetFileInfo(PathPrefix + "/index.html").Exists ? "Not found" : "The web application is not built: run 'npm ci' and 'npm run build' in src/Xena.Smp.Web",
+                    files.GetFileInfo(PathPrefix + "/index.html").Exists ? "Not found" : "The server was built without the web application (SkipWebApplication)",
                     context.RequestAborted);
             });
         });

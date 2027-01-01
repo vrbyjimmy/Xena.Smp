@@ -2,10 +2,10 @@
 #   docker build -t xena-smp .
 
 FROM --platform=$BUILDPLATFORM node:24-slim AS web
-WORKDIR /src/Xena.Smp.Web
-COPY src/Xena.Smp.Web/package.json src/Xena.Smp.Web/package-lock.json ./
+WORKDIR /web-src
+COPY src/Xena.Smp.Server/ClientApp/package.json src/Xena.Smp.Server/ClientApp/package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY src/Xena.Smp.Web/ ./
+COPY src/Xena.Smp.Server/ClientApp/ ./
 RUN npm run build -- --outDir /web --emptyOutDir
 
 # the result has no code of one platform, so it is built on that of the builder

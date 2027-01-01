@@ -6,7 +6,7 @@ import { adminName, password } from './e2e/helpers'
 
 // The built web application and the built server on a database of their own, over HTTPS as deployed.
 const port = 5443
-const server = fileURLToPath(new URL('../Xena.Smp.Server/', import.meta.url))
+const server = fileURLToPath(new URL('../', import.meta.url))
 const temporary = fileURLToPath(new URL('./test-results/server/', import.meta.url))
 const configuration = process.env.XENA_SMP_CONFIGURATION ?? 'Debug'
 const database = process.env.XENA_SMP_TEST_PGBOUNCER ?? 'Host=localhost;Port=6432;Username=postgres;Password=postgres'

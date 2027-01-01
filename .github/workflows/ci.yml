@@ -37,17 +37,15 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: src/Xena.Smp.Web/package-lock.json
+          cache-dependency-path: src/Xena.Smp.Server/ClientApp/package-lock.json
 
+      # with the web application of the administration
       - name: Build
         run: dotnet build --configuration Release
 
-      - name: Build and test the web application
-        working-directory: src/Xena.Smp.Web
-        run: |
-          npm ci
-          npm run build
-          npm test
+      - name: Test the web application
+        working-directory: src/Xena.Smp.Server/ClientApp
+        run: npm test
 
       # the tests connect as deployed: through PgBouncer in the transaction mode
       - name: Start PgBouncer
@@ -71,7 +69,7 @@ jobs:
 
       # the web application on the server, in a browser
       - name: Test in a browser
-        working-directory: src/Xena.Smp.Web
+        working-directory: src/Xena.Smp.Server/ClientApp
         env:
           XENA_SMP_CONFIGURATION: Release
           XENA_SMP_TEST_PGBOUNCER: Host=localhost;Port=6432;Username=postgres;Password=postgres
@@ -84,7 +82,7 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: browser-tests
-          path: src/Xena.Smp.Web/test-results/tests
+          path: src/Xena.Smp.Server/ClientApp/test-results/tests
           if-no-files-found: ignore
 
   image:
