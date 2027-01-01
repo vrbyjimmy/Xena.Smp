@@ -6,7 +6,7 @@
 
 An SMP tells the senders of an eDelivery network where a participant receives documents: which document types and processes it supports, the URL of its access point and the certificate to encrypt for.
 
-> **The port is in progress.** The storage, the public and the writing REST API, import and export, the multi-node cache, the SML, the Peppol Directory and the administration with its web application are done. Taking over a phoss-SMP database is not there yet, and nothing was tried against a real SML or Peppol Directory, see [Status](#status). Do not run it as an SMP yet.
+> **The port is in progress.** The storage, the public and the writing REST API, import and export, the multi-node cache, the SML, the Peppol Directory and the administration with its web application are done, and a phoss-SMP database can be taken over. Nothing was tried against a real SML or Peppol Directory, see [Status](#status). Do not run it as an SMP yet.
 
 ---
 
@@ -34,7 +34,7 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | [Web application of the administration](#the-web-application-of-the-administration) (Vue 3, TypeScript): service groups, endpoints, redirects, business cards, Access Points, transport profiles, SML, participant migrations, import and export, settings, users, user groups, API tokens, audit trail, jobs, own account | done |
 | [Docker image](#docker) for amd64 and arm64, example with two servers | done, published with the first release |
 | The same database structure as phoss-SMP with the Access Points of the fork | done |
-| Taking over a phoss-SMP database | [planned](docs/port-plan.md#1-the-same-database-structure) |
+| [Taking over a phoss-SMP database](#taking-over-a-phoss-smp-database), of phoss-SMP itself and of the fork with Access Points; the answers were compared with those of both | done |
 | Cache as in the fork of phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | [planned](docs/port-plan.md#2-the-cache-as-in-the-fork) |
 | OpenTelemetry as in the fork of phoss-SMP: traces, metrics and logs by OTLP | done |
 
@@ -109,6 +109,7 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:Rest:DeleteNotFoundOk` | `false` | Answer a DELETE of something that does not exist with 204 instead of 404. |
 | `Smp:Rest:MaxRequestBodySize`, `MaxImportBodySize` | 10 MB, 512 MB | The largest request body of the API and of an import. |
 | `Smp:ReadOnly` | `false` | A node that only answers the public queries: no writing API, no import or export, no administration. |
+| `Smp:TimeZone` | `UTC` | The time zone of the times in the database, and of dates and times without a zone in requests (`smp.timezone` of phoss-SMP), e.g. `Europe/Vienna`. Set it only for a database of phoss-SMP that had it, and never change it later. |
 | `Smp:StatusEnabled` | `false` | Answer `/smp-status/` with the versions and the configuration. |
 | `Smp:ReadyTimeout` | 2 s | The time limit of the database check of `/smp-ready`. |
 | `Smp:InitialAdministrator:UserName`, `Password` | empty | In an empty database, the first user, in the user group "Administrators". Remove the password once the server has started. |
@@ -167,6 +168,17 @@ Both are called with the certificate of the keystore as the TLS client certifica
 ### PgBouncer
 
 The server connects to PostgreSQL through [PgBouncer](https://www.pgbouncer.org/) in the transaction mode (`pool_mode = transaction`). It uses nothing that lives longer than a transaction: the locks between the nodes are transaction locks. Create the database before the first start; the tables are made by the server. An import, an export, a bulk change, a migration call and a comparison with the SML or its repair hold one connection of the pool for their lock beside the one they work with, and the creation and deletion of a service group keep their transaction open while the SML is called (up to twice `Smp:Sml:RequestTimeout`). So leave `idle_transaction_timeout` of PgBouncer and `idle_in_transaction_session_timeout` of PostgreSQL off, or longer than the longest of these takes.
+
+### Taking over a phoss-SMP database
+
+Xena.Smp starts on the PostgreSQL database of a phoss-SMP 8, or of the [fork with Access Points](https://github.com/vrbyjimmy/phoss-smp), and keeps everything in it: service groups, endpoints, business cards, settings, the audit trail, and the users with their passwords, API tokens and two-factor logins. Data in XML files, MongoDB or another SQL database goes over by the export of phoss-SMP and the import here; users do not.
+
+1.  Update phoss-SMP to 8.4 or later and start it once (the database must have at least its version V38), then **stop it on all nodes and make a backup of the database**. There is no way back but the backup: phoss-SMP must not run on the database afterwards.
+2.  phoss-SMP keeps its tables in the schema `smp` unless `jdbc.schema` says otherwise. Make it the default of the database, as a connection through PgBouncer can not choose one: `ALTER DATABASE smp SET search_path = smp;`, then `RECONNECT` in the console of PgBouncer, or restart it. The user of the SMP must own the tables (`REASSIGN OWNED`).
+3.  Carry the configuration over: `ConnectionStrings:Smp`, `Smp:Keystore` (the same key), `Smp:TimeZone` (`smp.timezone`), `Smp:IdentifierType`, `Smp:RestType`, `Smp:PublicUrl`, `Smp:Sml:SmpId`.
+4.  Start one node. It adds what the database lacks (the changes of later versions up to V42 and the Access Points), compares all tables with its own, and logs `Took over the database of phoss-SMP`. If anything else differs, it stops with a list of the differences and has changed nothing. Additional indexes and tables do no harm.
+
+Transport profiles and SMLs are left as they are; a database that has none gets none. The user group "Administrators" gets the role "Administrator", which phoss-SMP does not have.
 
 ### OpenTelemetry
 
@@ -235,6 +247,7 @@ As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity 
 *   A write that conflicts with a concurrent one is answered 409.
 *   A migration is seen, started, cancelled and finished only by the owner of the participant and by administrators; one call at a time for a participant in the whole cluster, another one is answered 503. In the same way a service group is not created or deleted twice at once in the SML; the second call is answered 409. The migration key is left out of the traces and of the logs (except those of ASP.NET Core itself, which write the path of each request once `Logging:LogLevel:Microsoft.AspNetCore` is `Information` or lower; the call with the XML has the key in the body).
 *   A finished outbound migration only deletes the entry in the Peppol Directory and does not take it over first (phoss-SMP does both), so that this SMP does not become the owner of an entry that the new SMP may have made already.
+*   The text of an error is without the kind (`Not found: `) and the URL of the request. With OASIS BDXR SMP 2, which has no complete service group and no list of service groups, these calls are answered 404 and 400 and not 500.
 *   The TLS certificate and the host name of the SML and of the Peppol Directory are always checked.
 *   A repair of differences to the SML leaves out those that are gone by the time they are sent, and refuses a comparison with another SML or another SMP ID. The DNS check tells a participant that is not registered from a lookup that failed.
 
@@ -255,7 +268,7 @@ npm run build
 *   All of it comes from the server itself, and the content security policy allows nothing else. The QR code of the two-factor login is drawn in the browser.
 *   When a login ends, the page stays below the login form, with everything that was entered.
 *   A record that someone else has changed meanwhile (all but transport profiles and the system message, where the last change counts) is not overwritten: the page says so and can load it again.
-*   The days of the validity of an endpoint are in UTC, and it ends at the start of its last day, as in phoss-SMP. A time set by the REST API stays as long as its day is not changed.
+*   The days of the validity of an endpoint are those of `Smp:TimeZone`, and it ends at the start of its last day, as in phoss-SMP. A time set by the REST API stays as long as its day is not changed.
 
 ### The API of the administration
 

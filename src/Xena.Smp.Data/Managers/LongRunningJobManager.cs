@@ -42,7 +42,7 @@ public sealed class LongRunningJobManager(SmpManagerServices services)
     {
         ArgumentNullException.ThrowIfNull(job);
         await using var db = await services.CreateContextAsync(cancellationToken);
-        db.LongRunningJobs.Add(new LongRunningJobRow { Id = job.Id, StartDateTime = job.Start, JobType = job.JobType, JobData = ToXml(job).ToString(SaveOptions.DisableFormatting) });
+        db.LongRunningJobs.Add(new LongRunningJobRow { Id = job.Id, StartDateTime = job.Start, JobType = job.JobType, JobData = ToXml(job, services.TimeZone).ToString(SaveOptions.DisableFormatting) });
         await db.SaveChangesAsync(cancellationToken);
     }
 
@@ -50,7 +50,7 @@ public sealed class LongRunningJobManager(SmpManagerServices services)
     public async Task<IReadOnlyList<SmpJobResult>> GetAllAsync(string jobType, CancellationToken cancellationToken = default)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
-        return (await db.LongRunningJobs.AsNoTracking().Where(x => x.JobType == jobType).OrderByDescending(x => x.StartDateTime).ThenBy(x => x.Id).ToListAsync(cancellationToken)).ConvertAll(ToDomain);
+        return (await db.LongRunningJobs.AsNoTracking().Where(x => x.JobType == jobType).OrderByDescending(x => x.StartDateTime).ThenBy(x => x.Id).ToListAsync(cancellationToken)).ConvertAll(r => ToDomain(r, services.TimeZone));
     }
 
     /// <summary>A page of the results of the types (<c>null</c> = all), the newest first, without the results themselves: these can be long.</summary>
@@ -71,14 +71,14 @@ public sealed class LongRunningJobManager(SmpManagerServices services)
                 // the texts in the XML have "&lt;" for "<": this is the start of the element
                 .Select(x => new { x.Id, x.StartDateTime, x.JobType, Head = x.JobData.IndexOf(ResultStart) > 0 ? x.JobData.Substring(0, x.JobData.IndexOf(ResultStart)) : x.JobData })
                 .ToListAsync(cancellationToken);
-        return new PagedResult<SmpJobResult>(rows.ConvertAll(r => ReadHead(r.Id, r.StartDateTime, r.JobType, r.Head)), count);
+        return new PagedResult<SmpJobResult>(rows.ConvertAll(r => ReadHead(services.TimeZone, r.Id, r.StartDateTime, r.JobType, r.Head)), count);
     }
 
     /// <summary>The result of the ID, or <c>null</c>.</summary>
     public async Task<SmpJobResult?> GetAsync(string id, CancellationToken cancellationToken = default)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
-        return await db.LongRunningJobs.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, cancellationToken) is { } row ? ToDomain(row) : null;
+        return await db.LongRunningJobs.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, cancellationToken) is { } row ? ToDomain(row, services.TimeZone) : null;
     }
 
     /// <summary>Deletes a result. Returns whether it was there.</summary>
@@ -96,18 +96,18 @@ public sealed class LongRunningJobManager(SmpManagerServices services)
     }
 
     // LongRunningJobDataMicroTypeConverter of ph-oton
-    private static XElement ToXml(SmpJobResult job) => new(
+    private static XElement ToXml(SmpJobResult job, SmpTimeZone zone) => new(
         "root",
         new XAttribute("id", job.Id),
         new XAttribute("jobtype", job.JobType),
-        new XAttribute("startdt", Format(job.Start)),
+        new XAttribute("startdt", Format(job.Start, zone)),
         new XAttribute("startinguserid", job.UserId),
-        new XAttribute("enddt", Format(job.End)),
+        new XAttribute("enddt", Format(job.End, zone)),
         new XAttribute("execsuccess", job.Success ? "true" : "false"),
         new XElement("description", new XElement("text", new XAttribute("locale", "en"), Clean(job.Description))),
         new XElement("result", new XAttribute("type", job.ResultType), Clean(job.Result)));
 
-    private static SmpJobResult ToDomain(LongRunningJobRow row)
+    private static SmpJobResult ToDomain(LongRunningJobRow row, SmpTimeZone zone)
     {
         var xml = XElement.Parse(row.JobData, LoadOptions.PreserveWhitespace);
         var result = xml.Element("result");
@@ -116,7 +116,7 @@ public sealed class LongRunningJobManager(SmpManagerServices services)
             row.JobType ?? xml.Attribute("jobtype")?.Value ?? string.Empty,
             xml.Element("description")?.Value.Trim() ?? string.Empty,
             row.StartDateTime,
-            DateTimeOffset.TryParse(xml.Attribute("enddt")?.Value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var end) ? end : row.StartDateTime,
+            ParseTime(xml.Attribute("enddt")?.Value, zone) ?? row.StartDateTime,
             xml.Attribute("execsuccess")?.Value == "true",
             xml.Attribute("startinguserid")?.Value ?? string.Empty,
             result?.Attribute("type")?.Value ?? ResultText,
@@ -124,7 +124,7 @@ public sealed class LongRunningJobManager(SmpManagerServices services)
     }
 
     /// <summary>The job of the start of its XML, which ends before the result.</summary>
-    private static SmpJobResult ReadHead(string id, DateTimeOffset start, string? jobType, string head)
+    private static SmpJobResult ReadHead(SmpTimeZone zone, string id, DateTimeOffset start, string? jobType, string head)
     {
         var job = new SmpJobResult(id, jobType ?? string.Empty, string.Empty, start, start, false, string.Empty, ResultText, string.Empty);
         try
@@ -134,7 +134,7 @@ public sealed class LongRunningJobManager(SmpManagerServices services)
             job = job with
             {
                 JobType = jobType ?? reader.GetAttribute("jobtype") ?? string.Empty,
-                End = DateTimeOffset.TryParse(reader.GetAttribute("enddt"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var end) ? end : start,
+                End = ParseTime(reader.GetAttribute("enddt"), zone) ?? start,
                 Success = reader.GetAttribute("execsuccess") == "true",
                 UserId = reader.GetAttribute("startinguserid") ?? string.Empty,
             };
@@ -158,7 +158,11 @@ public sealed class LongRunningJobManager(SmpManagerServices services)
         }
     }
 
-    private static string Format(DateTimeOffset time) => time.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff", CultureInfo.InvariantCulture);
+    private static string Format(DateTimeOffset time, SmpTimeZone zone) => zone.ToLocal(time).ToString("yyyy-MM-dd'T'HH:mm:ss.fff", CultureInfo.InvariantCulture);
+
+    private static DateTimeOffset? ParseTime(string? text, SmpTimeZone zone)
+        => DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var time)
+            ? time.Kind == DateTimeKind.Utc ? zone.Convert(time) : zone.FromLocal(time) : null;
 
     // a message of another server can have characters that XML can not
     private static string Clean(string text) => string.Concat(text.Where(c => XmlConvert.IsXmlChar(c) || char.IsSurrogate(c)));

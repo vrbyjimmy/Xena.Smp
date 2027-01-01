@@ -4,6 +4,7 @@
 
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Xena.Smp.Data.Entities;
@@ -15,8 +16,11 @@ namespace Xena.Smp.Data;
 /// that a database of phoss-SMP can be taken over; that includes users, roles, tokens and two-factor logins, which ASP.NET
 /// Core Identity reaches through the stores in <see cref="Security"/>.
 /// </summary>
-public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options) : DbContext(options), IDataProtectionKeyContext
+public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options, SmpTimeZone timeZone) : DbContext(options), IDataProtectionKeyContext
 {
+    /// <summary>The time zone of the times in the database.</summary>
+    public SmpTimeZone TimeZone => timeZone;
+
     /// <summary>Service groups (<c>smp_service_group</c>).</summary>
     public DbSet<ServiceGroupRow> ServiceGroups => Set<ServiceGroupRow>();
 
@@ -92,7 +96,7 @@ public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options) : DbCon
     /// <inheritdoc/>
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
-        // phoss-SMP keeps UTC in "timestamp without time zone" columns
+        // the columns have no time zone; of another zone than UTC, OnModelCreating replaces the conversion
         configurationBuilder.Properties<DateTimeOffset>().HaveConversion<UtcTimestampConverter>().HaveColumnType("timestamp without time zone");
     }
 
@@ -316,6 +320,28 @@ public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options) : DbCon
             e.Property(x => x.JobType).HasColumnName("job_type").HasMaxLength(100);
             e.HasIndex(x => x.JobType).HasDatabaseName("ix_smp_long_running_job_jt");
         });
+
+        if (!timeZone.IsUtc)
+        {
+            ConfigureTimeZone(builder);
+        }
+    }
+
+    /// <inheritdoc/>
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+        => optionsBuilder.ReplaceService<IModelCacheKeyFactory, TimeZoneModelCacheKeyFactory>();
+
+    /// <summary>phoss-SMP stores local times of its zone; only the last modification of a service group is always UTC.</summary>
+    private void ConfigureTimeZone(ModelBuilder builder)
+    {
+        var zone = timeZone;
+        var converter = new ValueConverter<DateTimeOffset, DateTime>(v => zone.ToLocal(v), v => zone.FromLocal(v));
+        foreach (var property in builder.Model.GetEntityTypes().SelectMany(e => e.GetProperties())
+            .Where(p => (Nullable.GetUnderlyingType(p.ClrType) ?? p.ClrType) == typeof(DateTimeOffset)
+                && !(p.DeclaringType.ClrType == typeof(ServiceGroupRow) && p.Name == nameof(ServiceGroupRow.LastModified))))
+        {
+            property.SetValueConverter(converter);
+        }
     }
 
     private static void ConfigureDataProtection(ModelBuilder builder)
@@ -449,6 +475,12 @@ public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options) : DbCon
     {
         scheme.HasColumnName("processidentifiertype").HasMaxLength(25);
         value.HasColumnName("processidentifier").HasMaxLength(200);
+    }
+
+    /// <summary>A model per time zone: the conversion of the times is a part of it.</summary>
+    private sealed class TimeZoneModelCacheKeyFactory : IModelCacheKeyFactory
+    {
+        public object Create(DbContext context, bool designTime) => (context.GetType(), ((SmpDbContext)context).TimeZone.Id, designTime);
     }
 
     /// <summary>Stores a <see cref="DateTimeOffset"/> as its UTC time in a column without time zone, and reads it back as UTC.</summary>

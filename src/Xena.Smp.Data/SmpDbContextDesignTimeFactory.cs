@@ -15,6 +15,6 @@ public sealed class SmpDbContextDesignTimeFactory : IDesignTimeDbContextFactory<
         var options = new DbContextOptionsBuilder<SmpDbContext>()
             .UseNpgsql(Environment.GetEnvironmentVariable("XENA_SMP_DESIGN_CONNECTION") ?? "Host=localhost;Database=xena_smp_design")
             .Options;
-        return new SmpDbContext(options);
+        return new SmpDbContext(options, SmpTimeZone.Utc);
     }
 }

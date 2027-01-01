@@ -6,20 +6,20 @@ namespace Xena.Smp.Tests;
 [TestClass]
 public sealed class SchemaTests
 {
-    private const string Columns = """
+    internal const string Columns = """
         SELECT c.relname || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
             || CASE WHEN a.attnotnull THEN ' NOT NULL' ELSE '' END || coalesce(' DEFAULT ' || nullif(pg_get_expr(d.adbin, d.adrelid), 'NULL::' || format_type(a.atttypid, NULL)), '')
         FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-        WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
+        WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
         """;
 
-    private const string KeysAndForeignKeys = """
-        SELECT conrelid::regclass || ' ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND contype IN ('p', 'f', 'u', 'c')
+    internal const string KeysAndForeignKeys = """
+        SELECT conrelid::regclass || ' ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace = current_schema()::regnamespace AND contype IN ('p', 'f', 'u', 'c')
         """;
 
     // without the names: an index of a primary key is named after the constraint
-    private const string Indexes = """
-        SELECT tablename || ' ' || regexp_replace(indexdef, 'INDEX \S+ ON', 'INDEX ON') FROM pg_indexes WHERE schemaname = 'public'
+    internal const string Indexes = """
+        SELECT tablename || ' ' || regexp_replace(indexdef, 'INDEX \S+ ON \S+', 'INDEX ON') FROM pg_indexes WHERE schemaname = current_schema()
         """;
 
     /// <summary>

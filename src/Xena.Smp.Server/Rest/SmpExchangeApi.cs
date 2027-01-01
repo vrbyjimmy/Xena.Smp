@@ -219,9 +219,9 @@ public sealed partial class SmpExchangeApi(
 
         var overwrite = SmpRestIo.GetBoolParameter(context, ParamOverwriteExisting, false);
         var dryRun = SmpRestIo.GetBoolParameter(context, ParamDryRun, false);
-        var started = time.GetUtcNow();
+        var started = serviceGroupApi.TimeZone.Convert(time.GetUtcNow());
         var watch = Stopwatch.StartNew();
-        var report = new ImportReport(time);
+        var report = new ImportReport(time, serviceGroupApi.TimeZone);
 
         // one import at a time in the cluster, so that two imports of the same data do not mix
         // the others are not queued: each would hold a connection of PgBouncer and its file in memory
@@ -283,7 +283,7 @@ public sealed partial class SmpExchangeApi(
             SmpExchangeServiceGroup imported;
             try
             {
-                imported = SmpExchangeXml.ReadServiceGroup(element, serviceGroupApi.Identifiers, _ => ownerId);
+                imported = SmpExchangeXml.ReadServiceGroup(element, serviceGroupApi.Identifiers, _ => ownerId, serviceGroupApi.TimeZone);
             }
             catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException)
             {
@@ -609,7 +609,7 @@ public sealed partial class SmpExchangeApi(
     private partial void LogMigrationWithoutServiceGroup(string participantId);
 
     /// <summary>The report of an import (<c>ImportActionItem</c> and <c>ImportSummary</c> of phoss-SMP).</summary>
-    private sealed class ImportReport(TimeProvider time)
+    private sealed class ImportReport(TimeProvider time, SmpTimeZone zone)
     {
         private readonly List<(DateTimeOffset Time, Level Level, string? ParticipantId, string Message)> _actions = [];
         private readonly SortedDictionary<string, (int Success, int Error)> _summary = new(StringComparer.Ordinal);
@@ -674,7 +674,7 @@ public sealed partial class SmpExchangeApi(
             {
                 var item = new JsonObject
                 {
-                    ["datetime"] = action.Time.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture),
+                    ["datetime"] = zone.ToLocal(action.Time).ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture),
                     ["level"] = LevelName(action.Level),
                 };
                 if (action.ParticipantId is not null)
@@ -726,7 +726,7 @@ public sealed partial class SmpExchangeApi(
 
         private void Add(Level level, string? participantId, string message, string? action)
         {
-            _actions.Add((time.GetUtcNow(), level, participantId, message));
+            _actions.Add((zone.Convert(time.GetUtcNow()), level, participantId, message));
             if (action is not null)
             {
                 var (success, error) = _summary.GetValueOrDefault(action);

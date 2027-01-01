@@ -33,6 +33,9 @@ public sealed class SmpServiceGroupApi(
     IOptions<SmpServerOptions> options)
 {
     private readonly SmpServerOptions _options = options.Value;
+
+    /// <summary>The time zone of dates and times without one.</summary>
+    public SmpTimeZone TimeZone { get; } = options.Value.GetTimeZone();
     private readonly SmpIdentifierFactory _identifiers = SmpIdentifierFactory.Of(options.Value.GetIdentifierType());
     private readonly SmpRestType _restType = options.Value.GetRestType();
 
@@ -168,7 +171,7 @@ public sealed class SmpServiceGroupApi(
     {
         var pathId = ParseServiceGroupId(pathServiceGroupId);
         var pathDocumentTypeIdentifier = ParseDocumentTypeId(pathDocumentTypeId);
-        var payload = SmpXmlReader.ReadServiceMetadata(_restType, body);
+        var payload = SmpXmlReader.ReadServiceMetadata(_restType, body, TimeZone);
 
         // a redirect of Peppol and OASIS BDXR SMP 1 has no IDs, one of OASIS BDXR SMP 2 has
         if (payload.HasServiceInformation || payload.ParticipantId is not null || payload.DocumentTypeId is not null)
@@ -266,7 +269,7 @@ public sealed class SmpServiceGroupApi(
         var pathId = ParseServiceGroupId(pathServiceGroupId);
         var documentTypeId = ParseDocumentTypeId(pathDocumentTypeId);
         var processId = ParseProcessId(pathProcessId);
-        var payload = SmpXmlReader.ReadEndpoint(_restType, body);
+        var payload = SmpXmlReader.ReadEndpoint(_restType, body, TimeZone);
         if (string.IsNullOrWhiteSpace(payload.TransportProfile))
         {
             throw new SmpBadRequestException("Save Endpoint was called without a Transport Profile");
@@ -633,7 +636,7 @@ public sealed class SmpServiceGroupApi(
 
     /// <summary>
     /// Whether the validity of two endpoints overlaps (<c>SMPEndpointHelper.createSafePeriod</c> and
-    /// <c>isOverlappingWithIncl</c> of phoss-SMP): by days, both ends included, a missing end is open.
+    /// <c>isOverlappingWithIncl</c> of phoss-SMP): by days of the time zone of the SMP, both ends included, a missing end is open.
     /// </summary>
     public static bool Overlaps(SmpEndpoint a, SmpEndpoint b)
     {
@@ -645,13 +648,13 @@ public sealed class SmpServiceGroupApi(
     }
 
     private static (DateOnly Start, DateOnly End) Period(SmpEndpoint endpoint)
-        => (endpoint.ServiceActivation is { } start ? DateOnly.FromDateTime(start.UtcDateTime) : DateOnly.MinValue,
-            endpoint.ServiceExpiration is { } end ? DateOnly.FromDateTime(end.UtcDateTime) : DateOnly.MaxValue);
+        => (endpoint.ServiceActivation is { } start ? DateOnly.FromDateTime(start.DateTime) : DateOnly.MinValue,
+            endpoint.ServiceExpiration is { } end ? DateOnly.FromDateTime(end.DateTime) : DateOnly.MaxValue);
 
     private static string GetValidityText(SmpEndpoint endpoint)
     {
-        var start = endpoint.ServiceActivation?.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var end = endpoint.ServiceExpiration?.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var start = endpoint.ServiceActivation?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var end = endpoint.ServiceExpiration?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         return (start, end) switch
         {
             (null, null) => "always valid",

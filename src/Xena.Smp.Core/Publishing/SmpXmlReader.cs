@@ -210,8 +210,9 @@ public static partial class SmpXmlReader
     }
 
     /// <summary>Reads service metadata of the REST type.</summary>
-    public static SmpServiceMetadataPayload ReadServiceMetadata(SmpRestType type, XDocument document)
+    public static SmpServiceMetadataPayload ReadServiceMetadata(SmpRestType type, XDocument document, SmpTimeZone? timeZone = null)
     {
+        var zone = timeZone ?? SmpTimeZone.Utc;
         var root = CheckRoot(document, type switch
         {
             SmpRestType.Peppol => SmpNamespaces.PeppolSmp + "ServiceMetadata",
@@ -221,15 +222,16 @@ public static partial class SmpXmlReader
         Validate(document, "ServiceMetadata");
         return type switch
         {
-            SmpRestType.Peppol => Smp1ServiceMetadata(root, SmpNamespaces.PeppolSmp, SmpNamespaces.PeppolIds, PeppolEndpoint, PeppolExtension),
-            SmpRestType.Bdxr1 => Smp1ServiceMetadata(root, SmpNamespaces.Bdxr1, SmpNamespaces.Bdxr1, Bdxr1Endpoint, Bdxr1Extensions),
-            _ => Bdxr2ServiceMetadata(root),
+            SmpRestType.Peppol => Smp1ServiceMetadata(root, SmpNamespaces.PeppolSmp, SmpNamespaces.PeppolIds, e => PeppolEndpoint(e, zone), PeppolExtension),
+            SmpRestType.Bdxr1 => Smp1ServiceMetadata(root, SmpNamespaces.Bdxr1, SmpNamespaces.Bdxr1, e => Bdxr1Endpoint(e, zone), Bdxr1Extensions),
+            _ => Bdxr2ServiceMetadata(root, zone),
         };
     }
 
     /// <summary>Reads a single endpoint of the REST type (the PUT of one endpoint of a process).</summary>
-    public static SmpEndpointPayload ReadEndpoint(SmpRestType type, XDocument document)
+    public static SmpEndpointPayload ReadEndpoint(SmpRestType type, XDocument document, SmpTimeZone? timeZone = null)
     {
+        var zone = timeZone ?? SmpTimeZone.Utc;
         var expected = type switch
         {
             SmpRestType.Peppol => SmpNamespaces.PeppolSmp + "Endpoint",
@@ -240,13 +242,13 @@ public static partial class SmpXmlReader
         switch (type)
         {
             case SmpRestType.Peppol:
-                return PeppolEndpoint(root);
+                return PeppolEndpoint(root, zone);
             case SmpRestType.Bdxr1:
-                return Bdxr1Endpoint(root);
+                return Bdxr1Endpoint(root, zone);
             default:
                 // only OASIS BDXR SMP 2 declares the endpoint as an element of its own (as phoss-SMP, which validates only it)
                 Validate(document, "Endpoint");
-                return Bdxr2Endpoint(root);
+                return Bdxr2Endpoint(root, zone);
         }
     }
 
@@ -302,18 +304,17 @@ public static partial class SmpXmlReader
     }
 
     /// <summary>
-    /// Reads an <c>xs:dateTime</c>; without a time zone it is UTC (phoss-SMP keeps such a value in its configured
-    /// time zone, which is UTC by default).
+    /// Reads an <c>xs:dateTime</c>, as a time of the zone; a text without a zone is a local time of it.
     /// </summary>
-    public static DateTimeOffset? ParseDateTime(string? text)
+    public static DateTimeOffset? ParseDateTime(string? text, SmpTimeZone zone)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
             return null;
         }
 
-        return SmpXmlText.TryParseDateTime(text, out var value)
-            ? value
+        return SmpXmlText.TryParseDateTime(text, out var value, zone)
+            ? zone.Convert(value)
             : throw new SmpBadRequestException($"'{text}' is not a valid date and time");
     }
 
@@ -383,8 +384,8 @@ public static partial class SmpXmlReader
             : throw new SmpBadRequestException($"'{text}' is not a valid date");
     }
 
-    /// <summary>An <c>xs:date</c> as the start of its day in its time zone (UTC without one).</summary>
-    private static DateTimeOffset? ParseDateAsDateTime(string? text)
+    /// <summary>An <c>xs:date</c> as the start of its day in the time zone of the SMP.</summary>
+    private static DateTimeOffset? ParseDateAsDateTime(string? text, SmpTimeZone timeZone)
     {
         if (ParseDate(text) is not { } date)
         {
@@ -397,8 +398,8 @@ public static partial class SmpXmlReader
             throw new SmpBadRequestException($"'{text}' is not a valid date");
         }
 
-        // the day that was sent, whatever its zone: the dates are written back as the UTC day
-        return new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        // the day that was sent, whatever its zone: the dates are written back as the day in the zone of the SMP
+        return timeZone.StartOf(date);
     }
 
     private static string? Base64(XElement? element)
@@ -456,7 +457,7 @@ public static partial class SmpXmlReader
         };
     }
 
-    private static SmpEndpointPayload PeppolEndpoint(XElement e)
+    private static SmpEndpointPayload PeppolEndpoint(XElement e, SmpTimeZone zone)
     {
         var ns = SmpNamespaces.PeppolSmp;
         return new SmpEndpointPayload
@@ -465,8 +466,8 @@ public static partial class SmpXmlReader
             EndpointReference = Text(e.Element(SmpNamespaces.Wsa + "EndpointReference")?.Element(SmpNamespaces.Wsa + "Address")),
             RequireBusinessLevelSignature = ParseBool(e.Element(ns + "RequireBusinessLevelSignature"), false),
             MinimumAuthenticationLevel = Text(e.Element(ns + "MinimumAuthenticationLevel")),
-            ServiceActivation = ParseDateTime(e.Element(ns + "ServiceActivationDate")?.Value),
-            ServiceExpiration = ParseDateTime(e.Element(ns + "ServiceExpirationDate")?.Value),
+            ServiceActivation = ParseDateTime(e.Element(ns + "ServiceActivationDate")?.Value, zone),
+            ServiceExpiration = ParseDateTime(e.Element(ns + "ServiceExpirationDate")?.Value, zone),
 
             // the text as sent (phoss-SMP keeps it so)
             Certificate = Text(e.Element(ns + "Certificate")),
@@ -594,7 +595,7 @@ public static partial class SmpXmlReader
         return ToJson(list);
     }
 
-    private static SmpEndpointPayload Bdxr1Endpoint(XElement e)
+    private static SmpEndpointPayload Bdxr1Endpoint(XElement e, SmpTimeZone zone)
     {
         var ns = SmpNamespaces.Bdxr1;
         return new SmpEndpointPayload
@@ -603,8 +604,8 @@ public static partial class SmpXmlReader
             EndpointReference = Text(e.Element(ns + "EndpointURI")),
             RequireBusinessLevelSignature = ParseBool(e.Element(ns + "RequireBusinessLevelSignature"), false),
             MinimumAuthenticationLevel = Text(e.Element(ns + "MinimumAuthenticationLevel")),
-            ServiceActivation = ParseDateTime(e.Element(ns + "ServiceActivationDate")?.Value),
-            ServiceExpiration = ParseDateTime(e.Element(ns + "ServiceExpirationDate")?.Value),
+            ServiceActivation = ParseDateTime(e.Element(ns + "ServiceActivationDate")?.Value, zone),
+            ServiceExpiration = ParseDateTime(e.Element(ns + "ServiceExpirationDate")?.Value, zone),
             Certificate = Base64(e.Element(ns + "Certificate")),
             ServiceDescription = Text(e.Element(ns + "ServiceDescription")),
             TechnicalContactUrl = Text(e.Element(ns + "TechnicalContactUrl")),
@@ -641,7 +642,7 @@ public static partial class SmpXmlReader
 
     // ---- OASIS BDXR SMP 2
 
-    private static SmpServiceMetadataPayload Bdxr2ServiceMetadata(XElement root)
+    private static SmpServiceMetadataPayload Bdxr2ServiceMetadata(XElement root, SmpTimeZone zone)
     {
         var cac = SmpNamespaces.Bdxr2Aggregate;
         var cbc = SmpNamespaces.Bdxr2Basic;
@@ -652,7 +653,7 @@ public static partial class SmpXmlReader
         var sharedSize = 0L;
         foreach (var metadata in root.Elements(cac + "ProcessMetadata"))
         {
-            var endpoints = metadata.Elements(cac + "Endpoint").Select(Bdxr2Endpoint).ToList();
+            var endpoints = metadata.Elements(cac + "Endpoint").Select(e => Bdxr2Endpoint(e, zone)).ToList();
             var extensions = Bdxr2ExtensionList(metadata);
             hasEndpoints |= endpoints.Count > 0;
             if (metadata.Element(cac + "Redirect") is { } r)
@@ -725,7 +726,7 @@ public static partial class SmpXmlReader
         };
     }
 
-    private static SmpEndpointPayload Bdxr2Endpoint(XElement e)
+    private static SmpEndpointPayload Bdxr2Endpoint(XElement e, SmpTimeZone zone)
     {
         var cbc = SmpNamespaces.Bdxr2Basic;
         if (e.Elements(SmpNamespaces.Bdxr2Aggregate + "Certificate").Count() > 1)
@@ -737,8 +738,8 @@ public static partial class SmpXmlReader
         {
             TransportProfile = Text(e.Element(cbc + "TransportProfileID")),
             EndpointReference = Text(e.Element(cbc + "AddressURI")),
-            ServiceActivation = ParseDateAsDateTime(e.Element(cbc + "ActivationDate")?.Value),
-            ServiceExpiration = ParseDateAsDateTime(e.Element(cbc + "ExpirationDate")?.Value),
+            ServiceActivation = ParseDateAsDateTime(e.Element(cbc + "ActivationDate")?.Value, zone),
+            ServiceExpiration = ParseDateAsDateTime(e.Element(cbc + "ExpirationDate")?.Value, zone),
             Certificate = Base64(e.Element(SmpNamespaces.Bdxr2Aggregate + "Certificate")?.Element(cbc + "ContentBinaryObject")),
             ServiceDescription = Text(e.Element(cbc + "Description")),
             TechnicalContactUrl = Text(e.Element(cbc + "Contact")),
