@@ -29,12 +29,12 @@ public sealed class RestFormatTests : ManagementApiTestBase
         {
             ["ParticipantIdentifier"] = Id(Participant.Scheme, Participant.Value),
             ["ServiceMetadataReferenceCollection"] = new JsonObject { ["ServiceMetadataReference"] = new JsonArray() },
-            ["Extension"] = new JsonObject { ["any"] = "<x xmlns=\"urn:x\">1 &lt; 2</x>" },
+            ["Extension"] = new JsonObject { ["any"] = "<x xmlns=\"urn:x\">1 &lt; 2&#xD;\n</x>" },
         });
         var metadata = SmpXmlJson.ToJson(XElement.Parse(ServiceMetadataXml(Participant, Invoice)));
         await PutAsync(Path(Participant, Invoice), metadata);
         var group = await GetAsync(Path(Participant));
-        Assert.AreEqual("<x xmlns=\"urn:x\">1 &lt; 2</x>", (string?)group["Extension"]!["any"]);
+        Assert.AreEqual("<x xmlns=\"urn:x\">1 &lt; 2&#xD;\n</x>", (string?)group["Extension"]!["any"]);
         Assert.HasCount(1, group["ServiceMetadataReferenceCollection"]!["ServiceMetadataReference"]!.AsArray());
         await PutAsync(Path(Participant), group);
 
@@ -114,6 +114,10 @@ public sealed class RestFormatTests : ManagementApiTestBase
         Assert.AreEqual("2", await Host.Client.GetStringAsync(path + "/b"));
         Assert.AreEqual("3", (string?)(await GetAsync(path + "/c"))["value"]);
         Assert.AreEqual("<other/>", await Host.Client.GetStringAsync(path + "/d"));
+        using var text = await SendAsync(HttpMethod.Get, path + "/b", null, Xml, "text/plain, application/json;q=0.5");
+        Assert.AreEqual("2", await text.Content.ReadAsStringAsync());
+        using var error = await SendAsync(HttpMethod.Get, path + "/none", null, Xml, "text/plain, application/json;q=0.5");
+        Assert.AreEqual("text/plain", error.Content.Headers.ContentType!.MediaType);
         using var xml = await SendAsync(HttpMethod.Get, path + "/b", null, Xml, Xml);
         Assert.AreEqual("2", XElement.Parse(await xml.Content.ReadAsStringAsync()).Attribute("value")!.Value);
         using var deleted = await SendAsync(HttpMethod.Delete, path, null, Json, Json);
@@ -179,6 +183,9 @@ public sealed class RestFormatTests : ManagementApiTestBase
     [DataRow("text/xml, application/json;q=0.9", SmpRestFormat.Xml, SmpRestFormat.Xml)]
     [DataRow("application/xml, application/json", SmpRestFormat.Xml, SmpRestFormat.Json)]
     [DataRow("text/html, application/xml;q=0.9", SmpRestFormat.Xml, SmpRestFormat.Json)]
+    [DataRow("application/json, text/html;q=0.1", SmpRestFormat.Json, SmpRestFormat.Json)]
+    [DataRow("application/xml; charset=utf-8, application/json;q=0.5", SmpRestFormat.Xml, SmpRestFormat.Xml)]
+    [DataRow("application/json; charset=utf-8", SmpRestFormat.Json, SmpRestFormat.Json)]
     [DataRow("no type at all", SmpRestFormat.Xml, SmpRestFormat.Json)]
     public void Accept_SelectsTheFormat(string? accept, SmpRestFormat ofXml, SmpRestFormat ofJson)
     {
@@ -256,6 +263,9 @@ public sealed class RestFormatTests : ManagementApiTestBase
             Assert.Contains($"nonce=\"{nonce}\"", script.Value);
         }
 
+        using var head = await Host.Client.SendAsync(new HttpRequestMessage(HttpMethod.Head, "/scalar/"));
+        Assert.AreEqual(HttpStatusCode.OK, head.StatusCode);
+        Assert.IsEmpty(await head.Content.ReadAsByteArrayAsync());
         Assert.Contains("../scalar/", await Host.Client.GetStringAsync("/public/"));
     }
 

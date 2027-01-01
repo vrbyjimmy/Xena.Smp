@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Text;
 using System.Text.Json.Nodes;
 using System.Xml;
 using System.Xml.Linq;
@@ -150,7 +151,7 @@ public static class SmpXmlJson
             else
             {
                 var values = property.Kind == SmpJsonKind.Xml
-                    ? element.Elements().Where(e => !properties.Any(p => p.XmlName == e.Name)).Select(e => (JsonNode?)e.ToString(SaveOptions.DisableFormatting))
+                    ? element.Elements().Where(e => !properties.Any(p => p.XmlName == e.Name)).Select(e => (JsonNode?)ToText(e))
                     : element.Elements(property.XmlName!).Select(e => property.Kind == SmpJsonKind.Object ? ToJson(e, property.Type!) : ToValue(e.Value, property.Kind));
                 if (!property.IsList)
                 {
@@ -220,13 +221,26 @@ public static class SmpXmlJson
                 var itsText = value is JsonValue ? GetText(value) : throw new SmpBadRequestException($"The property '{itsPath}' of the provided JSON must be a simple value");
                 element.Add(property switch
                 {
-                    { Kind: SmpJsonKind.Xml } => SmpXmlReader.Parse(System.Text.Encoding.UTF8.GetBytes(itsText)).Root,
+                    { Kind: SmpJsonKind.Xml } => SmpXmlReader.Parse(Encoding.UTF8.GetBytes(itsText)).Root,
                     { IsText: true } => new XText(itsText),
                     { IsAttribute: true } => new XAttribute(property.XmlName!, itsText),
                     _ => new XElement(property.XmlName!, itsText),
                 });
             }
         }
+    }
+
+    private static string ToText(XElement element)
+    {
+        var text = new StringBuilder();
+
+        // a carriage return stays one, as in the XML
+        using (var writer = XmlWriter.Create(text, new XmlWriterSettings { OmitXmlDeclaration = true, NewLineHandling = NewLineHandling.Entitize }))
+        {
+            element.Save(writer);
+        }
+
+        return text.ToString();
     }
 
     private static string GetText(JsonNode value) => value is JsonValue v && v.TryGetValue<string>(out var text) ? text : value.ToJsonString();

@@ -212,10 +212,10 @@ internal sealed class SmpOpenApiSchemas
             schema["enum"] = new JsonArray(values);
         }
 
+        // not "date" for xs:date: that may have a time zone
         var format = property.Type?.Datatype?.TypeCode switch
         {
             XmlTypeCode.DateTime => "date-time",
-            XmlTypeCode.Date => "date",
             XmlTypeCode.AnyUri => "uri-reference",
             _ => null,
         };

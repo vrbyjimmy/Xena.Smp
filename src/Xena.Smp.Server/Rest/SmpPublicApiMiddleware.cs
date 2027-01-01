@@ -544,7 +544,7 @@ public sealed partial class SmpPublicApiMiddleware
         {
             // a text as phoss-SMP, but for a client that asks for JSON
             response.Headers.Append(HeaderNames.Vary, HeaderNames.Accept);
-            var isJson = IsJson(context);
+            var isJson = IsJson(context) && !SmpRestIo.PrefersText(context);
             var bytes = isJson ? SmpRestIo.ToBytes(new JsonObject { ["status"] = status, ["message"] = exception.Message }) : Encoding.UTF8.GetBytes(exception.Message);
             response.ContentType = isJson ? SmpRestIo.JsonContentType : "text/plain; charset=UTF-8";
             response.ContentLength = bytes.Length;

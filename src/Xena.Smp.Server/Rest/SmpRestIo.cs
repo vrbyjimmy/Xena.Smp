@@ -39,32 +39,45 @@ public static class SmpRestIo
     public static SmpRestFormat GetFormat(HttpContext context, SmpRestFormat usual)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var accept = context.Request.Headers.Accept;
-        if (accept.Count == 0 || !MediaTypeHeaderValue.TryParseList([.. accept.OfType<string>()], out var types) || types.Any(t => t.MediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase)))
+        if (GetAccepted(context) is not { } types)
         {
             return usual;
         }
 
-        // the quality of the most exact range that has the type, and how exact it is
-        (double Quality, int Exactness) Of(params ReadOnlySpan<string> names)
-        {
-            var best = (Quality: 0.0, Exactness: 0);
-            foreach (var name in names)
-            {
-                var type = new MediaTypeHeaderValue(name);
-                var found = types.Where(type.IsSubsetOf).Select(t => (Quality: t.Quality ?? 1.0, Exactness: t.MatchesAllTypes ? 0 : t.MatchesAllSubTypes ? 1 : 2)).OrderByDescending(t => t.Exactness).FirstOrDefault();
-                best = found.Quality > 0 && found.CompareTo(best) > 0 ? found : best;
-            }
-
-            return best;
-        }
-
-        return Of("application/xml", "text/xml").CompareTo(Of("application/json")) switch
+        var json = Weigh(types, "application/json");
+        return Weigh(types, "text/html") is { Exactness: 2 } page && page.CompareTo(json) > 0 ? usual : Weigh(types, "application/xml", "text/xml").CompareTo(json) switch
         {
             > 0 => SmpRestFormat.Xml,
             < 0 => SmpRestFormat.Json,
             _ => usual,
         };
+    }
+
+    /// <summary>Whether the <c>Accept</c> header names a plain text and prefers it to XML and JSON.</summary>
+    public static bool PrefersText(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return GetAccepted(context) is { } types && Weigh(types, "text/plain") is { Exactness: 2 } text
+            && text.CompareTo(Weigh(types, "application/xml", "text/xml", "application/json")) > 0;
+    }
+
+    private static IList<MediaTypeHeaderValue>? GetAccepted(HttpContext context)
+        => context.Request.Headers.Accept is { Count: > 0 } accept && MediaTypeHeaderValue.TryParseList([.. accept.OfType<string>()], out var types) ? types : null;
+
+    // the quality of the most exact range that has one of the types, and how exact it is; parameters as the charset do not matter
+    private static (double Quality, int Exactness) Weigh(IList<MediaTypeHeaderValue> accepted, params ReadOnlySpan<string> names)
+    {
+        var best = (Quality: 0.0, Exactness: 0);
+        foreach (var name in names)
+        {
+            var type = new MediaTypeHeaderValue(name);
+            var found = accepted.Where(t => type.IsSubsetOf(new MediaTypeHeaderValue(t.MediaType)))
+                .Select(t => (Quality: t.Quality ?? 1.0, Exactness: t.MatchesAllTypes ? 0 : t.MatchesAllSubTypes ? 1 : 2))
+                .OrderByDescending(t => t.Exactness).ThenByDescending(t => t.Quality).FirstOrDefault();
+            best = found.Quality > 0 && found.CompareTo(best) > 0 ? found : best;
+        }
+
+        return best;
     }
 
     /// <summary>The format of the body by its <c>Content-Type</c>; <paramref name="usual"/> when that is neither.</summary>

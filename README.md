@@ -235,11 +235,11 @@ service:
 
 Every call of the REST API takes and answers both XML and JSON. Three public addresses describe it, without a login:
 
-*   `/scalar/`: a page ([Scalar](https://github.com/scalar/scalar)) with every call, its parameters and examples, which can also be tried there. It loads nothing from other servers.
+*   `/scalar/`: a page ([Scalar](https://github.com/scalar/scalar)) with every call, its parameters and examples, which can also be tried there. It loads nothing from other servers. A call is tried at the address of the page, so with a fixed `Smp:PublicUrl` open the page there.
 *   `/openapi/v1.json`: the OpenAPI 3.1 document, for generators of clients. It follows the configuration: the documents of `Smp:RestType`, and only the calls that the server answers (a read-only node has no writing ones).
 *   `/public/`: the start page, which links both.
 
-`Content-Type` says what the body is (`application/json` is JSON, anything else XML), `Accept` what the answer should be. Without a preference in `Accept` the answer is as in phoss-SMP: XML, and JSON for the bulk changes, the status and the questions to other SMPs. Errors are a text, or `{ "status": 404, "message": "…" }` when JSON is asked for.
+`Content-Type` says what the body is (JSON or XML; without it, or with another type, XML, and JSON for the bulk changes), `Accept` what the answer should be. Without a preference in `Accept` the answer is as in phoss-SMP: XML, and JSON for the bulk changes, the status and the questions to other SMPs. Errors are a text as in phoss-SMP, or `{ "status": 404, "message": "…" }` when JSON is asked for.
 
 ```bash
 curl -H 'Accept: application/json' https://smp.example.org/iso6523-actorid-upis%3A%3A9915%3Atest

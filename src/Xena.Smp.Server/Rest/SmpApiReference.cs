@@ -60,7 +60,27 @@ public static class SmpApiReference
 
                 // the page makes its styles itself, and calls nothing but this server
                 headers.ContentSecurityPolicy = $"default-src 'none'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-                await next(context);
+
+                // Scalar knows GET alone: HEAD is the same without the body
+                var request = context.Request;
+                if (!HttpMethods.IsHead(request.Method))
+                {
+                    await next(context);
+                    return;
+                }
+
+                var body = context.Response.Body;
+                request.Method = HttpMethods.Get;
+                context.Response.Body = Stream.Null;
+                try
+                {
+                    await next(context);
+                }
+                finally
+                {
+                    request.Method = HttpMethods.Head;
+                    context.Response.Body = body;
+                }
             });
             branch.UseRouting();
             branch.UseEndpoints(e => e.MapScalarApiReference(PagePath, (scalar, context) =>

@@ -230,7 +230,7 @@ public sealed partial class SmpManagementApiMiddleware(
     private static async Task WriteTextOrAsync(HttpContext context, string text, Func<XElement> element)
     {
         var format = SmpRestIo.GetFormat(context, SmpRestFormat.Xml);
-        if (format == SmpRestFormat.Xml && SmpRestIo.GetFormat(context, SmpRestFormat.Json) == SmpRestFormat.Json)
+        if (SmpRestIo.PrefersText(context) || (format == SmpRestFormat.Xml && SmpRestIo.GetFormat(context, SmpRestFormat.Json) == SmpRestFormat.Json))
         {
             context.Response.Headers.Append(HeaderNames.Vary, HeaderNames.Accept);
             await SmpRestIo.WriteTextAsync(context, text);

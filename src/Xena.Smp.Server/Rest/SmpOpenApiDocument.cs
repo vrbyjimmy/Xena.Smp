@@ -143,6 +143,22 @@ internal sealed class SmpOpenApiDocument
             };
         }
 
+        else
+        {
+            // here the signature is in the service metadata itself
+            var element = XElement.Parse((string)signed["text/xml"]!["example"]!);
+            element.Add(new XComment(" ds:Signature "));
+            var schema = _schemas.Components["ServiceMetadata"]!.DeepClone().AsObject();
+            schema["properties"]!["Signature"] = new JsonObject
+            {
+                ["type"] = "object",
+                ["description"] = "The XML signature.",
+                ["xml"] = new JsonObject { ["name"] = "Signature", ["namespace"] = SmpNamespaces.Ds.NamespaceName },
+            };
+            schema["xml"] = signed["text/xml"]!["schema"]!["xml"]!.DeepClone();
+            signed["text/xml"] = new JsonObject { ["schema"] = schema, ["example"] = element.ToString() };
+        }
+
         Add("get", root + "/{ServiceGroupId}/services/{DocumentTypeId}", Queries, "getServiceMetadata", "Get the service metadata of a document type",
             "The endpoints of the processes, or the redirect to another SMP. The XML is signed; the JSON has the same data without the signature.", Access.Anyone, [Ok(signed)], errors: [404]);
         if (_type.HasCompleteServiceGroup())
@@ -275,7 +291,7 @@ internal sealed class SmpOpenApiDocument
                     Response(200, "Done (with wait=true).", Object("BulkChangeResult", SmpBulkChangeApi.ElementResult, new() { ["status"] = "completed", ["endpointsChanged"] = 12 })),
                     Response(202, "It runs in the background.", Object("BulkChangeResult", SmpBulkChangeApi.ElementResult, new() { ["status"] = "accepted" })),
                 ],
-                Object(component, SmpBulkChangeApi.ElementRequest, example), [Flag("wait", false, "Answer when it is done, with the number of the changed endpoints.")], [503]);
+                Object(component, SmpBulkChangeApi.ElementRequest, example), [Flag("wait", false, "Answer when it is done, with the number of the changed endpoints.")], [404, 503]);
         }
     }
 
@@ -376,8 +392,14 @@ internal sealed class SmpOpenApiDocument
 
         if (method != "get" && tag != Health)
         {
-            // the writable API can be switched off
-            wrong.Add(412);
+            // the writable API can be switched off, and another call may have changed the same
+            wrong.UnionWith([409, 412]);
+        }
+
+        if (method != "get" && tag == Migration)
+        {
+            // another call for the participant runs
+            wrong.Add(503);
         }
 
         foreach (var status in wrong.Order().Where(s => !results.ContainsKey(Text(s))))
@@ -422,6 +444,7 @@ internal sealed class SmpOpenApiDocument
                 400 => "The request is wrong.",
                 403 => "The login is missing or wrong, or the user may not do it.",
                 404 => "There is no such thing.",
+                409 => "Another call changed or is changing the same.",
                 412 => "It is switched off in the settings, or not possible in this state.",
                 429 => "Too many wrong passwords.",
                 _ => "It can not be done at the moment.",
