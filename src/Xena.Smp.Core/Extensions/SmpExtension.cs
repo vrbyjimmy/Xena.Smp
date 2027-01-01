@@ -1,4 +1,4 @@
-// Xena.Smp - .NET port of phoss-SMP. Copyright 2026 Jakub Vrbata.
+// Xena.Smp - .NET port of phoss-SMP. Copyright 2026-2027 Jakub Vrbata.
 // Ports SMPExtension and SMPExtensionList of peppol-commons (https://github.com/phax/peppol-commons),
 // Copyright Philip Helger. Licensed under the Apache License, Version 2.0 (see LICENSE).
 

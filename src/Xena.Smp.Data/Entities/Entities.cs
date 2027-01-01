@@ -1,4 +1,4 @@
-// Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
+// Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026-2027 Jakub Vrbata.
 // The tables follow the PostgreSQL schema of phoss-smp-backend-sql, Copyright Philip Helger and contributors,
 // licensed under the Apache License, Version 2.0 (see LICENSE).
 

@@ -1,4 +1,4 @@
-// Xena.Smp - .NET port of phoss-SMP. Copyright 2026 Jakub Vrbata.
+// Xena.Smp - .NET port of phoss-SMP. Copyright 2026-2027 Jakub Vrbata.
 // Ports the audit model of ph-oton (https://github.com/phax/ph-oton), Copyright Philip Helger.
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
