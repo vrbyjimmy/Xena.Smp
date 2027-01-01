@@ -11,6 +11,7 @@ import { notify } from '../ui'
 const route = useRoute()
 const router = useRouter()
 const isNew = route.name === 'new-sml'
+// of a new one: the one to copy
 const path = '/smls/' + encodeURIComponent(String(route.query.id ?? ''))
 const { model, isChanged, set } = useModel({
   displayName: '', dnsZone: '', managementServiceUrl: '', urlSuffixManageSmp: '/manageservicemetadata', urlSuffixManageParticipant: '/manageparticipantidentifier', clientCertificateRequired: true,
@@ -18,7 +19,7 @@ const { model, isChanged, set } = useModel({
 const current = shallowRef<Sml>()
 
 function show(s: Sml) {
-  current.value = s
+  current.value = isNew ? undefined : s
   set({
     displayName: s.displayName, dnsZone: s.dnsZone, managementServiceUrl: s.managementServiceUrl, urlSuffixManageSmp: s.urlSuffixManageSmp,
     urlSuffixManageParticipant: s.urlSuffixManageParticipant, clientCertificateRequired: s.clientCertificateRequired,
@@ -26,7 +27,7 @@ function show(s: Sml) {
 }
 
 async function load() {
-  if (!isNew) {
+  if (route.query.id) {
     show(await get<Sml>(path))
   }
 }
@@ -45,6 +46,7 @@ async function save() {
 
 <template>
   <FormPage :title="isNew ? 'New SML' : 'SML'" :subtitle="current?.displayName ?? null" :load="load" :save="save" :is-changed="isChanged" :is-read-only="!session.user?.isAdministrator">
+    <template #commands><RouterLink v-if="!isNew && session.user?.isAdministrator" class="button" :to="{ name: 'new-sml', query: { id: current?.id } }">Copy</RouterLink></template>
     <p v-if="current?.isDeprecated" class="message warning">This SML is deprecated. Use the SML of OpenPeppol instead.</p>
     <p v-if="current?.isSelected" class="message">The settings select this SML: a change is used at once.</p>
     <section class="card">

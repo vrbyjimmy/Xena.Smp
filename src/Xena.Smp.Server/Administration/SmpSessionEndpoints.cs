@@ -5,9 +5,11 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Data.Security;
+using Xena.Smp.Server.Caching;
 using Xena.Smp.Server.Rest;
 
 namespace Xena.Smp.Server.Administration;
@@ -20,7 +22,7 @@ public sealed record TwoFactorLoginRequest(string Code);
 
 /// <summary>The logged-in user.</summary>
 public sealed record SessionUser(
-    string Id, string UserName, string? Email, string? FirstName, string? LastName, string? Locale, bool IsAdministrator, bool TwoFactorEnabled, int RecoveryCodeCount);
+    string Id, string UserName, string? Email, string? FirstName, string? LastName, string? Locale, bool IsAdministrator, bool TwoFactorEnabled, int RecoveryCodeCount, bool HelpExpanded);
 
 /// <summary>The state of the login: with a user, or waiting for the two-factor code.</summary>
 public sealed record SessionResponse(bool TwoFactorRequired, SessionUser? User);
@@ -101,6 +103,9 @@ internal static class SmpSessionEndpoints
         var user = info.User;
         var twoFactor = info.TwoFactor is { Enabled: true } enabled ? enabled : null;
         return new SessionResponse(false, new SessionUser(
-            user.Id, user.UserName, user.Email, user.FirstName, user.LastName, user.Locale, context.User.IsInRole(SmpRoles.AdministratorId), twoFactor is not null, twoFactor?.RecoveryCodeCount ?? 0));
+            user.Id, user.UserName, user.Email, user.FirstName, user.LastName, user.Locale, context.User.IsInRole(SmpRoles.AdministratorId), twoFactor is not null, twoFactor?.RecoveryCodeCount ?? 0,
+            await context.RequestServices.GetRequiredService<UserSettingsManager>().GetAsync(userId, UserSettingsManager.ExtendedHelp, context.RequestAborted) is { } expanded
+                ? string.Equals(expanded, "true", StringComparison.OrdinalIgnoreCase)
+                : (await context.RequestServices.GetRequiredService<SmpPublicDataCache>().GetSettingsAsync(context.RequestAborted)).ExtendedHelpEnabled));
     }
 }

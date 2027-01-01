@@ -74,7 +74,7 @@ export const newBusinessCard = (serviceGroupId: string, name: string) => ({
   }],
 })
 
-/** A user of the administration for one test: a logout ends all logins of a user, those of the other tests too. */
+/** A user of the administration for one test: what it sets for itself and its password are no matter of the other tests. */
 export async function createUser(browser: Browser): Promise<{ name: string; remove: () => Promise<void> }> {
   const admin = await browser.newPage({ ignoreHTTPSErrors: true })
   await logIn(admin)

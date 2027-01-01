@@ -35,7 +35,10 @@ function show(r: Redirect) {
 
 async function load() {
   options.value = await loadFormOptions()
-  if (isNew) {
+  if (isNew && documentTypeId) {
+    // a copy
+    show(await get<Redirect>('/redirect', { serviceGroupId, documentTypeId }))
+  } else if (isNew) {
     set({ ...empty, documentType: { scheme: options.value.documentType.default, value: '' } })
   } else {
     show(await get<Redirect>('/redirect', { serviceGroupId, documentTypeId }))
@@ -73,6 +76,7 @@ async function remove() {
       <template v-if="!isNew">
         <RouterLink class="button" :to="serviceGroupLink(serviceGroupId)">Service group</RouterLink>
         <a class="button" :href="publicUrl(serviceGroupId, documentTypeId)" target="_blank" rel="noopener">Public data</a>
+        <RouterLink class="button" :to="{ name: 'new-redirect', query: { serviceGroupId, documentTypeId } }">Copy</RouterLink>
         <button type="button" class="danger" @click="remove">Delete</button>
       </template>
     </template>

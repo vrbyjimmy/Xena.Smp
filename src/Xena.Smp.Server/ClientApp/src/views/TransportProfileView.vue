@@ -9,12 +9,13 @@ import { notify } from '../ui'
 const route = useRoute()
 const router = useRouter()
 const isNew = route.name === 'new-transport-profile'
+// of a new one: the one to copy
 const id = String(route.query.id ?? '')
 const { model, isChanged, set } = useModel({ id: '', name: '', isDeprecated: false })
 const show = (p: TransportProfile) => set({ id: p.id, name: p.name, isDeprecated: p.isDeprecated })
 
 async function load() {
-  if (!isNew) {
+  if (id) {
     const profile = (await get<TransportProfile[]>('/transport-profiles')).find((p) => p.id === id)
     if (!profile) {
       throw new ApiError(404, [{ code: 'NotFound', message: 'The transport profile does not exist' }])
@@ -38,6 +39,7 @@ async function save() {
 
 <template>
   <FormPage :title="isNew ? 'New transport profile' : 'Transport profile'" :subtitle="isNew ? null : id" :load="load" :save="save" :is-changed="isChanged">
+    <template #commands><RouterLink v-if="!isNew" class="button" :to="{ name: 'new-transport-profile', query: { id } }">Copy</RouterLink></template>
     <section class="card">
       <FieldRow v-if="isNew" v-slot="{ field }" label="ID" name="id" required help="As it is in the service metadata. It can not be changed later.">
         <input v-bind="field" v-model="model.id" type="text" spellcheck="false" autocapitalize="off" />

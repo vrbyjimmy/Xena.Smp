@@ -27,6 +27,7 @@ interface Model {
 const route = useRoute()
 const router = useRouter()
 const isNew = route.name === 'new-service-group'
+// of a new one: the one to copy
 const id = String(route.query.id ?? '')
 const { model, isChanged, set } = useModel<Model>({ participant: { scheme: null, value: '' }, ownerId: '', extension: null, customProperties: [], createInSml: false })
 const options = ref<FormOptions>()
@@ -40,10 +41,13 @@ function show(group: ServiceGroup) {
 }
 
 async function load() {
-  const [formOptions, allOwners, group] = await Promise.all([loadFormOptions(), getAll<Owner>('/owners'), isNew ? null : get<ServiceGroup>('/service-group', { id })])
+  const [formOptions, allOwners, group] = await Promise.all([loadFormOptions(), getAll<Owner>('/owners'), id === '' ? null : get<ServiceGroup>('/service-group', { id })])
   options.value = formOptions
   owners.value = allOwners
-  if (group) {
+  if (isNew && group) {
+    // a copy: with the same endpoints it would be another participant at the same Access Point, so they are not copied
+    set({ participant: { ...group.participant }, ownerId: group.ownerId, extension: group.extension, customProperties: group.customProperties.map((p) => ({ ...p })), createInSml: formOptions.smlEnabled })
+  } else if (group) {
     show(group)
   } else {
     set({
@@ -106,10 +110,11 @@ function ruleOf(name: string) {
         <a class="button" :href="publicUrl(id)" target="_blank" rel="noopener">Public data</a>
         <button v-if="options?.smlEnabled" type="button" :disabled="isChecking" @click="check([id])">Check the DNS</button>
         <button v-if="session.user?.isAdministrator || current?.ownerId === session.user?.id" type="button" @click="attempt(() => download('/export/service-group', { id, 'include-business-cards': true }))">Export</button>
+        <RouterLink class="button" :to="{ name: 'new-service-group', query: { id } }">Copy</RouterLink>
         <button type="button" class="danger" @click="remove">Delete</button>
       </template>
     </template>
-    <p v-if="results.has(id)" class="message"><DnsResult :check="results.get(id)" /></p>
+    <p v-if="results.has(id)" class="message"><DnsResult changeable :check="results.get(id)" /></p>
     <section class="card">
       <IdentifierFields v-if="isNew && options" v-model="model.participant" label="Participant ID" name="participant" :options="options.participant" placeholder="9915:test" />
       <FieldRow v-slot="{ field }" label="Owner" name="ownerId" required help="The owner can change the service group by the REST API.">

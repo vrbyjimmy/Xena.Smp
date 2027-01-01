@@ -131,6 +131,7 @@ export interface SessionUser {
   isAdministrator: boolean
   twoFactorEnabled: boolean
   recoveryCodeCount: number
+  helpExpanded: boolean
 }
 
 export interface SessionResponse {

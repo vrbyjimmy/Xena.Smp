@@ -399,6 +399,24 @@ test('a participant is given away, and the DNS is asked', async ({ page }) => {
   await open(page, '/service-groups/edit?id=' + encodeURIComponent(id), 'Service group')
   await page.getByRole('button', { name: 'Check the DNS' }).click()
   await expect(page.getByText('The DNS names the SMP https://other.example.org')).toBeVisible()
+
+  // what the DNS knows can be removed from the SML, and the other way round
+  const changes: string[] = []
+  await page.route('**/api/service-group/sml?**', (route) => {
+    changes.push(route.request().method())
+    return route.fulfill({ status: 204 })
+  })
+  await page.getByRole('button', { name: 'Remove from the SML' }).click()
+  await confirm(page, 'Remove')
+  await expect(page.getByText('The participant was removed from the SML.')).toBeVisible()
+  await page.unroute('**/api/dns-check')
+  await page.route('**/api/dns-check', (route) => answer(route, [{ serviceGroupId: id, state: 'notRegistered', dnsName: 'x', smpUrl: null, error: null }]))
+  await page.getByRole('button', { name: 'Check the DNS' }).click()
+  await page.getByRole('button', { name: 'Register in the SML' }).click()
+  await confirm(page, 'Register')
+  await expect(page.getByText('The participant was registered in the SML.')).toBeVisible()
+  await expectFits(page)
+  expect(changes).toEqual(['DELETE', 'POST'])
 })
 
 test('the state of a migration is no hidden filter of the other direction', async ({ page }) => {

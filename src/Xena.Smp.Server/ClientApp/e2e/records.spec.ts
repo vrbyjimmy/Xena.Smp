@@ -1,4 +1,4 @@
-import { api, billing, certificate, createServiceGroup, expect, invoice, logIn, newBusinessCard, newEndpoint, newId, test } from './helpers'
+import { api, billing, certificate, createServiceGroup, createUser, expect, invoice, logIn, newBusinessCard, newEndpoint, newId, test } from './helpers'
 
 test('a service group is created, gets an endpoint and is deleted', async ({ page }) => {
   await logIn(page)
@@ -132,7 +132,7 @@ test('an endpoint uses an Access Point and is copied', async ({ page }) => {
   await api(page, 'POST', '/endpoints', newEndpoint(id, { accessPointId: point.id, url: null, certificate: null, validTo: '2026-06-01' }))
   await page.goto('./#/service-groups/edit?id=' + encodeURIComponent(id))
   await expect(page.getByText('https://shared.example.org/as4')).toBeVisible()
-  await page.getByRole('link', { name: 'Copy' }).click()
+  await page.locator('main .card').getByRole('link', { name: 'Copy' }).click()
   await expect(page.getByLabel('Access Point *')).toHaveValue(point.id)
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('alert')).toContainText('overlaps')
@@ -187,4 +187,65 @@ test('no page is wider than a phone', async ({ page }) => {
     }
   }
   await api(page, 'DELETE', `/service-group?deleteInSml=false&id=${encodeURIComponent(id)}`)
+})
+
+test('records are copied', async ({ page }) => {
+  await logIn(page)
+  const value = '9915:e2e-' + newId()
+  const id = await createServiceGroup(page, value)
+  const redirect = { serviceGroupId: id, documentType: { scheme: 'busdox-docid-qns', value: invoice }, targetUrl: 'https://other.example.org/x', subjectUniqueIdentifier: 'CN=other', certificate: null, extension: null }
+  await api(page, 'POST', '/redirects', redirect)
+  await api(page, 'POST', '/business-cards', newBusinessCard(id, 'Copied'))
+
+  await page.goto('./#/service-groups/edit?id=' + encodeURIComponent(id))
+  await page.getByRole('link', { name: 'Copy', exact: true }).click()
+  await expect(page.getByLabel('Participant ID *', { exact: true })).toHaveValue(value)
+  await page.getByLabel('Participant ID *', { exact: true }).fill(value + '-2')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.locator('.subtitle')).toHaveText(id + '-2')
+  await expect(page.getByText('There is no redirect to another SMP.')).toBeVisible()
+
+  await page.goto('./#/redirects/edit?' + new URLSearchParams({ serviceGroupId: id, documentTypeId: 'busdox-docid-qns::' + invoice }))
+  await page.getByRole('link', { name: 'Copy', exact: true }).click()
+  await expect(page.getByLabel('Target URL *')).toHaveValue(redirect.targetUrl)
+  await page.getByLabel('Service group *').fill(id + '-2')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.locator('.subtitle')).toHaveText(id + '-2')
+
+  await page.goto('./#/business-cards/edit?serviceGroupId=' + encodeURIComponent(id))
+  await page.getByRole('link', { name: 'Copy', exact: true }).click()
+  await expect(page.getByLabel('Service group *')).toHaveValue('')
+  await page.getByLabel('Service group *').fill(id + '-2')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.locator('.subtitle')).toHaveText(id + '-2')
+  expect((await api<{ entities: { names: { name: string }[] }[] }>(page, 'GET', '/business-card?serviceGroupId=' + encodeURIComponent(id + '-2'))).entities[0]!.names[0]!.name).toBe('Copied')
+
+  // those of everybody are only looked at
+  await page.goto('./#/transport-profiles/new?id=peppol-transport-as4-v2_0')
+  await expect(page.getByLabel('ID *')).toHaveValue('peppol-transport-as4-v2_0')
+  await page.goto('./#/smls')
+  await page.locator('main table a').first().click()
+  await page.getByRole('link', { name: 'Copy', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'New SML' })).toBeVisible()
+  await expect(page.getByLabel('DNS zone *')).not.toHaveValue('')
+  await api(page, 'DELETE', `/service-group?deleteInSml=false&id=${encodeURIComponent(id)}`)
+  await api(page, 'DELETE', `/service-group?deleteInSml=false&id=${encodeURIComponent(id + '-2')}`)
+})
+
+test('the help is opened for all pages and stays so', async ({ page, browser }) => {
+  const user = await createUser(browser)
+  await logIn(page, user.name)
+  await page.goto('./#/endpoints')
+  const text = page.getByText('An endpoint tells senders where a participant receives', { exact: false })
+  await expect(text).toBeHidden()
+  const saved = page.waitForResponse('**/api/account/help')
+  await page.getByText('Help', { exact: true }).click()
+  await expect(text).toBeVisible()
+  expect((await saved).status()).toBe(204)
+  await page.goto('./#/redirects')
+  await expect(page.getByText('A redirect sends everybody')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+  await page.reload()
+  await expect(page.getByText('A redirect sends everybody')).toBeVisible()
+  await user.remove()
 })

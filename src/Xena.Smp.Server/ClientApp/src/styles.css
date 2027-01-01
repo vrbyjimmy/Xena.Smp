@@ -118,6 +118,7 @@ dd { overflow-wrap: anywhere; }
 table.list { width: 100%; border-collapse: collapse; }
 table.card { display: table; padding: 0; border-collapse: separate; border-spacing: 0; }
 .list th { padding: 0.5rem 0.75rem; text-align: left; font-weight: 500; color: var(--muted); }
+.list th.who { width: 30%; }
 .list td { padding: 0.5rem 0.75rem; border-top: var(--hairline) solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
 .list td.commands { display: table-cell; text-align: right; white-space: nowrap; }
 .list td.commands > * + * { margin-left: 0.5rem; }
@@ -151,6 +152,11 @@ table.card { display: table; padding: 0; border-collapse: separate; border-spaci
 .system-message { display: block; }
 .system-message > * + * { margin-top: 0.5rem; }
 .system-message :is(ul, ol) { padding-left: 1.5rem; white-space: normal; }
+.page-help { max-width: 60rem; margin: -0.25rem 0 0.75rem; }
+.page-help > summary { width: fit-content; color: var(--primary); }
+.page-help > * + * { margin-top: 0.5rem; }
+.page-help :is(ul, ol) { padding-left: 1.5rem; }
+.page-help li + li { margin-top: 0.25rem; }
 .message.error { background: var(--error-back); }
 .message.warning { background: var(--warning-back); }
 .message.success { background: var(--success-back); }

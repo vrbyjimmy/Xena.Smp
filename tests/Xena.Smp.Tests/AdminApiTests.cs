@@ -46,6 +46,7 @@ public sealed class AdminApiTests : ManagementApiTestBase
             ("GET", "/api/sml/comparisons/x/report", true), ("POST", "/api/sml/comparisons/x/repair", true),
             ("GET", "/api/migrations", false), ("POST", "/api/migrations/outbound", false), ("POST", "/api/migrations/inbound", false), ("POST", "/api/migrations/x/renew", false),
             ("POST", "/api/migrations/x/cancel", false), ("POST", "/api/migrations/x/finalize", false), ("DELETE", "/api/migrations/x", false), ("POST", "/api/dns-check", false),
+            ("POST", "/api/service-group/sml?id=x", false), ("DELETE", "/api/service-group/sml?id=x", false),
             ("GET", "/api/export/own", false), ("GET", "/api/export/service-group", false), ("GET", "/api/exports", true), ("POST", "/api/exports", true), ("GET", "/api/exports/x/file", true),
             ("POST", "/api/import", true), ("GET", "/api/import/x", true),
             ("GET", "/api/bulk-changes/url", true), ("GET", "/api/bulk-changes/url/value", true), ("POST", "/api/bulk-changes/url", true),

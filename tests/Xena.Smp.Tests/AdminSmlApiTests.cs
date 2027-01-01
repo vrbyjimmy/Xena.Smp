@@ -299,6 +299,43 @@ public sealed class AdminSmlApiTests : PeppolNetworkTestBase
         await user.RefusedAsync(HttpStatusCode.BadRequest, "BadRequest", HttpMethod.Post, "/api/dns-check", new { serviceGroupIds = Array.Empty<string>() });
     }
 
+    [TestMethod]
+    public async Task ServiceGroup_IsRegisteredInTheSmlAndUnregistered()
+    {
+        await Host.Get<ServiceGroupManager>().CreateAsync(UserId, Participant, null, null, false);
+        var user = await LogInAsync(UserName);
+        var path = "/api/service-group/sml?id=" + Uri.EscapeDataString(Id);
+        await user.CallAsync(HttpMethod.Post, path, expected: HttpStatusCode.NoContent);
+        Assert.IsTrue(Network.Participants.ContainsKey(Id));
+        Assert.Contains("Failed to register", await RefusalAsync(user, HttpMethod.Post, path));
+        await user.CallAsync(HttpMethod.Delete, path, expected: HttpStatusCode.NoContent);
+        Assert.IsEmpty(Network.Participants);
+        Assert.Contains("was not present in the SML", await RefusalAsync(user, HttpMethod.Delete, path));
+
+        // the service group stays, whatever the SML says
+        Assert.IsTrue(await Host.Get<ServiceGroupManager>().ContainsAsync(Participant));
+        await user.RefusedAsync(HttpStatusCode.NotFound, "NotFound", HttpMethod.Post, "/api/service-group/sml?id=iso6523-actorid-upis%3A%3A9915%3Anone");
+        Assert.IsEmpty(Network.Participants);
+
+        await using (var db = await Db.OpenAsync())
+        {
+            var actions = await db.AuditItems.AsNoTracking().Where(a => a.Action!.Contains("-sml")).Select(a => a.Success).ToListAsync();
+            Assert.HasCount(5, actions);
+            Assert.AreEqual(2, actions.Count(a => a));
+        }
+
+        var settings = await Host.Get<SettingsManager>().GetAsync();
+        await Host.Get<SettingsManager>().UpdateAsync(settings with { SmlEnabled = false });
+        await user.RefusedAsync(HttpStatusCode.PreconditionFailed, "PreconditionFailed", HttpMethod.Post, path);
+    }
+
+    private static async Task<string> RefusalAsync(AdminApiClient client, HttpMethod method, string path)
+    {
+        using var response = await client.SendAsync(method, path);
+        Assert.IsFalse(response.IsSuccessStatusCode);
+        return await response.Content.ReadAsStringAsync();
+    }
+
     // ---- Access Points
 
     [TestMethod]

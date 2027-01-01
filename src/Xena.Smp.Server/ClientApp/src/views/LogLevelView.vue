@@ -31,7 +31,6 @@ async function add() {
 
 <template>
   <RecordPage title="Log levels" :load="load">
-    <p>A level counts at once and until it is removed here, also after a restart. Trace and debug can write much, and what they write may be personal: remove them when you have seen enough.</p>
     <table class="list card">
       <thead><tr><th>Loggers</th><th>Level</th><th>Configured</th><th></th></tr></thead>
       <tbody>

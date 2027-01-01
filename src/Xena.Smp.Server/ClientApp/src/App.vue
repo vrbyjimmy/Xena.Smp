@@ -31,7 +31,7 @@ async function start() {
 }
 
 async function onLogOut() {
-  if (await ask({ title: 'Log out?', text: 'This ends your logins in all browsers. Changes that are not saved are lost.', action: 'Log out' })) {
+  if (await ask({ title: 'Log out?', text: 'Your logins in other browsers go on. Changes that are not saved here are lost.', action: 'Log out' })) {
     await attempt(logOut)
   }
 }

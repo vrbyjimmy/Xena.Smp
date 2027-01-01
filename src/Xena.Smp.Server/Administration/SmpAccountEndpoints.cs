@@ -29,10 +29,13 @@ public sealed record TwoFactorSetupResponse(string Secret, string Uri);
 /// <summary>New recovery codes, shown once.</summary>
 public sealed record RecoveryCodesResponse(IReadOnlyList<string> RecoveryCodes);
 
+/// <summary>Whether the texts of help are open for the user.</summary>
+public sealed record HelpRequest(bool Expanded);
+
 /// <summary>The state of the two-factor login: <c>null</c> when it was never set up.</summary>
 public sealed record TwoFactorResponse(SmpTwoFactorInfo? TwoFactor);
 
-/// <summary>What users change of their own login. It ends their logins in other browsers.</summary>
+/// <summary>What users change of their own login, which ends their logins in other browsers, and of their pages.</summary>
 internal static class SmpAccountEndpoints
 {
     // as phoss-SMP
@@ -47,6 +50,12 @@ internal static class SmpAccountEndpoints
             await logins.RenewAsync(context, user);
             return TypedResults.NoContent();
         }).LimitAttempts();
+
+        account.MapPut("/help", async (HelpRequest request, HttpContext context, SmpLoginService logins, UserSettingsManager settings, CancellationToken cancellationToken) =>
+        {
+            await settings.SetAsync((await logins.GetCurrentUserAsync(context)).Id, UserSettingsManager.ExtendedHelp, request.Expanded ? "true" : "false", cancellationToken);
+            return TypedResults.NoContent();
+        });
 
         account.MapGet("/two-factor", async (HttpContext context, SmpLoginService logins, UserDirectory directory, CancellationToken cancellationToken) =>
             new TwoFactorResponse((await directory.GetAsync((await logins.GetCurrentUserAsync(context)).Id, cancellationToken))?.TwoFactor));

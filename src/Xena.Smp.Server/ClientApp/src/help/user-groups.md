@@ -1,0 +1,1 @@
+A user group gives its users the roles that it has. The role "Config" lets them log in to this administration, and the role "Administrator" opens all its pages. A change counts at once. The last administrator can not lose the role.

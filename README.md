@@ -34,6 +34,7 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | [Web application of the administration](#the-web-application-of-the-administration) (Vue 3, TypeScript): service groups, endpoints, redirects, business cards, Access Points, transport profiles, SML, participant migrations, bulk changes of endpoints and owners, import and export, settings, users, user groups, API tokens, audit trail, jobs, own account | done |
 | [Docker image](#docker) for amd64 and arm64, example with two servers | done, published with the first release |
 | The same database structure as phoss-SMP with the Access Points of the fork | done |
+| Everything else that phoss-SMP can do: [the comparison](docs/phoss-parity.md) has each page, call and setting | done |
 | [Taking over a phoss-SMP database](#taking-over-a-phoss-smp-database), of phoss-SMP itself and of the fork with Access Points; the answers were compared with those of both | done |
 | Cache as in the fork of phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | done |
 | OpenTelemetry as in the fork of phoss-SMP: traces, metrics and logs by OTLP | done |
@@ -124,8 +125,12 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:Administration:TwoFactorIssuer` | `Xena.Smp` | The name of this SMP in authenticator apps. |
 | `Smp:Administration:TwoFactorEnabled` | `true` | Whether users can set up the two-factor login. `false`: no login asks for a code, not even of users who have set it up. |
 | `Smp:Administration:ShowExtensions` | `false` | Show the extensions in the list of the service groups. |
+| `Smp:Administration:ShowSessions`, `ShowEnvironmentVariables` | `true` | The page of the logins of all users, and the environment variables in the system information (those that look like a secret without their value). |
+| `Smp:Administration:NetworkTools` | `true` | Administrators can let the server call an address and try ports, to see what it reaches. |
 | `Smp:Administration:SystemMessageMarkdown` | `true` | Paragraphs, lists, links and emphasis of Markdown in the system message. |
 | `Smp:Administration:ContentSecurity:Enabled`, `ReportOnly`, `ReportingEnabled` | `true`, `false`, `false` | The Content Security Policy of the pages: whether there is one, whether browsers only report what it forbids, and whether they report to `/smp-cspreporting`, which writes to the log. |
+| `Smp:Mail:Host`, `Port`, `UserName`, `Password`, `Ssl`, `StartTls`, `Timeout` | empty, 25, …, `false`, `true`, 10 s | The mail server by which errors are sent, see [Watching the servers](#watching-the-servers). Without a host nothing is sent. |
+| `Smp:Mail:From`, `FromName`, `To` | empty | The sender and the receivers of these e-mails. |
 | `Smp:Appearance:ApplicationName`, `DirectoryName`, `TestVersion` | `Xena.Smp`, `Peppol Directory`, `false` | The names on all pages, and whether they say that this is a test system. |
 | `Smp:Appearance:LogoPath` or `LogoUrl` | empty | The logo: an image file of the server, or an `https` URL. |
 | `Smp:Appearance:ImprintText`, `ImprintUrl`, `ImprintInNewTab` | empty | The imprint at the end of all pages, where it leads to (`https`, `http` or `mailto:`), and whether in a new tab. |
@@ -286,6 +291,12 @@ It is a part of the server, not an application of its own: `dotnet build`, `dotn
 *   A record that someone else has changed meanwhile (all but transport profiles and the system message, where the last change counts) is not overwritten: the page says so and can load it again.
 *   The days of the validity of an endpoint are those of `Smp:TimeZone`, and it ends at the start of its last day, as in phoss-SMP. A time set by the REST API stays as long as its day is not changed.
 
+### Watching the servers
+
+*   **Log levels** can change while the servers run, on the page of that name. All nodes follow within a minute, and it stays so after a restart until it is removed there.
+*   **Errors by e-mail.** With `Smp:Mail` a node sends what it logs as an error to the addresses in `To`. What comes within a short time comes in one e-mail. The page "E-mails" has a test and those that could not be sent.
+*   **Statistics** are those of the node that answers, since its start: requests, calls of other servers, and the repeated tasks. For all nodes and over time there is [OpenTelemetry](#opentelemetry).
+
 ### The API of the administration
 
 The web application uses a JSON API below `/api`, in the same process as the public API. For programs there is the REST API above with its API tokens; this one is for a browser and may change with the web application.
@@ -295,7 +306,7 @@ The web application uses a JSON API below `/api`, in the same process as the pub
 | `POST /api/session` (`userName`, `password`), `POST /api/session/two-factor` (`code`), `GET`, `DELETE /api/session` | anyone; the user |
 | `GET /api/application` (its name, logo and imprint) | anyone |
 | `GET`, `PUT /api/system-message` | anyone reads it; administrators |
-| `PUT /api/account/password`, `/api/account/two-factor` (set up, confirm, recovery codes, disable) | the user, for the own account |
+| `PUT /api/account/password`, `/api/account/two-factor` (set up, confirm, recovery codes, disable), `/api/account/help` (open or closed) | the user, for the own account |
 | `GET`, `PUT /api/settings` | users with the role "Config" |
 | `GET`, `POST /api/service-groups`, `/api/endpoints`, `/api/redirects`, `/api/business-cards` (lists: `search`, `skip`, `take`) | users with the role "Config" |
 | `GET`, `PUT`, `DELETE /api/service-group?id=`, `/api/endpoint?serviceGroupId=&documentTypeId=&processId=&endpointId=`, `/api/redirect?serviceGroupId=&documentTypeId=`, `/api/business-card?serviceGroupId=`; `DELETE /api/endpoints?serviceGroupId=&documentTypeId=&processId=` (all of a process or document type) | users with the role "Config" |
@@ -314,9 +325,12 @@ The web application uses a JSON API below `/api`, in the same process as the pub
 | `GET`, `POST /api/bulk-changes/{url, technicalcontacturl, servicevalidity, certificate, owner}`, `GET /api/bulk-changes/{kind}/value?key=` (in the background; the result is a job) | administrators |
 | `GET /api/audit`, `GET /api/jobs`, `/api/jobs/running`, `GET`, `DELETE /api/jobs/{id}` | administrators |
 | `GET /api/problems`, `/api/configuration` (without the secrets), `/api/certificates`; `POST /api/certificates/reload` | administrators |
+| `POST`, `DELETE /api/service-group/sml?id=` (registers the participant in the SML or removes it; the service group stays) | users with the role "Config" |
+| `GET /api/logins`, `DELETE /api/logins/{id}`; `GET`, `PUT /api/log-levels`; `GET /api/statistics`, `/api/database`, `/api/system-information` | administrators |
+| `GET /api/mails` (those that could not be sent), `POST /api/mails/test`, `/api/mails/{id}/send`, `DELETE /api/mails/{id}`; `POST /api/tools/http`, `/api/tools/ports` | administrators |
 | `GET /api/identifier-names/{document-types, processes}`; `POST /api/identifier-names/reload` | users with the role "Config"; administrators |
 
-*   **Logins.** Users with the role "Config" may log in; the user groups "Administrators" and "Config user" give it. With two-factor authentication the password is followed by the code of the authenticator app or by a recovery code. The login is a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) that is valid on every node. Each call reads the user again, so a new password, a disabled user or a lost role counts at once on all nodes. A logout ends the logins of the user in all browsers. Only `GET /api/session` extends a login: the web application calls it while it is used, but not at the same time as a change of the password or the two-factor login.
+*   **Logins.** Users with the role "Config" may log in; the user groups "Administrators" and "Config user" give it. With two-factor authentication the password is followed by the code of the authenticator app or by a recovery code. The login is a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) that is valid on every node. Each call reads the user again, so a new password, a disabled user or a lost role counts at once on all nodes. A logout ends this login alone, a new password all others of the user. Administrators see all logins and can end each. Only `GET /api/session` extends a login: the web application calls it while it is used, but not at the same time as a change of the password or the two-factor login.
 *   **Guessing.** After 5 wrong passwords or codes a user is locked out for 5 minutes. A client address is limited too, per node; behind a reverse proxy its address comes from `X-Forwarded-For` (or `Forwarded`), which is believed only from the same machine and from `Smp:TrustedProxies`. The proxy must set or append this header itself, as it does with the protocol: what a client wrote alone must not reach the server. If the proxy is not listed, all users share its limit.
 *   **Calls from other sites.** Every call that changes something needs the header `X-Xena-Smp` with any value, which a page of another site can not send.
 *   **Errors** are `{"status": 409, "errors": [{"code": "DuplicateUserName", "message": "..."}]}`. An error of a form has a `field` too, such as `entities[0].names[1].name`, and all of them are told at once. A change of a record needs the `version` that was read with it; when someone else has changed it since, the answer is 409 `Outdated`.

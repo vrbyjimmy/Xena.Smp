@@ -33,7 +33,8 @@ function show(card: BusinessCard) {
 async function load() {
   options.value = await loadFormOptions()
   if (isNew) {
-    set({ serviceGroupId: id, entities: [newEntity()] })
+    const copied = route.query.copyOf ? await get<BusinessCard>('/business-card', { serviceGroupId: String(route.query.copyOf) }) : undefined
+    set({ serviceGroupId: id, entities: copied?.entities.map((e) => ({ ...e, id: null })) ?? [newEntity()] })
   } else {
     show(await get<BusinessCard>('/business-card', { serviceGroupId: id }))
   }
@@ -77,6 +78,7 @@ async function remove() {
       <template v-if="!isNew">
         <RouterLink class="button" :to="serviceGroupLink(id)">Service group</RouterLink>
         <button v-if="options?.directoryEnabled" type="button" :disabled="isSending || isChanged" @click="send">Send to the {{ application.directoryName }}</button>
+        <RouterLink class="button" :to="{ name: 'new-business-card', query: { copyOf: id } }">Copy</RouterLink>
         <button type="button" class="danger" @click="remove">Delete</button>
       </template>
       <button type="button" @click="model.entities.push(newEntity())">Add a business entity</button>

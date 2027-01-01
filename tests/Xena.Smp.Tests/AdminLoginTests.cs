@@ -328,6 +328,25 @@ public sealed class AdminLoginTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task Help_IsOpenAsTheUserOrTheSettingsSay()
+    {
+        var browser = Browser();
+        await browser.LoginAsync(AdminName);
+        async Task<bool> IsOpenAsync() => (bool)(await browser.GetAsync("/api/session"))["user"]!["helpExpanded"]!;
+        Assert.IsFalse(await IsOpenAsync());
+        var settings = (await browser.GetAsync("/api/settings")).AsObject();
+        settings["extendedHelpEnabled"] = true;
+        await browser.CallAsync(HttpMethod.Put, "/api/settings", settings);
+        Assert.IsTrue(await IsOpenAsync());
+
+        // what the user has chosen counts more
+        await browser.CallAsync(HttpMethod.Put, "/api/account/help", new { expanded = true }, HttpStatusCode.NoContent);
+        await browser.CallAsync(HttpMethod.Put, "/api/account/help", new { expanded = false }, HttpStatusCode.NoContent);
+        Assert.IsFalse(await IsOpenAsync());
+        await Browser().RefusedAsync(HttpStatusCode.Unauthorized, "NotLoggedIn", HttpMethod.Put, "/api/account/help", new { expanded = true });
+    }
+
+    [TestMethod]
     public async Task TwoFactor_RecoveryCode_WorksOnce()
     {
         var browser = Browser();
