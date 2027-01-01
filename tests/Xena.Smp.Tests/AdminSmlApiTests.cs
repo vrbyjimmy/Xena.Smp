@@ -2,12 +2,15 @@ using System.IO.Compression;
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xena.Smp.Data;
 using Xena.Smp.Data.Entities;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Data.Security;
+using Xena.Smp.Domain;
 using Xena.Smp.Identifiers;
+using Xena.Smp.Server.Rest;
 using Xena.Smp.Sml;
 
 namespace Xena.Smp.Tests;
@@ -203,10 +206,10 @@ public sealed class AdminSmlApiTests : PeppolNetworkTestBase
         await using (await SmpClusterLock.TryAcquireAsync(contexts, SmpClusterLock.DirectoryPush))
         await using (await SmpClusterLock.TryAcquireAsync(contexts, SmpClusterLock.ParticipantMigration(Participant)))
         {
-            Assert.AreEqual("""{"sml":false,"directoryPush":true,"import":false}""", (await admin.GetAsync("/api/jobs/running")).ToJsonString());
+            Assert.AreEqual("""{"sml":false,"directoryPush":true,"import":false,"export":false,"bulkChange":false}""", (await admin.GetAsync("/api/jobs/running")).ToJsonString());
         }
 
-        Assert.AreEqual("""{"sml":false,"directoryPush":false,"import":false}""", (await admin.GetAsync("/api/jobs/running")).ToJsonString());
+        Assert.AreEqual("""{"sml":false,"directoryPush":false,"import":false,"export":false,"bulkChange":false}""", (await admin.GetAsync("/api/jobs/running")).ToJsonString());
     }
 
     // ---- migrations
@@ -328,35 +331,46 @@ public sealed class AdminSmlApiTests : PeppolNetworkTestBase
         var admin = await LogInAsync(AdminName);
         var user = await LogInAsync(UserName);
         var escaped = Uri.EscapeDataString(Id);
-        string? file = null;
-        foreach (var (client, path, count) in new[]
+        foreach (var (client, path, count) in new[] { (user, "own", 1), (user, "service-group?id=" + escaped, 1), (admin, "own", 0) })
         {
-            (user, "own", 1), (user, "service-group?id=" + escaped, 1), (admin, "own", 0), (admin, "all", 1), (admin, "owner?ownerId=" + UserId, 1), (admin, "outbound-migrations", 0),
-        })
-        {
-            using var response = await client.SendAsync(HttpMethod.Get, "/api/export/" + path);
-            await AssertStatusAsync(HttpStatusCode.OK, response);
-            StringAssert.Matches(response.Content.Headers.ContentDisposition!.FileName, new("^\"?smp-data-[0-9]{8}-[0-9]{6}[.]xml\"?$"));
-            var text = await response.Content.ReadAsStringAsync();
-            Assert.AreEqual(count, System.Xml.Linq.XDocument.Parse(text).Root!.Elements("servicegroup").Count(), path);
-            file = count == 1 ? text : file;
+            await AssertExportAsync(client, "/api/export/" + path, count);
         }
 
-        await user.CallAsync(HttpMethod.Get, "/api/export/all", expected: HttpStatusCode.Forbidden);
+        string? file = null;
+        foreach (var (what, ownerId, count) in new[] { ("outboundMigrations", null, 0), ("owner", AdminId, 0), ("owner", UserId, 1), ("all", (string?)null, 1) })
+        {
+            var id = (string)(await admin.CallAsync(HttpMethod.Post, "/api/exports", new { what, ownerId, includeBusinessCards = true }, HttpStatusCode.Accepted))["jobId"]!;
+            await WaitAsync(admin, "export");
+            file = await AssertExportAsync(admin, $"/api/exports/{id}/file", count);
+            var job = await admin.GetAsync("/api/jobs/" + id);
+            Assert.IsTrue((bool)job["success"]!);
+            StringAssert.Contains((string)job["result"]!, "Service groups: " + count);
+        }
+
+        Assert.AreEqual(4, (int)(await admin.GetAsync("/api/exports"))["totalCount"]!);
+        await admin.CallAsync(HttpMethod.Get, "/api/exports/x/file", expected: HttpStatusCode.NotFound);
+        await admin.CallAsync(HttpMethod.Post, "/api/exports", new { what = "owner", ownerId = "nobody", includeBusinessCards = true }, HttpStatusCode.BadRequest);
+        await admin.CallAsync(HttpMethod.Post, "/api/exports", new { what = "owner", ownerId = (string?)null, includeBusinessCards = true }, HttpStatusCode.BadRequest);
         using (var response = await admin.SendAsync(HttpMethod.Get, "/api/export/service-group?id=a%3A%3Ab"))
         {
             await AssertStatusAsync(HttpStatusCode.NotFound, response);
             Assert.IsNull(response.Content.Headers.ContentDisposition);
         }
 
-        await user.CallAsync(HttpMethod.Post, "/api/import?ownerId=" + UserId, file, HttpStatusCode.Forbidden);
         await Host.Get<ServiceGroupManager>().DeleteAsync(Participant, false);
-        var report = await admin.CallAsync(HttpMethod.Post, $"/api/import?ownerId={AdminId}&dry-run=true", file);
-        Assert.IsTrue(report["actions"]!.AsArray().Count > 0);
+        var (report, success) = await ImportAsync(admin, $"ownerId={AdminId}&dry-run=true", file!);
+        Assert.IsTrue(success);
+        Assert.IsTrue((bool)report["settings"]!["dryRun"]!);
+        Assert.IsTrue(report["actions"]!.AsArray().Any(a => (string?)a!["participantID"] == Id));
         Assert.IsFalse(await ExistsAsync());
-        await admin.CallAsync(HttpMethod.Post, "/api/import?ownerId=" + AdminId, file);
+        (_, success) = await ImportAsync(admin, "ownerId=" + AdminId, file!);
+        Assert.IsTrue(success);
         Assert.AreEqual(UserId, (await Host.Get<ServiceGroupManager>().GetAsync(Participant))!.OwnerId);
+        (report, success) = await ImportAsync(admin, "ownerId=" + AdminId, "<smp-data version=\"1.0\"><servicegroup/></smp-data>");
+        Assert.IsFalse(success);
+        Assert.IsTrue(report["actions"]!.AsArray().Any(a => (string?)a!["level"] == "error"));
         await admin.RefusedAsync(HttpStatusCode.BadRequest, "BadRequest", HttpMethod.Post, "/api/import?ownerId=" + AdminId, "<x/>");
+        await admin.CallAsync(HttpMethod.Get, "/api/import/x", expected: HttpStatusCode.NotFound);
     }
 
     /// <summary>The file may be larger than the other calls.</summary>
@@ -364,8 +378,129 @@ public sealed class AdminSmlApiTests : PeppolNetworkTestBase
     public async Task Import_MayBeLargerThanOtherCalls()
     {
         var admin = await LogInAsync(AdminName);
-        var file = $"<smp-data version=\"1.0\"><!--{new string('x', 3 * 1024 * 1024)}--></smp-data>";
-        await admin.CallAsync(HttpMethod.Post, $"/api/import?ownerId={AdminId}&dry-run=true", file);
+        await ImportAsync(admin, $"ownerId={AdminId}&dry-run=true", $"<smp-data version=\"1.0\"><!--{new string('x', 3 * 1024 * 1024)}--></smp-data>");
+    }
+
+    /// <summary>The files of old exports are deleted when another one starts; other jobs stay.</summary>
+    [TestMethod]
+    public async Task Export_DeletesOldFiles()
+    {
+        var jobs = Host.Get<LongRunningJobManager>();
+        foreach (var (id, type) in new[] { ("old", SmpExchangeApi.ExportJobType), ("other", SmpExchangeApi.ImportJobType) })
+        {
+            await jobs.AddAsync(new SmpJobResult(id, type, "x", DateTimeOffset.UtcNow.AddDays(-31), DateTimeOffset.UtcNow.AddDays(-31), true, AdminId, "text", "x"));
+        }
+
+        var admin = await LogInAsync(AdminName);
+        await admin.CallAsync(HttpMethod.Post, "/api/exports", new { what = "all", ownerId = (string?)null, includeBusinessCards = false }, HttpStatusCode.Accepted);
+        await WaitAsync(admin, "export");
+        Assert.IsNull(await jobs.GetAsync("old"));
+        Assert.IsNotNull(await jobs.GetAsync("other"));
+    }
+
+    /// <summary>The lock is of the cluster: a second export waits for its turn.</summary>
+    [TestMethod]
+    public async Task Jobs_RunOneAtATime()
+    {
+        var admin = await LogInAsync(AdminName);
+        await using (await SmpClusterLock.TryAcquireAsync(Host.Get<IDbContextFactory<SmpDbContext>>(), SmpClusterLock.ServiceGroupExport))
+        {
+            Assert.IsTrue((bool)(await admin.GetAsync("/api/jobs/running"))["export"]!);
+            await admin.CallAsync(HttpMethod.Post, "/api/exports", new { what = "all", ownerId = (string?)null, includeBusinessCards = false }, HttpStatusCode.ServiceUnavailable);
+        }
+    }
+
+    // ---- bulk changes
+
+    [TestMethod]
+    public async Task BulkChange_ListsAndReplacesValues()
+    {
+        await Host.Get<ServiceGroupManager>().CreateAsync(UserId, Participant, null, null, false);
+        var information = Host.Get<ServiceInformationManager>();
+        await information.MergeAsync(new SmpServiceInformation(
+            Participant, Invoice, [new SmpProcess(Billing, [new SmpEndpoint(SmpEndpoint.CreateUniqueId(), "peppol-transport-as4-v2_0", "https://old.example.org/as4", Certificate)])]));
+        var admin = await LogInAsync(AdminName);
+
+        var row = (await admin.GetAsync("/api/bulk-changes/url")).AsArray().Single()!;
+        Assert.AreEqual("https://old.example.org/as4", (string?)row["key"]);
+        Assert.AreEqual(1, (int)row["endpointCount"]!);
+        var detail = await admin.GetAsync("/api/bulk-changes/url/value?key=" + Uri.EscapeDataString((string)row["key"]!));
+        CollectionAssert.AreEqual(new[] { Id }, detail["serviceGroupIds"]!.AsArray().Select(n => (string)n!).ToArray());
+        var job = await ChangeAsync("url", new { oldURL = (string)detail["text"]!, newURL = "https://new.example.org/as4", serviceGroupID = Id });
+        Assert.IsTrue((bool)job["success"]!);
+        StringAssert.StartsWith((string)job["result"]!, "1 endpoint was changed");
+        Assert.AreEqual("https://new.example.org/as4", (string?)(await admin.GetAsync("/api/bulk-changes/url")).AsArray().Single()!["key"]);
+        await admin.CallAsync(HttpMethod.Get, "/api/bulk-changes/url/value?key=" + Uri.EscapeDataString((string)row["key"]!), expected: HttpStatusCode.NotFound);
+
+        // a certificate is found by its hash, and its text is what the change takes
+        row = (await admin.GetAsync("/api/bulk-changes/certificate")).AsArray().Single()!;
+        Assert.IsTrue((bool)row["certificate"]!["isValid"]!);
+        Assert.AreEqual(64, ((string)row["key"]!).Length);
+        var old = (string)(await admin.GetAsync("/api/bulk-changes/certificate/value?key=" + row["key"]))["text"]!;
+        job = await ChangeAsync("certificate", new { oldCertificate = old, newCertificate = TestKeys.Ec.ExportCertificatePem() });
+        StringAssert.Contains((string)job["result"]!, "CN=Xena SMP Test EC");
+        StringAssert.Contains((string?)(await admin.GetAsync("/api/bulk-changes/certificate")).AsArray().Single()!["name"], "CN=Xena SMP Test EC");
+
+        row = (await admin.GetAsync("/api/bulk-changes/servicevalidity")).AsArray().Single()!;
+        job = await ChangeAsync("servicevalidity", new { documentTypeID = (string)row["key"]!, serviceExpirationDate = "2030-01-31" });
+        StringAssert.Contains((string)job["result"]!, "Valid to: 2030-01-31");
+        Assert.IsNotNull((await information.GetAllOfServiceGroupAsync(Participant))[0].Processes[0].Endpoints[0].ServiceExpiration);
+
+        await admin.RefusedAsync(HttpStatusCode.BadRequest, "BadRequest", HttpMethod.Post, "/api/bulk-changes/url", new { oldURL = "https://a.example.org", newURL = "x" });
+        await admin.CallAsync(HttpMethod.Get, "/api/bulk-changes/nothing", expected: HttpStatusCode.NotFound);
+
+        async Task<JsonNode> ChangeAsync(string kind, object body)
+        {
+            var id = (string)(await admin.CallAsync(HttpMethod.Post, "/api/bulk-changes/" + kind, body, HttpStatusCode.Accepted))["jobId"]!;
+            await WaitAsync(admin, "bulkChange");
+            return await admin.GetAsync("/api/jobs/" + id);
+        }
+    }
+
+    [TestMethod]
+    public async Task BulkChange_Owner()
+    {
+        var serviceGroups = Host.Get<ServiceGroupManager>();
+        var second = new ParticipantIdentifier(Participant.Scheme, "9915:second");
+        var third = new ParticipantIdentifier(Participant.Scheme, "9915:third");
+        await serviceGroups.CreateAsync(UserId, Participant, "<a xmlns=\"urn:x\"/>", null, false);
+        await serviceGroups.CreateAsync(UserId, second, null, null, false);
+        await serviceGroups.CreateAsync(AdminId, third, null, null, false);
+        var admin = await LogInAsync(AdminName);
+        var rows = (await admin.GetAsync("/api/bulk-changes/owner")).AsArray();
+        Assert.AreEqual(2, (int)rows.Single(r => (string?)r!["name"] == UserName)!["serviceGroupCount"]!);
+
+        foreach (object body in new object[] { new { oldOwnerID = UserId }, new { oldOwnerID = UserId, newOwnerID = UserId }, new { oldOwnerID = UserId, newOwnerID = "x" }, new { oldOwnerID = UserId, newOwnerID = AdminId, serviceGroupIDs = Array.Empty<string>() } })
+        {
+            await admin.CallAsync(HttpMethod.Post, "/api/bulk-changes/owner", body, HttpStatusCode.BadRequest);
+        }
+
+        // one of another owner is left out
+        await admin.CallAsync(HttpMethod.Post, "/api/bulk-changes/owner", new { oldOwnerID = UserId, newOwnerID = AdminId, serviceGroupIDs = new[] { Id, third.UriEncoded } }, HttpStatusCode.Accepted);
+        await WaitAsync(admin, "bulkChange");
+        var changed = (await serviceGroups.GetAsync(Participant))!;
+        Assert.AreEqual(AdminId, changed.OwnerId);
+        StringAssert.Contains(changed.Extensions.ToJsonString(), "urn:x");
+        Assert.AreEqual(UserId, (await serviceGroups.GetAsync(second))!.OwnerId);
+        Assert.AreEqual(1, await serviceGroups.ChangeOwnerAsync(UserId, AdminId, null));
+        Assert.AreEqual(3, await serviceGroups.GetCountOfOwnerAsync(AdminId));
+    }
+
+    private static async Task<string> AssertExportAsync(AdminApiClient client, string path, int count)
+    {
+        using var response = await client.SendAsync(HttpMethod.Get, path);
+        await AssertStatusAsync(HttpStatusCode.OK, response);
+        StringAssert.Matches(response.Content.Headers.ContentDisposition!.FileName, new("^\"?smp-data-[0-9]{8}-[0-9]{6}[.]xml\"?$"));
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.AreEqual(count, System.Xml.Linq.XDocument.Parse(text).Root!.Elements("servicegroup").Count(), path);
+        return text;
+    }
+
+    private static async Task<(JsonNode Report, bool Success)> ImportAsync(AdminApiClient admin, string query, string file)
+    {
+        var id = (string)(await admin.CallAsync(HttpMethod.Post, "/api/import?" + query, file, HttpStatusCode.Accepted))["jobId"]!;
+        await WaitAsync(admin, "import");
+        return (await admin.GetAsync("/api/import/" + id), (bool)(await admin.GetAsync("/api/jobs/" + id))["success"]!);
     }
 
     private static JsonObject NewSml() => new()
@@ -378,9 +513,9 @@ public sealed class AdminSmlApiTests : PeppolNetworkTestBase
         ["clientCertificateRequired"] = true,
     };
 
-    private static async Task WaitAsync(AdminApiClient admin)
+    private static async Task WaitAsync(AdminApiClient admin, string job = "sml")
     {
-        while ((bool)(await admin.GetAsync("/api/jobs/running"))["sml"]!)
+        while ((bool)(await admin.GetAsync("/api/jobs/running"))[job]!)
         {
             await Task.Delay(50);
         }

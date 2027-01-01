@@ -5,11 +5,14 @@ import AccountView from './views/AccountView.vue'
 import AdministrationView from './views/AdministrationView.vue'
 import ApiTokenListView from './views/ApiTokenListView.vue'
 import AuditView from './views/AuditView.vue'
+import BulkChangeListView from './views/BulkChangeListView.vue'
+import BulkChangeView from './views/BulkChangeView.vue'
 import BusinessCardListView from './views/BusinessCardListView.vue'
 import BusinessCardView from './views/BusinessCardView.vue'
 import EndpointListView from './views/EndpointListView.vue'
 import EndpointView from './views/EndpointView.vue'
 import ExchangeView from './views/ExchangeView.vue'
+import ExportListView from './views/ExportListView.vue'
 import HomeView from './views/HomeView.vue'
 import InboundMigrationView from './views/InboundMigrationView.vue'
 import JobListView from './views/JobListView.vue'
@@ -78,7 +81,10 @@ export const routes: RouteRecordRaw[] = [
   { path: '/migrations', name: 'migrations', component: MigrationListView, meta: { title: 'Participant migrations', menu: 'administration', isList: true } },
   { path: '/migrations/outbound', name: 'new-outbound-migration', component: OutboundMigrationView, meta: { title: 'Give a participant away', menu: 'administration' } },
   { path: '/migrations/inbound', name: 'new-inbound-migration', component: InboundMigrationView, meta: { title: 'Take a participant over', menu: 'administration' } },
+  { path: '/bulk-changes', name: 'bulk-changes', component: BulkChangeListView, meta: { title: 'Bulk changes', menu: 'administration', isList: true } },
+  { path: '/bulk-changes/edit', name: 'bulk-change', component: BulkChangeView, meta: { title: 'Bulk change', menu: 'administration' } },
   { path: '/exchange', name: 'exchange', component: ExchangeView, meta: { title: 'Export and import', menu: 'administration' } },
+  { path: '/exports', name: 'exports', component: ExportListView, meta: { title: 'Files of exports', menu: 'administration', isList: true } },
   { path: '/sml-registration', name: 'sml-registration', component: SmlRegistrationView, meta: { title: 'SML registration', menu: 'administration' } },
   { path: '/sml-certificate', name: 'sml-certificate', component: SmlCertificateView, meta: { title: 'SML certificate', menu: 'administration' } },
   { path: '/sml-comparisons', name: 'sml-comparisons', component: SmlComparisonListView, meta: { title: 'SML comparison', menu: 'administration', isList: true } },

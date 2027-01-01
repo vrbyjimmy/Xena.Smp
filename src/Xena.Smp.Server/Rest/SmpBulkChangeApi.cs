@@ -30,7 +30,8 @@ public sealed partial class SmpBulkChangeApi(
     SmpServiceGroupApi serviceGroupApi,
     ServiceGroupManager serviceGroups,
     IDbContextFactory<SmpDbContext> contextFactory,
-    SmpBackgroundWork backgroundWork,
+    SmpJobRunner jobs,
+    UserDirectory users,
     ILogger<SmpBulkChangeApi> logger)
 {
     /// <summary>The query parameter that waits for the result.</summary>
@@ -38,6 +39,12 @@ public sealed partial class SmpBulkChangeApi(
 
     /// <summary>The kinds of bulk change (the path segment after <c>/endpoints/</c>).</summary>
     public static readonly IReadOnlySet<string> Kinds = new HashSet<string>(StringComparer.Ordinal) { "url", "technicalcontacturl", "servicevalidity", "certificate" };
+
+    /// <summary>The bulk change of the owner of service groups, which only the administration has.</summary>
+    public const string OwnerKind = "owner";
+
+    /// <summary>The start of the types of the jobs; the kind follows.</summary>
+    public const string JobTypePrefix = "bulk-change-";
 
     /// <summary>Runs a bulk change of the kind with the JSON body; writes the response.</summary>
     public async Task ExecuteAsync(HttpContext context, string kind, JsonObject body, SmpApiUser user)
@@ -52,53 +59,87 @@ public sealed partial class SmpBulkChangeApi(
         }
 
         var ct = context.RequestAborted;
-        var (lockKey, description, change) = kind switch
+        if (!SmpRestIo.GetBoolParameter(context, ParamWait, false))
         {
-            "url" => await PrepareUrlAsync(body, ct),
-            "technicalcontacturl" => await PrepareTechnicalContactUrlAsync(body, ct),
-            "servicevalidity" => await PrepareServiceValidityAsync(body, ct),
-            _ => PrepareCertificate(body),
-        };
-
-        // before the lock: an invalid value throws, and the lock would stay
-        var wait = SmpRestIo.GetBoolParameter(context, ParamWait, false);
-        var clusterLock = await SmpClusterLock.TryAcquireAsync(contextFactory, lockKey, ct)
-            ?? throw new SmpServiceUnavailableException($"Another bulk change of the {description} is already running. Please try again later");
-        if (wait)
-        {
-            int changed;
-            await using (clusterLock)
-            {
-                changed = await SmpTelemetry.TraceAsync("smp.bulk-change " + kind, () => change(ct));
-            }
-
-            await SmpRestIo.WriteJsonAsync(context, new JsonObject { ["status"] = "completed", ["endpointsChanged"] = changed });
+            await StartAsync(kind, body, user.Id, ct);
+            await SmpRestIo.WriteJsonAsync(context, new JsonObject { ["status"] = "accepted" }, StatusCodes.Status202Accepted);
             return;
         }
 
-        backgroundWork.Run(
-            async stopping =>
-            {
-                // the request and its user are gone by the time of the audit
-                SmpHttpCurrentUserProvider.SetBackgroundUser(user.Id);
+        var change = await PrepareAsync(kind, body, ct);
+        int changed;
+        await using (await SmpClusterLock.TryAcquireAsync(contextFactory, change.LockKey, ct) ?? throw new SmpServiceUnavailableException(change.BusyMessage))
+        {
+            changed = await SmpTelemetry.TraceAsync("smp." + JobTypePrefix + kind, () => change.Run(ct));
+        }
 
-                // nothing observes this task: every failure, of the release of the lock too, is logged
-                try
-                {
-                    await using (clusterLock)
-                    {
-                        var changed = await SmpTelemetry.TraceAsync("smp.bulk-change " + kind, () => change(stopping));
-                        LogFinished(description, changed);
-                    }
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    LogFailed(ex, description);
-                }
-            });
-        LogStarted(description);
-        await SmpRestIo.WriteJsonAsync(context, new JsonObject { ["status"] = "accepted" }, StatusCodes.Status202Accepted);
+        await SmpRestIo.WriteJsonAsync(context, new JsonObject { ["status"] = "completed", ["endpointsChanged"] = changed });
     }
+
+    /// <summary>Starts a bulk change in the background, for an administrator. Returns the ID its result will have.</summary>
+    /// <exception cref="SmpBadRequestException">A value is missing or invalid.</exception>
+    /// <exception cref="SmpServiceUnavailableException">Another one of the kind is running.</exception>
+    public async Task<string> StartAsync(string kind, JsonObject body, string userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        var change = await PrepareAsync(kind, body, cancellationToken);
+        var what = kind == OwnerKind ? "service group" : "endpoint";
+        var job = new SmpJob(JobTypePrefix + kind, $"Bulk change of the {change.Description}", change.LockKey, change.BusyMessage, 0, async ct =>
+        {
+            var changed = await change.Run(ct);
+            LogFinished(change.Description, changed);
+            return SmpJobOutcome.Text(true, $"{changed} {what}{(changed == 1 ? " was" : "s were")} changed{change.Details}");
+        });
+        var id = await jobs.StartAsync(job, userId, cancellationToken);
+        LogStarted(change.Description);
+        return id;
+    }
+
+    private async Task<Change> PrepareAsync(string kind, JsonObject body, CancellationToken cancellationToken) => kind switch
+    {
+        "url" => await PrepareUrlAsync(body, cancellationToken),
+        "technicalcontacturl" => await PrepareTechnicalContactUrlAsync(body, cancellationToken),
+        "servicevalidity" => await PrepareServiceValidityAsync(body, cancellationToken),
+        "certificate" => PrepareCertificate(body),
+        OwnerKind => await PrepareOwnerAsync(body, cancellationToken),
+        _ => throw new SmpBadRequestException($"There is no bulk change '{kind}'"),
+    };
+
+    private async Task<Change> PrepareOwnerAsync(JsonObject body, CancellationToken cancellationToken)
+    {
+        var oldOwner = SmpRestIo.GetString(body, "oldOwnerID") ?? throw new SmpBadRequestException("The old owner is missing");
+        var newOwner = SmpRestIo.GetString(body, "newOwnerID") ?? throw new SmpBadRequestException("A new owner must be selected");
+        if (newOwner == oldOwner)
+        {
+            throw new SmpBadRequestException("The new owner is identical to the old owner");
+        }
+
+        var newName = (await users.GetAsync(newOwner, cancellationToken))?.User.UserName ?? throw new SmpBadRequestException("The selected new owner does not exist");
+
+        // may be deleted
+        var oldName = (await users.GetNamesAsync([oldOwner], cancellationToken)).GetValueOrDefault(oldOwner, oldOwner);
+
+        // left out = all of the old owner
+        List<string>? ids = null;
+        if (body.ContainsKey("serviceGroupIDs"))
+        {
+            ids = body["serviceGroupIDs"] is JsonArray array && array.All(n => n is JsonValue v && v.TryGetValue<string>(out _))
+                ? [.. array.Select(n => n!.GetValue<string>())]
+                : throw new SmpBadRequestException("The service groups must be a list of IDs");
+            if (ids.Count == 0)
+            {
+                throw new SmpBadRequestException("At least one service group must be selected");
+            }
+        }
+
+        return new Change(
+            SmpClusterLock.ServiceGroupOwnerBulkChange, "service group owner", Describe(oldName, newName), ct => serviceGroups.ChangeOwnerAsync(oldOwner, newOwner, ids, ct));
+    }
+
+    private static string Describe(string from, string to) => $"{Environment.NewLine}From: {from}{Environment.NewLine}To: {to}";
+
+    private static string Describe(ParticipantIdentifier? participantId)
+        => participantId is null ? string.Empty : $"{Environment.NewLine}Only the service group {participantId.UriEncoded}";
 
     private async Task<ParticipantIdentifier?> GetServiceGroupAsync(JsonObject body, CancellationToken cancellationToken)
     {
@@ -116,7 +157,7 @@ public sealed partial class SmpBulkChangeApi(
         return await serviceGroups.ContainsAsync(id, cancellationToken) ? id : throw new SmpNotFoundException($"The service group '{text}' does not exist");
     }
 
-    private async Task<(long, string, Func<CancellationToken, Task<int>>)> PrepareUrlAsync(JsonObject body, CancellationToken cancellationToken)
+    private async Task<Change> PrepareUrlAsync(JsonObject body, CancellationToken cancellationToken)
     {
         var oldUrl = SmpRestIo.GetString(body, "oldURL") ?? throw new SmpBadRequestException("Field 'oldURL' is required");
         if (!IsValidUrl(oldUrl))
@@ -137,10 +178,10 @@ public sealed partial class SmpBulkChangeApi(
         }
 
         var participantId = await GetServiceGroupAsync(body, cancellationToken);
-        return (SmpClusterLock.EndpointUrlBulkChange, "endpoint URL", ct => serviceInformation.UpdateAllEndpointUrlsAsync(participantId, oldUrl, newUrl, ct));
+        return new Change(SmpClusterLock.EndpointUrlBulkChange, "endpoint URL", Describe(oldUrl, newUrl) + Describe(participantId), ct => serviceInformation.UpdateAllEndpointUrlsAsync(participantId, oldUrl, newUrl, ct));
     }
 
-    private async Task<(long, string, Func<CancellationToken, Task<int>>)> PrepareTechnicalContactUrlAsync(JsonObject body, CancellationToken cancellationToken)
+    private async Task<Change> PrepareTechnicalContactUrlAsync(JsonObject body, CancellationToken cancellationToken)
     {
         var oldUrl = SmpRestIo.GetString(body, "oldURL") ?? throw new SmpBadRequestException("Field 'oldURL' is required");
         var newUrl = SmpRestIo.GetString(body, "newURL") ?? throw new SmpBadRequestException("Field 'newURL' is required");
@@ -151,11 +192,11 @@ public sealed partial class SmpBulkChangeApi(
         }
 
         var participantId = await GetServiceGroupAsync(body, cancellationToken);
-        return (SmpClusterLock.EndpointTechnicalContactUrlBulkChange, "endpoint technical contact URL",
+        return new Change(SmpClusterLock.EndpointTechnicalContactUrlBulkChange, "endpoint technical contact URL", Describe(oldUrl, newUrl) + Describe(participantId),
             ct => serviceInformation.UpdateAllEndpointTechnicalContactUrlsAsync(participantId, oldUrl, newUrl, ct));
     }
 
-    private async Task<(long, string, Func<CancellationToken, Task<int>>)> PrepareServiceValidityAsync(JsonObject body, CancellationToken cancellationToken)
+    private async Task<Change> PrepareServiceValidityAsync(JsonObject body, CancellationToken cancellationToken)
     {
         var documentTypeText = SmpRestIo.GetString(body, "documentTypeID") ?? throw new SmpBadRequestException("Field 'documentTypeID' is required");
         var documentTypeId = serviceGroupApi.Identifiers.ParseDocumentTypeIdentifier(documentTypeText)
@@ -175,11 +216,14 @@ public sealed partial class SmpBulkChangeApi(
             throw new SmpBadRequestException("'serviceActivationDate' must not be after 'serviceExpirationDate'");
         }
 
-        return (SmpClusterLock.EndpointServiceValidityBulkChange, "endpoint service validity",
+        var details = $"{Environment.NewLine}Document type: {documentTypeId.UriEncoded}"
+            + (changeActivation ? $"{Environment.NewLine}Valid from: {SmpRestIo.GetString(body, "serviceActivationDate") ?? "unlimited"}" : string.Empty)
+            + (changeExpiration ? $"{Environment.NewLine}Valid to: {SmpRestIo.GetString(body, "serviceExpirationDate") ?? "unlimited"}" : string.Empty);
+        return new Change(SmpClusterLock.EndpointServiceValidityBulkChange, "endpoint service validity", details + Describe(participantId),
             ct => serviceInformation.UpdateAllEndpointValidityAsync(documentTypeId, participantId, changeActivation, activation, changeExpiration, expiration, ct));
     }
 
-    private (long, string, Func<CancellationToken, Task<int>>) PrepareCertificate(JsonObject body)
+    private Change PrepareCertificate(JsonObject body)
     {
         if (body.ContainsKey("serviceGroupID"))
         {
@@ -203,7 +247,7 @@ public sealed partial class SmpBulkChangeApi(
             throw new SmpBadRequestException("The new certificate is identical to the old certificate");
         }
 
-        return (SmpClusterLock.EndpointCertificateBulkChange, "endpoint certificate",
+        return new Change(SmpClusterLock.EndpointCertificateBulkChange, "endpoint certificate", Describe(GetCertificateName(oldCertificate), GetCertificateName(newCertificate)),
             ct => serviceInformation.UpdateAllEndpointCertificatesAsync(oldCertificate, newCertificate, ct));
     }
 
@@ -267,12 +311,20 @@ public sealed partial class SmpBulkChangeApi(
             : throw new SmpBadRequestException($"Field '{field}' must be a date in the format yyyy-MM-dd but is '{text}'");
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "[REST API] Started the bulk change of the {Description} in the background")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "Started the bulk change of the {Description} in the background")]
     private partial void LogStarted(string description);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "[REST API] The bulk change of the {Description} changed {Count} endpoint(s)")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "The bulk change of the {Description} changed {Count} endpoint(s)")]
     private partial void LogFinished(string description, int count);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "[REST API] The bulk change of the {Description} failed")]
-    private partial void LogFailed(Exception exception, string description);
+    private static string GetCertificateName(string certificate)
+    {
+        using var x509 = X509CertificateLoader.LoadCertificate(Convert.FromBase64String(SmpCertificateHelper.GetNormalizedCertificate(certificate)));
+        return $"{x509.Subject}, serial number {x509.SerialNumber}";
+    }
+
+    private sealed record Change(long LockKey, string Description, string Details, Func<CancellationToken, Task<int>> Run)
+    {
+        public string BusyMessage => $"Another bulk change of the {Description} is already running. Please try again later";
+    }
 }

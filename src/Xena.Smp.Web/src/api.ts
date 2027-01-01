@@ -380,6 +380,29 @@ export interface RunningJobs {
   sml: boolean
   directoryPush: boolean
   import: boolean
+  export: boolean
+  bulkChange: boolean
+}
+
+export interface StartedJob {
+  jobId: string
+}
+
+export type BulkChangeKind = 'url' | 'technicalcontacturl' | 'servicevalidity' | 'certificate' | 'owner'
+
+/** A value that a bulk change can replace. */
+export interface BulkChangeValue {
+  key: string
+  name: string
+  certificate: Certificate | null
+  serviceGroupCount: number
+  endpointCount: number | null
+}
+
+export interface BulkChangeDetail {
+  value: BulkChangeValue
+  text: string
+  serviceGroupIds: string[]
 }
 
 export interface SmlComparison {
@@ -418,7 +441,7 @@ export type ImportLevel = 'info' | 'warning' | 'error'
 
 export interface ImportReport {
   settings: { dryRun: boolean }
-  actions: { datetime: string; level: ImportLevel; participantID?: string; message: string }[]
+  actions: { datetime: string; level: ImportLevel; participantID: string | null; message: string }[]
 }
 
 export interface Settings {
@@ -505,6 +528,8 @@ export interface ListRows {
   '/sml/comparisons': Job
   '/migrations': Migration
   '/jobs': Job
+  '/exports': Job
+  [path: `/bulk-changes/${string}`]: BulkChangeValue
   '/users': User
   '/user-groups': UserGroup
   '/api-tokens': ApiToken

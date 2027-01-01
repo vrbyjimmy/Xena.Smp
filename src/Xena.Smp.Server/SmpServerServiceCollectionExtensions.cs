@@ -94,6 +94,7 @@ public static class SmpServerServiceCollectionExtensions
         services.TryAddSingleton<SmpAccessPointApi>();
         services.TryAddSingleton<SmpBackgroundWork>();
         services.AddHostedService(p => p.GetRequiredService<SmpBackgroundWork>());
+        services.TryAddSingleton<SmpJobRunner>();
         services.TryAddSingleton<SmpBulkChangeApi>();
         services.TryAddSingleton<SmpExchangeApi>();
         services.TryAddSingleton<SmpMigrationApi>();
@@ -196,6 +197,7 @@ public static class SmpServerServiceCollectionExtensions
             && options.Sml.RequestTimeout >= TimeSpan.Zero && options.Sml.RequestTimeout <= limit
             && options.Sml.SyncPageDelay >= TimeSpan.Zero && options.Sml.SyncPageDelay <= limit
             && options.Sml.SyncRetentionDays is >= 0 and <= 36500
+            && options.Jobs.ExportRetentionDays is >= 0 and <= 36500
             && options.Sml.RepairChunkSize is >= 1 and <= 10_000
             && options.Sml.Parallelism is >= 1 and <= 1000
             && options.Directory.RequestTimeout >= TimeSpan.Zero && options.Directory.RequestTimeout <= limit
