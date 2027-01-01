@@ -2,9 +2,11 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 using System.Globalization;
+using System.Xml;
 using System.Xml.Linq;
 using Microsoft.EntityFrameworkCore;
 using Xena.Smp.Data.Entities;
+using Xena.Smp.Paging;
 
 namespace Xena.Smp.Data.Managers;
 
@@ -33,6 +35,8 @@ public sealed class LongRunningJobManager(SmpManagerServices services)
     /// <summary>The result type of XML.</summary>
     public const string ResultXml = "xml";
 
+    private const string ResultStart = "<result";
+
     /// <summary>Stores a result.</summary>
     public async Task AddAsync(SmpJobResult job, CancellationToken cancellationToken = default)
     {
@@ -47,6 +51,20 @@ public sealed class LongRunningJobManager(SmpManagerServices services)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
         return (await db.LongRunningJobs.AsNoTracking().Where(x => x.JobType == jobType).OrderByDescending(x => x.StartDateTime).ThenBy(x => x.Id).ToListAsync(cancellationToken)).ConvertAll(ToDomain);
+    }
+
+    /// <summary>A page of the results of all types, the newest first, without the results themselves: these can be long.</summary>
+    public async Task<PagedResult<SmpJobResult>> GetPageAsync(PagingSpec paging, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(paging);
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        var count = await db.LongRunningJobs.LongCountAsync(cancellationToken);
+        var rows = paging.IsEmptyPage ? []
+            : await db.LongRunningJobs.AsNoTracking().OrderByDescending(x => x.StartDateTime).ThenBy(x => x.Id).Skip(paging.Skip).Take(paging.Take)
+                // the texts in the XML have "&lt;" for "<": this is the start of the element
+                .Select(x => new { x.Id, x.StartDateTime, x.JobType, Head = x.JobData.IndexOf(ResultStart) > 0 ? x.JobData.Substring(0, x.JobData.IndexOf(ResultStart)) : x.JobData })
+                .ToListAsync(cancellationToken);
+        return new PagedResult<SmpJobResult>(rows.ConvertAll(r => ReadHead(r.Id, r.StartDateTime, r.JobType, r.Head)), count);
     }
 
     /// <summary>The result of the ID, or <c>null</c>.</summary>
@@ -98,8 +116,43 @@ public sealed class LongRunningJobManager(SmpManagerServices services)
             result?.Value ?? string.Empty);
     }
 
+    /// <summary>The job of the start of its XML, which ends before the result.</summary>
+    private static SmpJobResult ReadHead(string id, DateTimeOffset start, string? jobType, string head)
+    {
+        var job = new SmpJobResult(id, jobType ?? string.Empty, string.Empty, start, start, false, string.Empty, ResultText, string.Empty);
+        try
+        {
+            using var reader = XmlReader.Create(new StringReader(head));
+            reader.MoveToContent();
+            job = job with
+            {
+                JobType = jobType ?? reader.GetAttribute("jobtype") ?? string.Empty,
+                End = DateTimeOffset.TryParse(reader.GetAttribute("enddt"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var end) ? end : start,
+                Success = reader.GetAttribute("execsuccess") == "true",
+                UserId = reader.GetAttribute("startinguserid") ?? string.Empty,
+            };
+            while (reader.ReadToFollowing("description"))
+            {
+                while (reader.Read() && reader.NodeType != XmlNodeType.EndElement)
+                {
+                    if (reader.NodeType is XmlNodeType.Text or XmlNodeType.CDATA)
+                    {
+                        return job with { Description = reader.Value.Trim() };
+                    }
+                }
+            }
+
+            return job;
+        }
+        catch (XmlException)
+        {
+            // cut off where nothing more is needed
+            return job;
+        }
+    }
+
     private static string Format(DateTimeOffset time) => time.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff", CultureInfo.InvariantCulture);
 
     // a message of another server can have characters that XML can not
-    private static string Clean(string text) => string.Concat(text.Where(c => System.Xml.XmlConvert.IsXmlChar(c) || char.IsSurrogate(c)));
+    private static string Clean(string text) => string.Concat(text.Where(c => XmlConvert.IsXmlChar(c) || char.IsSurrogate(c)));
 }

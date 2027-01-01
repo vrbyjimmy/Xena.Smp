@@ -26,6 +26,9 @@ public sealed class SmpUserStore(SmpManagerServices services, ICurrentUserProvid
     IUserAuthenticatorKeyStore<SmpUser>,
     IUserTwoFactorRecoveryCodeStore<SmpUser>
 {
+    /// <summary>The code of the error of a change that would leave the SMP without an administrator who can log in.</summary>
+    public const string LastAdministratorCode = "LastAdministrator";
+
     /// <summary>As many hashes as the column can hold.</summary>
     private const int MaxRecoveryCodes = 4000 / 129;
 
@@ -97,6 +100,9 @@ public sealed class SmpUserStore(SmpManagerServices services, ICurrentUserProvid
             error = row is null || row.ConcurrencyStamp != user.ConcurrencyStamp ? errors.ConcurrencyFailure()
                 : row.UserName != user.UserName ? await FindDuplicateAsync(db, user, cancellationToken)
                 : null;
+            var hadAdministrator = error is null
+                && (user.PendingChanges.Count > 0 || (user.Disabled && !row!.Disabled) || user.PasswordHash is null)
+                && await SmpUserGroups.HasUsableAdministratorAsync(db, cancellationToken);
             error ??= await ApplyPendingAsync(db, user, cancellationToken);
             if (error is null)
             {
@@ -121,10 +127,18 @@ public sealed class SmpUserStore(SmpManagerServices services, ICurrentUserProvid
 
                 row.ConcurrencyStamp = NewStamp();
                 await db.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(CancellationToken.None);
-                user.Attributes = row.Attributes;
-                user.LastModificationDateTime = row.LastModificationDateTime;
-                user.LastModificationUserId = row.LastModificationUserId;
+                if (hadAdministrator && !await SmpUserGroups.HasUsableAdministratorAsync(db, cancellationToken))
+                {
+                    // rolled back
+                    error = LastAdministrator();
+                }
+                else
+                {
+                    await transaction.CommitAsync(CancellationToken.None);
+                    user.Attributes = row.Attributes;
+                    user.LastModificationDateTime = row.LastModificationDateTime;
+                    user.LastModificationUserId = row.LastModificationUserId;
+                }
             }
         }
 
@@ -154,25 +168,40 @@ public sealed class SmpUserStore(SmpManagerServices services, ICurrentUserProvid
     public async Task<IdentityResult> DeleteAsync(SmpUser user, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(user);
-        bool deleted;
+        IdentityError? error;
         await using (var db = await services.CreateContextAsync(cancellationToken))
         {
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             await SmpUserGroups.LockAsync(db, cancellationToken);
             var row = await db.Users.SingleOrDefaultAsync(u => u.Id == user.Id && u.DeletionDateTime == null, cancellationToken);
-            deleted = row is not null && row.ConcurrencyStamp == user.ConcurrencyStamp;
-            if (deleted)
+            error = row is not null && row.ConcurrencyStamp == user.ConcurrencyStamp ? null : errors.ConcurrencyFailure();
+            if (error is null)
             {
+                var hadAdministrator = await SmpUserGroups.HasUsableAdministratorAsync(db, cancellationToken);
                 row!.DeletionDateTime = services.UtcNow;
                 row.DeletionUserId = SmpUserGroups.GetCurrentUserId(currentUser);
                 row.ConcurrencyStamp = NewStamp();
                 await db.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(CancellationToken.None);
+                if (hadAdministrator && !await SmpUserGroups.HasUsableAdministratorAsync(db, cancellationToken))
+                {
+                    // rolled back
+                    error = LastAdministrator();
+                }
+                else
+                {
+                    await transaction.CommitAsync(CancellationToken.None);
+                }
             }
         }
 
-        await services.Auditor.AuditAsync(AuditActionType.Delete, deleted, AuditObjectTypes.User, user.Id);
-        return deleted ? IdentityResult.Success : IdentityResult.Failed(errors.ConcurrencyFailure());
+        if (error is not null)
+        {
+            await services.Auditor.AuditAsync(AuditActionType.Delete, false, AuditObjectTypes.User, user.Id, error.Code);
+            return IdentityResult.Failed(error);
+        }
+
+        await services.Auditor.AuditAsync(AuditActionType.Delete, true, AuditObjectTypes.User, user.Id);
+        return IdentityResult.Success;
     }
 
     /// <inheritdoc/>
@@ -388,6 +417,53 @@ public sealed class SmpUserStore(SmpManagerServices services, ICurrentUserProvid
         return Task.CompletedTask;
     }
 
+    /// <summary>Puts the user into exactly these user groups with the next save.</summary>
+    internal void SetGroups(SmpUser user, IReadOnlyCollection<string> groupIds)
+    {
+        var wanted = groupIds.ToHashSet(StringComparer.Ordinal);
+        List<(string Action, string GroupId)> changes = [];
+        user.PendingChanges.Add(new PendingUserChange(
+            async (db, ct) =>
+            {
+                var groups = await db.UserGroups.Where(g => g.DeletionDateTime == null).ToListAsync(ct);
+                if (wanted.Except(groups.Select(g => g.Id), StringComparer.Ordinal).FirstOrDefault() is { } unknown)
+                {
+                    return new IdentityError { Code = "UnknownUserGroup", Description = $"The user group '{unknown}' does not exist" };
+                }
+
+                foreach (var group in groups)
+                {
+                    var users = SmpAttributes.ParseIds(group.UserIds);
+                    var isMember = users.Contains(user.Id, StringComparer.Ordinal);
+                    if (isMember == wanted.Contains(group.Id))
+                    {
+                        continue;
+                    }
+
+                    if (isMember)
+                    {
+                        users.Remove(user.Id);
+                    }
+                    else
+                    {
+                        users.Add(user.Id);
+                    }
+
+                    SmpUserGroups.SetUsers(group, users, services.UtcNow, SmpUserGroups.GetCurrentUserId(currentUser));
+                    changes.Add((isMember ? "unassign-user" : "assign-user", group.Id));
+                }
+
+                return null;
+            },
+            async auditor =>
+            {
+                foreach (var (action, groupId) in changes)
+                {
+                    await auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.UserGroup, action, groupId, user.Id);
+                }
+            }));
+    }
+
     /// <inheritdoc/>
     public async Task<IList<string>> GetRolesAsync(SmpUser user, CancellationToken cancellationToken)
     {
@@ -484,6 +560,24 @@ public sealed class SmpUserStore(SmpManagerServices services, ICurrentUserProvid
         return Task.CompletedTask;
     }
 
+    /// <summary>Removes the two-factor login with its secret and recovery codes with the next save, as phoss-SMP does.</summary>
+    internal void RemoveTwoFactor(SmpUser user)
+    {
+        var removed = false;
+        user.PendingChanges.Add(new PendingUserChange(
+            async (db, ct) =>
+            {
+                if (await FindTotpAsync(db, user.Id, ct) is { } row)
+                {
+                    db.UserTotps.Remove(row);
+                    removed = true;
+                }
+
+                return null;
+            },
+            auditor => auditor.AuditAsync(AuditActionType.Delete, removed, AuditObjectTypes.UserTotp, user.Id)));
+    }
+
     /// <inheritdoc/>
     public async Task<string?> GetAuthenticatorKeyAsync(SmpUser user, CancellationToken cancellationToken)
     {
@@ -574,6 +668,9 @@ public sealed class SmpUserStore(SmpManagerServices services, ICurrentUserProvid
 
     // ---- helpers
 
+    private static IdentityError LastAdministrator()
+        => new() { Code = LastAdministratorCode, Description = "The last administrator who can log in can not be disabled, deleted or taken out of the administrators" };
+
     private static string NewStamp() => Guid.NewGuid().ToString("N");
 
     private static SmpUser? OnlyMatch(List<SmpUser> users, List<SmpUser> exact)
@@ -589,7 +686,7 @@ public sealed class SmpUserStore(SmpManagerServices services, ICurrentUserProvid
     private static async Task<UserTotpRow?> FindTotpAsync(SmpDbContext db, string userId, CancellationToken cancellationToken)
         => await db.UserTotps.FindAsync([userId], cancellationToken);
 
-    private static List<string> SplitCodes(string? codes) => [.. (codes ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+    internal static List<string> SplitCodes(string? codes) => [.. (codes ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
 
     private static string? JoinCodes(IReadOnlyCollection<string> hashes) => hashes.Count == 0 ? null : string.Join('\n', hashes);
 

@@ -80,12 +80,17 @@ public sealed class SmpPublicUrl
 
     /// <summary>
     /// Whether the proxy next to this server says that the request came by HTTPS, <c>null</c> when it says nothing. A
-    /// proxy sends one of the headers and may pass the other on from the client, so every one that is there must say so.
+    /// proxy sends one of the headers and may pass the other on from the client, so every one that is there must say so;
+    /// one that can not be read does not.
     /// </summary>
     public static bool? IsForwardedHttps(HttpRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var hops = ParseForwarded(string.Join(',', request.Headers["Forwarded"].Where(v => !string.IsNullOrWhiteSpace(v))));
+        if (GetForwardedHops(request) is not { } hops)
+        {
+            return false;
+        }
+
         string?[] schemes = [Nearest(request, "X-Forwarded-Proto"), hops.Count > 0 ? hops[^1].GetValueOrDefault("proto") : null];
         return schemes.All(s => s is null) ? null : schemes.All(s => s is null || s.Equals("https", StringComparison.OrdinalIgnoreCase));
     }
@@ -146,8 +151,8 @@ public sealed class SmpPublicUrl
     private static string GetForwardedServer(HttpRequest request)
     {
         // RFC 7239: only the last hop is the one of the proxy next to this server; an earlier one may be the client's
-        var hops = ParseForwarded(string.Join(',', request.Headers["Forwarded"].Where(v => !string.IsNullOrWhiteSpace(v))));
-        var nearest = hops.Count > 0 ? hops[^1] : [];
+        var hops = GetForwardedHops(request);
+        var nearest = hops is { Count: > 0 } ? hops[^1] : [];
         var scheme = nearest.GetValueOrDefault("proto") is { Length: > 0 } proto ? proto : request.Scheme;
         var fullHost = nearest.GetValueOrDefault("host") is { Length: > 0 } forwardedHost ? forwardedHost : null;
         string host;
@@ -177,8 +182,18 @@ public sealed class SmpPublicUrl
         return (value, defaultPort);
     }
 
-    /// <summary>The hops of a <c>Forwarded</c> header, each with its lower-case parameter names.</summary>
-    public static List<Dictionary<string, string>> ParseForwarded(string? header)
+    /// <summary>The hops of the <c>Forwarded</c> headers of the request, <c>null</c> when they can not be read.</summary>
+    public static List<Dictionary<string, string>>? GetForwardedHops(HttpRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return ParseForwarded(string.Join(',', request.Headers["Forwarded"].Where(v => !string.IsNullOrWhiteSpace(v))));
+    }
+
+    /// <summary>
+    /// The hops of a <c>Forwarded</c> header, each with its lower-case parameter names. <c>null</c> when a quote is not
+    /// closed or stands in the wrong place: a client could else hide in it what the proxy has appended.
+    /// </summary>
+    public static List<Dictionary<string, string>>? ParseForwarded(string? header)
     {
         var hops = new List<Dictionary<string, string>>();
         if (string.IsNullOrWhiteSpace(header))
@@ -231,6 +246,16 @@ public sealed class SmpPublicUrl
                     }
 
                     i++;
+                    while (i < header.Length && header[i] is ' ' or '\t')
+                    {
+                        i++;
+                    }
+
+                    if (i > header.Length || (i < header.Length && header[i] is not (';' or ',')))
+                    {
+                        return null;
+                    }
+
                     value = builder.ToString();
                 }
                 else
@@ -242,7 +267,16 @@ public sealed class SmpPublicUrl
                     }
 
                     value = header[valueStart..i].Trim();
+                    if (value.Contains('"', StringComparison.Ordinal))
+                    {
+                        return null;
+                    }
                 }
+            }
+
+            if (name.Contains('"', StringComparison.Ordinal))
+            {
+                return null;
             }
 
             if (name.Length > 0)

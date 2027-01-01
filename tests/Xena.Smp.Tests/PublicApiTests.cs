@@ -374,12 +374,19 @@ public sealed class PublicApiTests
     [TestMethod]
     public void ForwardedHeader_IsParsed()
     {
-        var hops = SmpPublicUrl.ParseForwarded("For=\"[2001:db8::1]\";Proto=https;host=a.example.org, for=1.2.3.4;host=\"b\\\"x\"");
+        var hops = SmpPublicUrl.ParseForwarded("For=\"[2001:db8::1]\";Proto=https;host=a.example.org, for=1.2.3.4;host=\"b\\\"x\"")!;
         Assert.HasCount(2, hops);
         Assert.AreEqual("https", hops[0]["proto"]);
         Assert.AreEqual("[2001:db8::1]", hops[0]["for"]);
         Assert.AreEqual("b\"x", hops[1]["host"]);
-        Assert.IsEmpty(SmpPublicUrl.ParseForwarded(null));
+        Assert.IsEmpty(SmpPublicUrl.ParseForwarded(null)!);
+
+        // what the proxy appended is hidden in the quote of the client
+        foreach (var header in new[] { "proto=https;x=\", for=1.2.3.4;proto=http", "proto=https;x=\", for=\"[::1]\";proto=http", "proto=https;x=\"\\", "x=a\"b", "x\"y=1" })
+        {
+            Assert.IsNull(SmpPublicUrl.ParseForwarded(header), header);
+        }
+
         Assert.AreEqual("http://h", SmpPublicUrl.GetFullServerName("http", "h", 80));
         Assert.AreEqual("https://h:80", SmpPublicUrl.GetFullServerName("https", "h", 80));
     }

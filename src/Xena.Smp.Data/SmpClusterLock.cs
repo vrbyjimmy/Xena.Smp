@@ -43,6 +43,12 @@ public sealed class SmpClusterLock : IAsyncDisposable
     /// <summary>The comparison with the SML and its repair: each would falsify the other.</summary>
     public const long SmlReconciliation = 0x58534D5009;
 
+    /// <summary>A change of the system message.</summary>
+    internal const long SystemMessage = 0x58534D500A;
+
+    /// <summary>A change of the settings.</summary>
+    internal const long Settings = 0x58534D500B;
+
     private readonly SmpDbContext _db;
 
     private SmpClusterLock(SmpDbContext db)

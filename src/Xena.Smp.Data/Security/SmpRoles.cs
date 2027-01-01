@@ -17,7 +17,12 @@ public static class SmpRoles
     /// <summary>The role of the users of the writable REST API.</summary>
     public const string WritableRestApi = "Writable REST API access";
 
-    internal const string AdministratorId = "radmin";
-    internal const string ConfigId = "config";
-    internal const string WritableRestApiId = "writablerestapi";
+    /// <summary>The ID of <see cref="Administrator"/>.</summary>
+    public const string AdministratorId = "radmin";
+
+    /// <summary>The ID of <see cref="Config"/>.</summary>
+    public const string ConfigId = "config";
+
+    /// <summary>The ID of <see cref="WritableRestApi"/>.</summary>
+    public const string WritableRestApiId = "writablerestapi";
 }

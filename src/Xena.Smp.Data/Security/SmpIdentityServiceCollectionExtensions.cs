@@ -71,6 +71,59 @@ public sealed class SmpUserManager(
     public override async Task<IdentityResult> ResetAccessFailedCountAsync(SmpUser user)
         => await GetAccessFailedCountAsync(user) == 0 ? IdentityResult.Success : await CountLoginAsync(user, failed: false);
 
+    /// <summary>
+    /// Puts the user into exactly these user groups with the next <see cref="UserManager{TUser}.CreateAsync(TUser)"/> or
+    /// <see cref="UserManager{TUser}.UpdateAsync"/>.
+    /// </summary>
+    public void SetUserGroups(SmpUser user, IReadOnlyCollection<string> groupIds)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(groupIds);
+        ((SmpUserStore)Store).SetGroups(user, groupIds);
+    }
+
+    /// <summary>
+    /// Removes the two-factor login with its secret and recovery codes, and ends the logins of the user. Unlike
+    /// <see cref="UserManager{TUser}.SetTwoFactorEnabledAsync"/> it leaves no secret that waits for its confirmation.
+    /// </summary>
+    public Task<IdentityResult> RemoveTwoFactorAsync(SmpUser user)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(user);
+        ((SmpUserStore)Store).RemoveTwoFactor(user);
+        return UpdateSecurityStampAsync(user);
+    }
+
+    /// <summary>
+    /// Switches the two-factor login on with new recovery codes, both or nothing, and ends the logins of the user.
+    /// <see cref="UserManager{TUser}.SetTwoFactorEnabledAsync"/> would leave a user without codes when the user is
+    /// changed before they are saved.
+    /// </summary>
+    public async Task<(IdentityResult Result, IReadOnlyList<string> RecoveryCodes)> EnableTwoFactorAsync(SmpUser user, int recoveryCodeCount)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(user);
+        var store = (SmpUserStore)Store;
+        string[] codes = [.. Enumerable.Range(0, recoveryCodeCount).Select(_ => CreateTwoFactorRecoveryCode())];
+        await store.SetTwoFactorEnabledAsync(user, true, CancellationToken);
+        await store.ReplaceCodesAsync(user, codes, CancellationToken);
+        return (await UpdateSecurityStampAsync(user), codes);
+    }
+
+    /// <summary>
+    /// Uses up a recovery code. The one of ASP.NET Core Identity also saves the user, and reports a failure when the
+    /// user was changed at the same time, although the code is gone by then.
+    /// </summary>
+    public override async Task<IdentityResult> RedeemTwoFactorRecoveryCodeAsync(SmpUser user, string code)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(user);
+        return await ((SmpUserStore)Store).RedeemCodeAsync(user, code, CancellationToken)
+            ? IdentityResult.Success
+            : IdentityResult.Failed(ErrorDescriber.RecoveryCodeRedemptionFailed());
+    }
+
     private async Task<IdentityResult> CountLoginAsync(SmpUser user, bool failed)
     {
         ThrowIfDisposed();

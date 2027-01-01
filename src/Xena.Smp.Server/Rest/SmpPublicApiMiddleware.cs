@@ -475,15 +475,16 @@ public sealed partial class SmpPublicApiMiddleware
 
     /// <summary>
     /// The HTTP status of an error, as the <c>SMPRestExceptionMapper</c> of phoss-SMP: 403 for failed authentication,
-    /// 404 (or 204 for a DELETE when <paramref name="deleteNotFoundOk"/>), 400, 409, 412, 503 and else 500.
+    /// 404 (or 204 for a DELETE when <paramref name="deleteNotFoundOk"/>), 400, 409, 412, 503 and else 500; besides 429 for too many wrong passwords.
     /// </summary>
     public static int GetStatusCode(SmpServerException exception, string method, bool deleteNotFoundOk) => exception switch
     {
         SmpUnauthorizedException => StatusCodes.Status403Forbidden,
+        SmpTooManyAttemptsException => StatusCodes.Status429TooManyRequests,
         SmpNotFoundException when deleteNotFoundOk && HttpMethods.IsDelete(method) => StatusCodes.Status204NoContent,
         SmpNotFoundException => StatusCodes.Status404NotFound,
         SmpBadRequestException => StatusCodes.Status400BadRequest,
-        SmpConflictException => StatusCodes.Status409Conflict,
+        SmpConflictException or SmpOutdatedException => StatusCodes.Status409Conflict,
         SmpPreconditionFailedException => StatusCodes.Status412PreconditionFailed,
         SmpServiceUnavailableException => StatusCodes.Status503ServiceUnavailable,
         _ => StatusCodes.Status500InternalServerError,
@@ -498,7 +499,7 @@ public sealed partial class SmpPublicApiMiddleware
         response.Clear();
         response.StatusCode = status;
         response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
-        if (status == StatusCodes.Status503ServiceUnavailable)
+        if (status is StatusCodes.Status503ServiceUnavailable or StatusCodes.Status429TooManyRequests)
         {
             response.Headers.RetryAfter = "60";
         }

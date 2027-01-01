@@ -6,7 +6,7 @@
 
 An SMP tells the senders of an eDelivery network where a participant receives documents: which document types and processes it supports, the URL of its access point and the certificate to encrypt for.
 
-> **The port is in progress.** The storage, the public and the writing REST API, import and export, the multi-node cache, the SML and the Peppol Directory are done. The administration is not there yet, see [Status](#status). Do not run it as an SMP yet.
+> **The port is in progress.** The storage, the public and the writing REST API, import and export, the multi-node cache, the SML, the Peppol Directory and the logins of the administration are done. The web application of the administration is not there yet, see [Status](#status). Do not run it as an SMP yet.
 
 ---
 
@@ -29,9 +29,9 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | Multi-node operation with a distributed cache (FusionCache, Garnet), Data Protection keys in PostgreSQL | done |
 | Writing REST API, Access Point REST API, bulk changes, import and export, status and readiness | done |
 | SML: registration of participants and of the SMP, change of the certificate, comparison and repair, DNS check; Peppol Directory; participant migration between SMPs | done; what has no REST call comes with the administration |
-| Users, roles, user groups, API tokens and two-factor logins (ASP.NET Core Identity on the tables of phoss-SMP) | done; their administration comes with the web application |
-| Logins and TOTP in the administration | planned |
-| Administration (Vue 3) and Docker image | planned |
+| Users, roles, user groups, API tokens and two-factor logins (ASP.NET Core Identity on the tables of phoss-SMP) | done |
+| [API of the administration](#the-api-of-the-administration): logins with TOTP, users, user groups, API tokens, settings, audit trail, system message, long-running jobs | done |
+| Web application of the administration (Vue 3) and Docker image | planned |
 | The same database structure as phoss-SMP with the Access Points of the fork | done |
 | Taking over a phoss-SMP database | [planned](docs/port-plan.md#1-the-same-database-structure) |
 | Cache as in the fork of phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | [planned](docs/port-plan.md#2-the-cache-as-in-the-fork) |
@@ -41,7 +41,7 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 
 *   `src/Xena.Smp.Core`: the domain model, without a database.
 *   `src/Xena.Smp.Data`: the EF Core model, its migrations and the managers that read and change the data.
-*   `src/Xena.Smp.Server`: the ASP.NET Core server with the public REST API and the cache.
+*   `src/Xena.Smp.Server`: the ASP.NET Core server with the public REST API, the API of the administration and the cache.
 *   `tests/Xena.Smp.Tests`: tests on a real PostgreSQL and a Garnet in the test process.
 
 ## Using the storage
@@ -95,7 +95,7 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:IdentifierType` | `peppol` | `peppol`, `peppol-lax`, `simple`, `bdxr1`, `bdxr2` or `dbnalliance`. |
 | `Smp:RestType` | `peppol` | `peppol`, `bdxr` (OASIS BDXR SMP 1) or `bdxr2`. |
 | `Smp:PublicUrl`, `Smp:PublicUrlMode` | empty, `default` | The URL in the responses, always `https`: the configured one with the path of the application (`https://smp.example.org/smp`), or built by `request`, `x-forwarded-header`, `forwarded-header`. |
-| `Smp:TrustedProxies` | empty | Addresses or networks (`["10.0.0.0/8"]`) of the reverse proxies where HTTPS ends, see [HTTPS](#https). |
+| `Smp:TrustedProxies` | empty | Addresses or networks (`["10.0.0.0/8"]`) of the reverse proxies where HTTPS ends, see [HTTPS](#https). Only the proxies: a client in such a network could pretend to have any address. |
 | `Smp:ForceRoot` | `false` | Leave the path of the application out of the URLs built from the request (behind a proxy that strips it). |
 | `Smp:Keystore:Path`, `Password`, `KeyAlias` | | The PKCS#12 file with the signing key; the alias is the name of the entry (or the common name of its certificate). A PEM certificate with `PrivateKeyPath` works too. |
 | `Smp:Rest:HttpCacheMaxAge`, `HttpCacheETag`, `HttpCacheLastModified` | off | HTTP caching of the responses. |
@@ -106,10 +106,15 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:Rest:BasicAuthEnabled` | `true` | Accept `Authorization: Basic` (user name and password) beside API tokens. |
 | `Smp:Rest:DeleteNotFoundOk` | `false` | Answer a DELETE of something that does not exist with 204 instead of 404. |
 | `Smp:Rest:MaxRequestBodySize`, `MaxImportBodySize` | 10 MB, 512 MB | The largest request body of the API and of an import. |
-| `Smp:ReadOnly` | `false` | A node that only answers the public queries: no writing API, no import or export. |
+| `Smp:ReadOnly` | `false` | A node that only answers the public queries: no writing API, no import or export, no administration. |
 | `Smp:StatusEnabled` | `false` | Answer `/smp-status/` with the versions and the configuration. |
 | `Smp:ReadyTimeout` | 2 s | The time limit of the database check of `/smp-ready`. |
 | `Smp:InitialAdministrator:UserName`, `Password` | empty | In an empty database, the first user, in the user group "Administrators". Remove the password once the server has started. |
+| `Smp:Administration:SessionTimeout` | 1 h | A login of the administration ends when the web application was not used for this long. |
+| `Smp:Administration:LongestSession` | 12 h | A login ends after this time even when it is used all the time. |
+| `Smp:Administration:LoginAttemptsPerMinute` | 20 | How many passwords and two-factor codes a client address may try on a node per minute; `0` = no limit. Wrong passwords of the REST API have the same limit, counted apart. |
+| `Smp:Administration:LoginErrorDetails` | `false` | Tell why a login of the administration failed; else nobody learns which users exist. |
+| `Smp:Administration:TwoFactorIssuer` | `Xena.Smp` | The name of this SMP in authenticator apps. |
 | `Smp:Sml:SmpId`, `LogicalAddress` | empty | The ID of this SMP in the SML, and the URL it is registered with (empty: `Smp:PublicUrl`). See [SML and Peppol Directory](#sml-and-peppol-directory). |
 | `Smp:Sml:RequestTimeout` | 30 s | The time limit of a call to the SML; `00:00:00` = none. |
 | `Smp:Sml:Parallelism` | 4 | How many participants a node registers, removes or migrates at a time; the others wait, after a minute they are answered 503. Each keeps a database connection during the call, a migration up to two: over all nodes stay well below `default_pool_size` of PgBouncer. |
@@ -197,7 +202,7 @@ The REST API of phoss-SMP: the same paths, bodies and answers. A call that chang
 
 As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity overlaps another of the same transport profile is refused (change it by the `PUT` of the whole service metadata). A bulk change of the validity sets the dates as given and does not look for overlaps, as in phoss-SMP. An endpoint whose address is `accesspoint:{name}` and that has no certificate takes both from that Access Point. The export and import files are those of phoss-SMP (XML version 1.0), so that data moves between the two. Where Xena.Smp differs from phoss-SMP:
 
-*   The user is checked before the body is read, Basic authentication is refused for users with two-factor authentication and can be switched off, and a user locked out of the administration is refused. Failed passwords of the API do not lock a user out (anyone could lock any user out by them); limit the rate of requests in front of the server.
+*   The user is checked before the body is read, Basic authentication is refused for users with two-factor authentication and can be switched off, and the password of a user locked out of the administration is refused; API tokens go on working. Failed passwords of the API do not lock a user out (anyone could lock any user out by them), but after too many a client address is answered 429 (`Smp:Administration:LoginAttemptsPerMinute`).
 *   The Access Point API, the bulk changes, the export of all and the import are for administrators only.
 *   An import checks the lengths of all values and the business cards first, and replaces each service group with everything below it in one transaction. Participant migrations, and a business card that is not in the file, stay (phoss-SMP deletes them).
 *   An endpoint without its own valid URL and certificate (or an Access Point) is refused, and so is what can not be stored: several certificates of an endpoint or several redirects of a document type in OASIS BDXR SMP 2.
@@ -210,6 +215,25 @@ As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity 
 *   A finished outbound migration only deletes the entry in the Peppol Directory and does not take it over first (phoss-SMP does both), so that this SMP does not become the owner of an entry that the new SMP may have made already.
 *   The TLS certificate and the host name of the SML and of the Peppol Directory are always checked.
 *   A repair of differences to the SML leaves out those that are gone by the time they are sent, and refuses a comparison with another SML or another SMP ID. The DNS check tells a participant that is not registered from a lookup that failed.
+
+### The API of the administration
+
+The web application of the administration will use a JSON API below `/api`, in the same process as the public API. For programs there is the REST API above with its API tokens; this one is for a browser and may change with the web application.
+
+| Call | Who |
+| --- | --- |
+| `POST /api/session` (`userName`, `password`), `POST /api/session/two-factor` (`code`), `GET`, `DELETE /api/session` | anyone; the user |
+| `GET`, `PUT /api/system-message` | anyone reads it; administrators |
+| `PUT /api/account/password`, `/api/account/two-factor` (set up, confirm, recovery codes, disable) | the user, for the own account |
+| `GET`, `PUT /api/settings` | users with the role "Config" |
+| `/api/users`, `/api/user-groups`, `/api/roles`, `/api/api-tokens` | administrators |
+| `GET /api/audit`, `GET /api/jobs`, `GET`, `DELETE /api/jobs/{id}` | administrators |
+
+*   **Logins.** Users with the role "Config" may log in; the user groups "Administrators" and "Config user" give it. With two-factor authentication the password is followed by the code of the authenticator app or by a recovery code. The login is a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) that is valid on every node. Each call reads the user again, so a new password, a disabled user or a lost role counts at once on all nodes. A logout ends the logins of the user in all browsers. Only `GET /api/session` extends a login: the web application calls it while it is used, but not at the same time as a change of the password or the two-factor login.
+*   **Guessing.** After 5 wrong passwords or codes a user is locked out for 5 minutes. A client address is limited too, per node; behind a reverse proxy its address comes from `X-Forwarded-For` (or `Forwarded`), which is believed only from the same machine and from `Smp:TrustedProxies`. The proxy must set or append this header itself, as it does with the protocol: what a client wrote alone must not reach the server. If the proxy is not listed, all users share its limit.
+*   **Calls from other sites.** Every call that changes something needs the header `X-Xena-Smp` with any value, which a page of another site can not send.
+*   **Errors** are `{"status": 409, "errors": [{"code": "DuplicateUserName", "message": "..."}]}`. A change of a user, a user group or the settings needs the `version` that was read with it; when someone else has changed it since, the answer is 409 `Outdated`.
+*   The last administrator who can log in can not be deleted, disabled or taken out of the administrators, and nobody can delete or disable the own user. The own password and two-factor login are changed, and API tokens are made, only with the current password.
 
 ### Several nodes
 

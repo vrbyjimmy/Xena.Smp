@@ -214,6 +214,7 @@ public sealed class SecurityStoreTests : DatabaseTestBase
     public async Task Role_IsGivenByTheUserGroup()
     {
         var id = await CreateUserAsync("a");
+        var other = await CreateUserAsync("b");
         await WithUsersAsync(async users =>
         {
             var user = (await users.FindByIdAsync(id))!;
@@ -222,6 +223,8 @@ public sealed class SecurityStoreTests : DatabaseTestBase
             Success(await users.AddToRoleAsync(user, SmpRoles.Administrator));
             Assert.IsTrue(await users.IsInRoleAsync(user, SmpRoles.WritableRestApi));
             Assert.AreEqual(id, (await users.GetUsersInRoleAsync(SmpRoles.Administrator)).Single().Id);
+            Assert.AreEqual(SmpUserStore.LastAdministratorCode, (await users.RemoveFromRoleAsync(user, SmpRoles.Administrator)).Errors.Single().Code);
+            Success(await users.AddToRoleAsync((await users.FindByIdAsync(other))!, SmpRoles.Administrator));
             Success(await users.RemoveFromRoleAsync(user, SmpRoles.Administrator));
             Assert.IsFalse(await users.IsInRoleAsync(user, SmpRoles.Administrator));
             Assert.IsFalse(await users.IsInRoleAsync(user, SmpRoles.WritableRestApi));
@@ -229,7 +232,7 @@ public sealed class SecurityStoreTests : DatabaseTestBase
             Assert.IsFalse((await users.AddToRoleAsync(user, "unknown")).Succeeded);
         });
         Assert.AreEqual($"[\"{id}\"]", (await Db.QueryAsync("SELECT userids FROM smp_secusergroup WHERE id = 'ugconfig'")).Single());
-        Assert.AreEqual("NULL", (await Db.QueryAsync("SELECT userids FROM smp_secusergroup WHERE id = 'ugadmin'")).Single());
+        Assert.AreEqual($"[\"{other}\"]", (await Db.QueryAsync("SELECT userids FROM smp_secusergroup WHERE id = 'ugadmin'")).Single());
     }
 
     [TestMethod]
