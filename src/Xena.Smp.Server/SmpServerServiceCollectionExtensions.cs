@@ -50,7 +50,7 @@ public static class SmpServerServiceCollectionExtensions
                 }
             })
             .Validate(o => AreOptionsValid(o), "Smp:IdentifierType, Smp:RestType, Smp:PublicUrlMode, Smp:TrustedProxies or Smp:TimeZone is invalid, or Smp:PublicUrl is no https URL")
-            .Validate(o => AreOutboundOptionsValid(o), "Smp:Sml:LogicalAddress is no http or https URL, Smp:DnsCheck:Servers has something else than IP addresses, or a number or time of Smp:Sml, Smp:Directory or Smp:DnsCheck is out of range")
+            .Validate(o => AreOutboundOptionsValid(o), "Smp:Sml:LogicalAddress or Smp:HttpProxy:Address is no http or https URL, Smp:DnsCheck:Servers has something else than IP addresses, or a number or time of Smp:Sml, Smp:Directory, Smp:DnsCheck or Smp:Jobs is out of range")
             .Validate(o => o.Administration.SessionTimeout >= TimeSpan.FromMinutes(1) && o.Administration.LongestSession >= o.Administration.SessionTimeout && o.Administration.LoginAttemptsPerMinute >= 0 && !string.IsNullOrWhiteSpace(o.Administration.TwoFactorIssuer)
                 && !o.Administration.TwoFactorIssuer.Contains(':', StringComparison.Ordinal), "Smp:Administration:SessionTimeout is less than a minute, LongestSession is shorter than SessionTimeout, LoginAttemptsPerMinute is negative, or TwoFactorIssuer is empty or has a colon")
             .Validate(o => o.OpenTelemetry.IsValid, "Smp:OpenTelemetry:Endpoint is no http or https URL, or MetricsInterval is not between 1 second and 1 day")
@@ -69,7 +69,10 @@ public static class SmpServerServiceCollectionExtensions
         services.AddSingleton<ISmpChangeListener, SmpCacheInvalidator>();
 
         // the SML and the Peppol Directory; whether they are used is a runtime setting
-        services.TryAddSingleton<SmpOutboundHttp>();
+        services.TryAddSingleton<SmpCertificateStores>();
+        services.TryAddSingleton(p => new SmpOutboundHttp(p.GetRequiredService<SmpSigningKey>(), p.GetRequiredService<SmpCertificateStores>(), p.GetRequiredService<IOptions<SmpServerOptions>>()));
+        services.TryAddSingleton<SmpIdentifierNames>();
+        services.AddHostedService<SmpFileWatcher>();
         services.TryAddSingleton<SmlConnector>();
         services.TryAddSingleton<IRegistrationHook, SmlRegistrationHook>();
         services.TryAddSingleton<SmlPublisherRegistration>();
@@ -195,6 +198,9 @@ public static class SmpServerServiceCollectionExtensions
         var limit = TimeSpan.FromDays(1);
         return (string.IsNullOrWhiteSpace(options.Sml.LogicalAddress) || (Uri.TryCreate(options.Sml.LogicalAddress, UriKind.Absolute, out var url) && url.Scheme is "http" or "https"))
             && options.Sml.RequestTimeout >= TimeSpan.Zero && options.Sml.RequestTimeout <= limit
+            && options.Sml.ConnectTimeout > TimeSpan.Zero && options.Sml.ConnectTimeout <= limit
+            && options.Directory.ConnectTimeout > TimeSpan.Zero && options.Directory.ConnectTimeout <= limit
+            && (string.IsNullOrWhiteSpace(options.HttpProxy.Address) || (Uri.TryCreate(options.HttpProxy.Address, UriKind.Absolute, out var proxy) && proxy.Scheme is "http" or "https"))
             && options.Sml.SyncPageDelay >= TimeSpan.Zero && options.Sml.SyncPageDelay <= limit
             && options.Sml.SyncRetentionDays is >= 0 and <= 36500
             && options.Jobs.ExportRetentionDays is >= 0 and <= 36500

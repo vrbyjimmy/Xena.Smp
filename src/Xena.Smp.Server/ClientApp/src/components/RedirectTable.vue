@@ -2,6 +2,7 @@
 import { call, type RedirectSummary } from '../api'
 import { redirectLink, serviceGroupLink } from '../links'
 import { ask, attempt, notify } from '../ui'
+import IdentifierName from './IdentifierName.vue'
 
 defineProps<{ redirects: readonly RedirectSummary[]; showServiceGroup?: boolean }>()
 const emit = defineEmits<{ deleted: [] }>()
@@ -25,7 +26,7 @@ async function remove(r: RedirectSummary) {
     <tbody>
       <tr v-for="r in redirects" :key="r.serviceGroupId + ' ' + r.documentType.id">
         <td v-if="showServiceGroup" data-label="Service group"><RouterLink :to="serviceGroupLink(r.serviceGroupId)">{{ r.serviceGroupId }}</RouterLink></td>
-        <td data-label="Document type"><RouterLink :to="redirectLink(r.serviceGroupId, r.documentType.id)">{{ r.documentType.id }}</RouterLink></td>
+        <td data-label="Document type"><RouterLink :to="redirectLink(r.serviceGroupId, r.documentType.id)">{{ r.documentType.id }}</RouterLink> <IdentifierName :id="r.documentType.id" /></td>
         <td data-label="Target URL">{{ r.targetUrl }}</td>
         <td class="commands"><button type="button" class="link danger" @click="remove(r)">Delete</button></td>
       </tr>

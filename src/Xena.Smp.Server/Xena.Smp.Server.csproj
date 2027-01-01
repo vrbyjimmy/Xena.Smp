@@ -19,6 +19,9 @@
     <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
     <PackageReference Include="OpenTelemetry.Instrumentation.Runtime" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\CodeLists\*.xml" LogicalName="Xena.Smp.CodeLists/%(Filename)%(Extension)" />
+  </ItemGroup>
   <!-- the web application of the administration: its sources are in ClientApp, and every build makes it with npm into wwwroot/admin when they have changed -->
   <ItemGroup>
     <Content Remove="wwwroot/**" />

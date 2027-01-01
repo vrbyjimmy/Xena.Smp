@@ -18,6 +18,7 @@ const groups: { title: string; entries: Entry[] }[] = [
       { route: 'bulk-changes', title: 'Bulk changes', text: 'Replace a URL, a certificate, a validity or an owner everywhere at once.', isForAdministrators: true },
       { route: 'exchange', title: 'Export and import', text: 'Service groups with everything of them, as an XML file.' },
       { route: 'transport-profiles', title: 'Transport profiles', text: 'The protocols that endpoints can have.' },
+      { route: 'identifier-names', title: 'Names of identifiers', text: 'The readable names of document types and processes.' },
     ],
   },
   {
@@ -41,7 +42,10 @@ const groups: { title: string; entries: Entry[] }[] = [
   {
     title: 'System',
     entries: [
+      { route: 'problems', title: 'Tasks and problems', text: 'What is wrong with the setup, the certificates and the endpoints.', isForAdministrators: true },
       { route: 'settings', title: 'Settings', text: 'The SML, the Peppol Directory and the REST API.' },
+      { route: 'certificates', title: 'Certificates', text: 'The certificate of this SMP, and the authorities it trusts.', isForAdministrators: true },
+      { route: 'configuration', title: 'Configuration', text: 'The values this server was started with, and where they come from.', isForAdministrators: true },
       { route: 'system-message', title: 'System message', text: 'A text for everybody on the first page and at the login.', isForAdministrators: true },
       { route: 'jobs', title: 'Jobs', text: 'The results of what ran in the background.', isForAdministrators: true },
     ],

@@ -13,17 +13,23 @@ namespace Xena.Smp.Server;
 
 /// <summary>
 /// The key that signs the responses, loaded once at start-up from a PKCS#12 file or from a PEM certificate and key.
-/// Without a configured key the SMP starts, but answers service metadata with HTTP 500, as phoss-SMP does.
+/// Without a configured key the SMP starts, but answers service metadata with HTTP 500, as phoss-SMP does. It can be
+/// loaded again while the SMP runs, so that a new certificate needs no restart.
 /// </summary>
 public sealed partial class SmpSigningKey : IDisposable
 {
-    private readonly X509Certificate2? _certificate;
+    private readonly ILogger? _logger;
     private readonly SmpKeystoreOptions? _keystore;
+
+    // all of it is of one reading of the file, which may be replaced or broken later
+    private volatile Loaded? _loaded;
 
     /// <summary>Loads the configured key.</summary>
     public SmpSigningKey(IOptions<SmpServerOptions> options, ILogger<SmpSigningKey> logger)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(logger);
+        _logger = logger;
         var keystore = options.Value.Keystore;
         if (string.IsNullOrWhiteSpace(keystore.Path))
         {
@@ -32,54 +38,78 @@ public sealed partial class SmpSigningKey : IDisposable
         }
 
         _keystore = keystore;
-        _certificate = Load(keystore);
-        Signer = new SmpXmlSigner(_certificate);
-        LogKeyLoaded(logger, Signer.SubjectName, _certificate.NotAfter);
+        _loaded = Load();
     }
 
     /// <summary>Uses the given certificate with its private key.</summary>
     public SmpSigningKey(X509Certificate2 certificate)
     {
         ArgumentNullException.ThrowIfNull(certificate);
-        Signer = new SmpXmlSigner(certificate);
+        _loaded = new Loaded(new SmpXmlSigner(certificate), [certificate], new Lazy<SslStreamCertificateContext>(() => CreateClientCertificateContext(certificate, null)));
     }
 
     /// <summary>The signer, or <c>null</c> without a key.</summary>
-    public SmpXmlSigner? Signer { get; }
+    public SmpXmlSigner? Signer => _loaded?.Signer;
+
+    /// <summary>
+    /// Loads the key again. When that fails the present one stays. The old one is not disposed, as requests may use it.
+    /// </summary>
+    public void Reload()
+    {
+        if (_keystore is not null)
+        {
+            _loaded = Load();
+        }
+    }
+
+    /// <summary>The certificate of the key with those of its issuers that the keystore has, the issuer of each after it.</summary>
+    public IReadOnlyList<X509Certificate2> Chain => _loaded?.Chain ?? [];
+
+    private Loaded Load()
+    {
+        var certificate = Load(_keystore!);
+        var signer = new SmpXmlSigner(certificate);
+        LogKeyLoaded(_logger!, signer.SubjectName, certificate.NotAfter);
+        var context = CreateClientCertificateContext(certificate, _keystore);
+        return new Loaded(signer, SmpCertificateStore.Sort(certificate, LoadIssuers(_keystore!)), new Lazy<SslStreamCertificateContext>(context));
+    }
 
     /// <summary>
     /// The certificate with its issuers for TLS connections in which the SMP is the client, or <c>null</c> without a
     /// key. The issuers of the keystore are sent too: the other side may know only the root.
     /// </summary>
-    public SslStreamCertificateContext? CreateClientCertificateContext()
-    {
-        if (Signer?.Certificate is not { } certificate)
-        {
-            return null;
-        }
+    public SslStreamCertificateContext? CreateClientCertificateContext() => _loaded?.ClientContext.Value;
 
-        var issuers = new X509Certificate2Collection();
-        if (_keystore is { Path: { } path } keystore)
-        {
-            if (string.IsNullOrWhiteSpace(keystore.PrivateKeyPath))
-            {
-                issuers.AddRange(X509CertificateLoader.LoadPkcs12CollectionFromFile(path, keystore.Password, X509KeyStorageFlags.EphemeralKeySet).Where(c => !c.HasPrivateKey).ToArray());
-            }
-            else
-            {
-                issuers.ImportFromPemFile(path);
-            }
-        }
+    /// <summary>The certificate with its issuers in the keystore.</summary>
+    internal static SslStreamCertificateContext CreateClientCertificateContext(X509Certificate2 certificate, SmpKeystoreOptions? keystore)
+    {
+        var issuers = keystore is null ? [] : LoadIssuers(keystore);
 
         // the TLS of Windows can not use a key that is only in memory
-        if (OperatingSystem.IsWindows() && _keystore is not null)
+        if (OperatingSystem.IsWindows() && keystore is not null)
         {
-            certificate = string.IsNullOrWhiteSpace(_keystore.PrivateKeyPath)
-                ? Load(_keystore, X509KeyStorageFlags.DefaultKeySet)
+            certificate = string.IsNullOrWhiteSpace(keystore.PrivateKeyPath)
+                ? Load(keystore, X509KeyStorageFlags.DefaultKeySet)
                 : X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pkcs12), null);
         }
 
         return SslStreamCertificateContext.Create(certificate, issuers, offline: true);
+    }
+
+    /// <summary>The certificates of the keystore without a private key.</summary>
+    internal static X509Certificate2Collection LoadIssuers(SmpKeystoreOptions keystore)
+    {
+        var issuers = new X509Certificate2Collection();
+        if (string.IsNullOrWhiteSpace(keystore.PrivateKeyPath))
+        {
+            issuers.AddRange(X509CertificateLoader.LoadPkcs12CollectionFromFile(keystore.Path!, keystore.Password, X509KeyStorageFlags.EphemeralKeySet).Where(c => !c.HasPrivateKey).ToArray());
+        }
+        else
+        {
+            issuers.ImportFromPemFile(keystore.Path!);
+        }
+
+        return issuers;
     }
 
     /// <summary>Loads the key of the options.</summary>
@@ -157,6 +187,8 @@ public sealed partial class SmpSigningKey : IDisposable
             .Select(c => c.Thumbprint)];
     }
 
+    private sealed record Loaded(SmpXmlSigner Signer, IReadOnlyList<X509Certificate2> Chain, Lazy<SslStreamCertificateContext> ClientContext);
+
     private const string FriendlyNameOid = "1.2.840.113549.1.9.20";
     private const string LocalKeyIdOid = "1.2.840.113549.1.9.21";
 
@@ -185,7 +217,13 @@ public sealed partial class SmpSigningKey : IDisposable
     private static string ReadOctetString(byte[] data) => Convert.ToHexString(new AsnReader(data, AsnEncodingRules.BER).ReadOctetString());
 
     /// <inheritdoc/>
-    public void Dispose() => _certificate?.Dispose();
+    public void Dispose()
+    {
+        if (_keystore is not null)
+        {
+            _loaded?.Signer.Certificate.Dispose();
+        }
+    }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "No signing key is configured (Smp:Keystore:Path): service metadata can not be answered")]
     private static partial void LogNoKey(ILogger logger);

@@ -126,8 +126,8 @@ async function remove() {
       <h2>What it is for</h2>
       <template v-if="isNew && options">
         <ServiceGroupField v-model="model.serviceGroupId" />
-        <IdentifierFields v-model="model.documentType" label="Document type ID" name="documentType" :options="options.documentType" />
-        <IdentifierFields v-model="model.process" label="Process ID" name="process" :options="options.process" />
+        <IdentifierFields v-model="model.documentType" label="Document type ID" name="documentType" :options="options.documentType" known="document-types" />
+        <IdentifierFields v-model="model.process" label="Process ID" name="process" :options="options.process" known="processes" />
         <FieldRow v-slot="{ field }" label="Transport profile" name="transportProfile" required>
           <select v-bind="field" v-model="model.transportProfile">
             <option v-if="!model.transportProfile" value=""></option>

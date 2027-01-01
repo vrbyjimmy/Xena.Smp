@@ -24,6 +24,7 @@ public static class SmpAdministration
         services.TryAddSingleton<SmpLoginRateLimiter>();
         services.TryAddScoped<SmpLoginService>();
         services.TryAddScoped<SmpUserAdministration>();
+        services.TryAddScoped<SmpProblemFinder>();
         services.TryAddSingleton<SmpFormReader>();
         services.ConfigureHttpJsonOptions(o => SmpAdminJson.Configure(o.SerializerOptions));
 
@@ -76,6 +77,7 @@ public static class SmpAdministration
                 SmpBulkChangeEndpoints.Map(administrators);
                 SmpUserEndpoints.Map(administrators);
                 SmpMonitoringEndpoints.Map(administrators);
+                SmpSystemEndpoints.Map(users, administrators);
             });
         });
     }

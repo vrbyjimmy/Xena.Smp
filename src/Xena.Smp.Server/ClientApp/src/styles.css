@@ -125,6 +125,7 @@ table.card { display: table; padding: 0; border-collapse: separate; border-spaci
 .badge.success { background: var(--success-back); }
 .badge.error { background: var(--error-back); color: inherit; }
 .badge.warning { background: var(--warning-back); }
+.identifier-name { color: var(--muted); font-size: 0.875rem; }
 .paging { display: flex; align-items: center; justify-content: center; gap: 1rem; padding: 0.5rem 0; }
 .service-information > header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.5rem; }
 .service-information > header > div:first-child { flex: 1 1 20rem; min-width: 0; overflow-wrap: anywhere; }

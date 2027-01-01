@@ -50,6 +50,18 @@ public sealed class SmpServerOptions
     /// <summary>The key that signs the responses.</summary>
     public SmpKeystoreOptions Keystore { get; set; } = new();
 
+    /// <summary>
+    /// The certificates of the authorities that may issue the certificates of the SML (and of the Peppol Directory,
+    /// unless it has its own); empty = those of the system (<c>smp.truststore.*</c>).
+    /// </summary>
+    public SmpTruststoreOptions Truststore { get; set; } = new();
+
+    /// <summary>The proxy for all calls to the outside; empty = that of the system (<c>HTTPS_PROXY</c>, <c>NO_PROXY</c>).</summary>
+    public SmpHttpProxyOptions HttpProxy { get; set; } = new();
+
+    /// <summary>The readable names of the document types and processes.</summary>
+    public SmpIdentifierNameOptions IdentifierNames { get; set; } = new();
+
     /// <summary>The REST API.</summary>
     public SmpRestOptions Rest { get; set; } = new();
 
@@ -205,6 +217,42 @@ public sealed class SmpKeystoreOptions
     public string? PrivateKeyPassword { get; set; }
 }
 
+/// <summary>Certificates that are trusted: a PKCS#12 or PEM file. A chain must end in a root certificate of it.</summary>
+public sealed class SmpTruststoreOptions
+{
+    /// <summary>The path of the file (<c>smp.truststore.path</c>).</summary>
+    public string? Path { get; set; }
+
+    /// <summary>The password of a PKCS#12 file (<c>smp.truststore.password</c>).</summary>
+    public string? Password { get; set; }
+}
+
+/// <summary>An HTTP proxy.</summary>
+public sealed class SmpHttpProxyOptions
+{
+    /// <summary>Its address, e.g. <c>http://proxy.example.org:8080</c> (<c>http.proxy.host</c>, <c>http.proxy.port</c>).</summary>
+    public string? Address { get; set; }
+
+    /// <summary>The user name, if it needs one (<c>http.proxy.username</c>).</summary>
+    public string? UserName { get; set; }
+
+    /// <summary>The password (<c>http.proxy.password</c>).</summary>
+    public string? Password { get; set; }
+
+    /// <summary>The hosts that are called without it; <c>*</c> stands for anything (<c>http.proxy.nonProxyHosts</c>).</summary>
+    public IList<string> Bypass { get; } = [];
+}
+
+/// <summary>Own lists of readable names instead of the built-in ones, in the XML format of phoss-SMP.</summary>
+public sealed class SmpIdentifierNameOptions
+{
+    /// <summary>The path of the file of the document types (<c>webapp.nicename.doctypes.path</c>).</summary>
+    public string? DocumentTypesPath { get; set; }
+
+    /// <summary>The path of the file of the processes (<c>webapp.nicename.processes.path</c>).</summary>
+    public string? ProcessesPath { get; set; }
+}
+
 /// <summary>The REST API.</summary>
 public sealed class SmpRestOptions
 {
@@ -297,6 +345,9 @@ public sealed class SmpSmlOptions
     /// <summary>How long a call may take; zero = no limit (<c>sml.request.timeout</c>).</summary>
     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>How long the connection may take (<c>sml.connection.timeout</c>).</summary>
+    public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(15);
+
     /// <summary>
     /// How many participants a node registers, removes or migrates at a time. Each keeps a connection to the database, so
     /// it must stay well below the pool of PgBouncer.
@@ -326,6 +377,15 @@ public sealed class SmpJobOptions
 /// <summary>The Peppol Directory. Its address, and whether it is used, are runtime settings.</summary>
 public sealed class SmpDirectoryOptions
 {
+    /// <summary>The key with which the SMP identifies itself; empty = the one that signs the responses (<c>pdclient.keystore.*</c>).</summary>
+    public SmpKeystoreOptions Keystore { get; set; } = new();
+
+    /// <summary>The trusted authorities; empty = those of <c>Smp:Truststore</c> (<c>pdclient.truststore.*</c>).</summary>
+    public SmpTruststoreOptions Truststore { get; set; } = new();
+
+    /// <summary>How long the connection may take (<c>pdclient.http.connect.timeout</c>).</summary>
+    public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(15);
+
     /// <summary>How long a call may take; zero = no limit.</summary>
     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(30);
 

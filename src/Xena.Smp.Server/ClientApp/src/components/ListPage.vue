@@ -19,6 +19,8 @@ const props = defineProps<{
   kinds?: string[]
   /** The text of a row that is searched, when the server sends all rows at once. */
   textOf?: (row: ListRows[P]) => string
+  /** Whether a row passes the filters, when the server sends all rows at once. */
+  matches?: (row: ListRows[P]) => boolean
 }>()
 const pageSize = 25
 const route = useRoute()
@@ -66,7 +68,7 @@ async function load() {
 
 function select(rows: ListRows[P][], skip: number): Page<ListRows[P]> {
   const words = search.value.toLowerCase()
-  const found = words && props.textOf ? rows.filter((r) => props.textOf!(r).toLowerCase().includes(words)) : rows
+  const found = rows.filter((r) => (props.matches?.(r) ?? true) && (!words || (props.textOf?.(r).toLowerCase().includes(words) ?? true)))
   return { items: found.slice(skip, skip + pageSize), totalCount: found.length }
 }
 
