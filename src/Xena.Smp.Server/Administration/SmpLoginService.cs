@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Xena.Smp.Audit;
 using Xena.Smp.Data.Entities;
+using Xena.Smp.Data.Managers;
 using Xena.Smp.Data.Security;
 using Xena.Smp.Server.Rest;
 
@@ -23,6 +24,7 @@ namespace Xena.Smp.Server.Administration;
 public sealed partial class SmpLoginService(
     UserManager<SmpUser> users,
     SmpUserGroups userGroups,
+    AdminSessionManager sessions,
     ISmpAuditor auditor,
     TimeProvider time,
     IOptions<SmpServerOptions> options,
@@ -157,8 +159,7 @@ public sealed partial class SmpLoginService(
     }
 
     /// <summary>
-    /// Ends all logins of the user, in other browsers too: the server keeps no list of them, and a copy of the cookie
-    /// must not go on working.
+    /// Ends the login: a copy of its cookie is of no use either. Logins of the user in other browsers go on, as in phoss-SMP.
     /// </summary>
     public async Task LogoutAsync(HttpContext context)
     {
@@ -169,7 +170,11 @@ public sealed partial class SmpLoginService(
         await context.SignOutAsync(IdentityConstants.TwoFactorUserIdScheme);
         if (context.User.FindFirstValue(ClaimTypes.NameIdentifier) is { } id)
         {
-            await EndLoginsAsync(id);
+            if (SmpLoginCookies.GetSessionId(context.User) is { Length: > 0 } session)
+            {
+                await sessions.EndAsync(session);
+            }
+
             await auditor.AuditAsync(AuditActionType.Execute, true, "logout", id);
         }
 
@@ -241,25 +246,6 @@ public sealed partial class SmpLoginService(
         return new(StatusCodes.Status400BadRequest, "LockedOut", "Too many wrong passwords. Wait a few minutes and try again.");
     }
 
-    private async Task EndLoginsAsync(string userId)
-    {
-        IdentityResult result;
-        var attempt = 0;
-        do
-        {
-            // read again when the user was changed at the same time
-            if (await users.FindByIdAsync(userId) is not { } user)
-            {
-                return;
-            }
-
-            result = await users.UpdateSecurityStampAsync(user);
-        }
-        while (!result.Succeeded && ++attempt < 5);
-
-        SmpAdminException.ThrowIfFailed(result);
-    }
-
     private static void VerifyNothing(string password) => new SmpPasswordHasher().VerifyHashedPassword(DummyUser, DummyHash.Value, password);
 
     // the password was right: the user may know why
@@ -306,7 +292,10 @@ public sealed partial class SmpLoginService(
             roleIds = await CheckAllowedAsync(user);
         }
 
-        await SmpLoginCookies.SignInAsync(context, user!, roleIds, time.GetUtcNow());
+        var now = time.GetUtcNow();
+        var address = SmpClientAddress.Get(context, options.Value.GetTrustedProxies());
+        var session = await sessions.CreateAsync(user!, address?.ToString(), context.Request.Headers.UserAgent.ToString(), now - options.Value.Administration.LongestSession);
+        await SmpLoginCookies.SignInAsync(context, user!, roleIds, now, session);
         await auditor.AuditAsync(AuditActionType.Execute, true, "login-user", user!.Id, user.UserName);
         LogSucceeded(SmpPublicApiMiddleware.LogEscape(user.UserName));
         return user;

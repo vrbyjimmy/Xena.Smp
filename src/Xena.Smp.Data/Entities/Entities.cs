@@ -252,3 +252,38 @@ public sealed class TomcatSessionRow
     public string? AppName { get; set; }
     public byte[]? SessionData { get; set; }
 }
+
+/// <summary>A login of the administration (<c>smp_admin_session</c>; not a table of phoss-SMP, which keeps its logins in memory).</summary>
+public sealed class AdminSessionRow
+{
+    /// <summary>The ID, which the cookie of the login has too.</summary>
+    public string Id { get; set; } = null!;
+
+    /// <summary>The user.</summary>
+    public string UserId { get; set; } = null!;
+
+    /// <summary>The security stamp of the user: when it has changed, the login has ended.</summary>
+    public string Stamp { get; set; } = null!;
+
+    /// <summary>When the user logged in.</summary>
+    public DateTimeOffset LoginDateTime { get; set; }
+
+    /// <summary>When the last call was made, to the minute.</summary>
+    public DateTimeOffset LastAccessDateTime { get; set; }
+
+    /// <summary>The address of the client.</summary>
+    public string? Address { get; set; }
+
+    /// <summary>The browser as it names itself.</summary>
+    public string? UserAgent { get; set; }
+}
+
+/// <summary>A log level set while the servers run (<c>smp_log_level</c>; not a table of phoss-SMP, where it lasts until the restart).</summary>
+public sealed class LogLevelRow
+{
+    /// <summary>The start of the names of the loggers; empty = all that have no level of their own.</summary>
+    public string Category { get; set; } = null!;
+
+    /// <summary>The name of the level.</summary>
+    public string Level { get; set; } = null!;
+}

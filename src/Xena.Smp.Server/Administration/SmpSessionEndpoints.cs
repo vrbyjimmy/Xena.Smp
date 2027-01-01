@@ -38,7 +38,9 @@ public sealed record ApplicationResponse(
     bool TwoFactorEnabled,
     bool ShowExtensions,
     bool SystemMessageMarkdown,
-    bool IsHrEDelivery)
+    bool IsHrEDelivery,
+    bool ShowSessions,
+    bool NetworkTools)
 {
     /// <summary>That of a configuration.</summary>
     public static ApplicationResponse Of(SmpServerOptions options)
@@ -57,7 +59,9 @@ public sealed record ApplicationResponse(
             administration.TwoFactorEnabled,
             administration.ShowExtensions,
             administration.SystemMessageMarkdown,
-            options.HrEDelivery.Enabled);
+            options.HrEDelivery.Enabled,
+            administration.ShowSessions,
+            administration.NetworkTools);
     }
 }
 

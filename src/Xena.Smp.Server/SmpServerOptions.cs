@@ -113,6 +113,9 @@ public sealed class SmpServerOptions
     /// <summary>The name, the logo, the public page and the imprint.</summary>
     public SmpAppearanceOptions Appearance { get; set; } = new();
 
+    /// <summary>The mail server and who gets the errors by e-mail.</summary>
+    public SmpMailOptions Mail { get; set; } = new();
+
     /// <summary>How long the checks of <c>/smp-ready</c> may take (<c>smp.ready.timeout</c>); zero = no limit.</summary>
     public TimeSpan ReadyTimeout { get; set; } = TimeSpan.FromSeconds(2);
 
@@ -542,8 +545,54 @@ public sealed class SmpAdministrationOptions
     /// <summary>Whether administrators see the environment variables of the server (<c>webapp.page.admin.sysinfo.envvars.disabled</c> is its opposite).</summary>
     public bool ShowEnvironmentVariables { get; set; } = true;
 
+    /// <summary>Whether administrators may call addresses and try ports from the server, to find out what it can reach.</summary>
+    public bool NetworkTools { get; set; } = true;
+
     /// <summary>The Content Security Policy of the pages.</summary>
     public SmpContentSecurityOptions ContentSecurity { get; set; } = new();
+}
+
+/// <summary>E-mails about the errors of the server (<c>Smp:Mail</c>); without host, sender and receiver none are sent.</summary>
+public sealed class SmpMailOptions
+{
+    /// <summary>The name of the SMTP server (<c>smp.smtp.hostname</c>).</summary>
+    public string? Host { get; set; }
+
+    /// <summary>Its port (<c>smp.smtp.port</c>); empty = 465 with <see cref="Ssl"/>, 587 with <see cref="StartTls"/>, else 25.</summary>
+    public int? Port { get; set; }
+
+    /// <summary>The user name, if it needs one (<c>smp.smtp.username</c>).</summary>
+    public string? UserName { get; set; }
+
+    /// <summary>The password (<c>smp.smtp.password</c>).</summary>
+    public string? Password { get; set; }
+
+    /// <summary>TLS from the start (<c>smp.smtp.ssl</c>).</summary>
+    public bool Ssl { get; set; }
+
+    /// <summary>TLS after the greeting (<c>smp.smtp.starttls</c>, which is off in phoss-SMP); without effect with <see cref="Ssl"/>.</summary>
+    public bool StartTls { get; set; } = true;
+
+    /// <summary>How long the connection and each answer may take (<c>smp.smtp.connectiontimeoutms</c>, <c>smp.smtp.sockettimeoutms</c>).</summary>
+    public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>The address of the sender (<c>smp.errorhandler.sender.email</c>).</summary>
+    public string? From { get; set; }
+
+    /// <summary>The name of the sender (<c>smp.errorhandler.sender.name</c>); empty = the name of the application.</summary>
+    public string? FromName { get; set; }
+
+    /// <summary>The address of the receiver, or several with commas (<c>smp.errorhandler.receiver.email</c>).</summary>
+    public string? To { get; set; }
+
+    /// <summary>Whether e-mails are sent.</summary>
+    [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(true, nameof(Host), nameof(From), nameof(To))]
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(Host) && !string.IsNullOrWhiteSpace(From) && !string.IsNullOrWhiteSpace(To);
+
+    /// <summary>Whether the values can be used.</summary>
+    public bool IsValid => Port is null or (>= 1 and <= 65535) && Timeout > TimeSpan.Zero && Timeout <= TimeSpan.FromMinutes(10)
+        && (string.IsNullOrWhiteSpace(From) || MimeKit.MailboxAddress.TryParse(From, out _))
+        && (string.IsNullOrWhiteSpace(To) || MimeKit.InternetAddressList.TryParse(To, out _));
 }
 
 /// <summary>The Content Security Policy of the pages.</summary>

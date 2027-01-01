@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.ResponseCompression;
@@ -55,6 +56,7 @@ public static class SmpServerServiceCollectionExtensions
             .Validate(o => o.Administration.SessionTimeout >= TimeSpan.FromMinutes(1) && o.Administration.LongestSession >= o.Administration.SessionTimeout && o.Administration.LoginAttemptsPerMinute >= 0 && !string.IsNullOrWhiteSpace(o.Administration.TwoFactorIssuer)
                 && !o.Administration.TwoFactorIssuer.Contains(':', StringComparison.Ordinal), "Smp:Administration:SessionTimeout is less than a minute, LongestSession is shorter than SessionTimeout, LoginAttemptsPerMinute is negative, or TwoFactorIssuer is empty or has a colon")
             .Validate(o => !o.HrEDelivery.Enabled || (o.RestType == "bdxr" && SgPredefinedCustomProperty.HrOib.IsValueValid(o.HrEDelivery.AccessPointOib)), "Smp:HrEDelivery needs the Smp:RestType 'bdxr' and an AccessPointOib of 11 digits")
+            .Validate(o => o.Mail.IsValid, "Smp:Mail:From or To is no e-mail address, or Port or Timeout is out of range")
             .Validate(o => o.Appearance.IsValid, "Smp:Appearance:ApplicationName or DirectoryName is empty, LogoUrl is no https URL, or ImprintUrl is no http, https or mailto URL")
             .Validate(o => o.OpenTelemetry.IsValid, "Smp:OpenTelemetry:Endpoint is no http or https URL, or MetricsInterval is not between 1 second and 1 day")
             .ValidateOnStart();
@@ -75,7 +77,23 @@ public static class SmpServerServiceCollectionExtensions
         services.TryAddSingleton<SmpCertificateStores>();
         services.TryAddSingleton(p => new SmpOutboundHttp(p.GetRequiredService<SmpSigningKey>(), p.GetRequiredService<SmpCertificateStores>(), p.GetRequiredService<IOptions<SmpServerOptions>>()));
         services.TryAddSingleton<SmpIdentifierNames>();
+        services.TryAddSingleton<SmpPeriodicTasks>();
         services.AddHostedService<SmpFileWatcher>();
+        services.TryAddSingleton<SmpStatistics>();
+        services.AddHostedService(p => p.GetRequiredService<SmpStatistics>());
+
+        // the log levels of the database come over those of the configuration
+        services.TryAddSingleton<SmpLogLevels>();
+        services.AddSingleton<IPostConfigureOptions<LoggerFilterOptions>>(p => p.GetRequiredService<SmpLogLevels>());
+        services.AddSingleton<IOptionsChangeTokenSource<LoggerFilterOptions>>(p => p.GetRequiredService<SmpLogLevels>());
+        services.TryAddSingleton<SmpLogLevelWatcher>();
+        services.AddHostedService(p => p.GetRequiredService<SmpLogLevelWatcher>());
+
+        // errors by e-mail
+        services.TryAddSingleton<SmpErrorLog>();
+        services.AddSingleton<ILoggerProvider>(p => p.GetRequiredService<SmpErrorLog>());
+        services.TryAddSingleton<SmpErrorMailer>();
+        services.AddHostedService(p => p.GetRequiredService<SmpErrorMailer>());
         services.TryAddSingleton<SmlConnector>();
         services.TryAddSingleton<IRegistrationHook, SmlRegistrationHook>();
         services.TryAddSingleton<SmlPublisherRegistration>();

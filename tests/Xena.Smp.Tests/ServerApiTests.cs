@@ -1,0 +1,263 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Xena.Smp.Server;
+
+namespace Xena.Smp.Tests;
+
+/// <summary>Logins, log levels, statistics, the database, e-mails, the environment and the network tools.</summary>
+[TestClass]
+public sealed class ServerApiTests : ManagementApiTestBase
+{
+    private static async Task<AdminApiClient> LoginAsync(SmpTestHost host)
+    {
+        var client = new AdminApiClient(host.Client);
+        await client.LoginAsync(AdminName, Password);
+        return client;
+    }
+
+    [TestMethod]
+    public async Task Logins_AreListedOnAllNodes_AndCanBeEnded()
+    {
+        var other = await StartAsync();
+        var (first, second) = (await LoginAsync(Host), await LoginAsync(other));
+        var logins = (await first.GetAsync("/api/logins")).AsArray();
+        Assert.HasCount(2, logins);
+        Assert.AreEqual(1, logins.Count(l => (bool)l!["isCurrent"]!));
+        Assert.IsTrue(logins.All(l => (string?)l!["userName"] == AdminName));
+
+        // it ends at once, on the other node too
+        var id = (string)logins.Single(l => !(bool)l!["isCurrent"]!)!["id"]!;
+        await first.CallAsync(HttpMethod.Delete, "/api/logins/" + id, expected: HttpStatusCode.NoContent);
+        await second.RefusedAsync(HttpStatusCode.Unauthorized, "NotLoggedIn", HttpMethod.Get, "/api/session");
+        await first.CallAsync(HttpMethod.Delete, "/api/logins/" + id, expected: HttpStatusCode.NotFound);
+        Assert.HasCount(1, (await first.GetAsync("/api/logins")).AsArray());
+
+        // a change of the password ends the others, and keeps this one in the list
+        await second.LoginAsync(AdminName, Password);
+        await first.CallAsync(HttpMethod.Put, "/api/account/password", new { currentPassword = Password, newPassword = "Other-Pass2" }, HttpStatusCode.NoContent);
+        var left = (await first.GetAsync("/api/logins")).AsArray();
+        Assert.IsTrue((bool)left.Single()!["isCurrent"]!);
+    }
+
+    [TestMethod]
+    public async Task Logins_AreHiddenByTheConfiguration()
+    {
+        var host = await StartAsync(new() { ["Smp:Administration:ShowSessions"] = "false", ["Smp:Administration:NetworkTools"] = "false" });
+        var admin = await LoginAsync(host);
+        await admin.CallAsync(HttpMethod.Get, "/api/logins", expected: HttpStatusCode.NotFound);
+        await admin.CallAsync(HttpMethod.Post, "/api/tools/ports", new { host = "127.0.0.1", ports = "1" }, HttpStatusCode.NotFound);
+        await admin.CallAsync(HttpMethod.Post, "/api/tools/http", new { url = "https://example.org/", @as = "sml" }, HttpStatusCode.NotFound);
+    }
+
+    [TestMethod]
+    public async Task LogLevel_CountsAtOnce_AndOnTheOtherNodesSoon()
+    {
+        var settings = new Dictionary<string, string?> { ["Logging:LogLevel:Default"] = "Warning", ["Logging:LogLevel:Own"] = "Error", ["Logging:Capture:LogLevel:Own"] = "Critical" };
+        var capture = new Capture();
+        var host = await StartAsync(settings, services: s => s.AddSingleton<ILoggerProvider>(capture));
+        var other = await StartAsync(settings);
+        var admin = await LoginAsync(host);
+        var logger = host.Get<ILoggerFactory>().CreateLogger("Own.Part");
+        Assert.IsFalse(logger.IsEnabled(LogLevel.Error));
+
+        var levels = (await admin.CallAsync(HttpMethod.Put, "/api/log-levels", new { category = "own", level = "debug" })).AsArray();
+        var own = levels.Single(l => (string?)l!["category"] == "own")!;
+        Assert.AreEqual("error", (string?)own["configured"]);
+        Assert.IsTrue((bool)own["isSet"]!);
+        Assert.IsTrue(logger.IsEnabled(LogLevel.Debug));
+        Assert.IsFalse(logger.IsEnabled(LogLevel.Trace));
+        logger.LogDebug("seen");
+        Assert.Contains("seen", capture.Messages);
+
+        await other.Get<SmpLogLevelWatcher>().ReadAsync(CancellationToken.None);
+        Assert.IsTrue(other.Get<SmpLogLevels>().Levels.ContainsKey("OWN"));
+        levels = (await admin.CallAsync(HttpMethod.Put, "/api/log-levels", new { category = "Own", level = (string?)null })).AsArray();
+        Assert.IsFalse(levels.Any(l => (bool)l!["isSet"]!));
+        Assert.IsFalse(logger.IsEnabled(LogLevel.Error));
+        await admin.RefusedAsync(HttpStatusCode.BadRequest, "InvalidCategory", HttpMethod.Put, "/api/log-levels", new { category = "a b", level = "debug" });
+    }
+
+    [TestMethod]
+    public async Task StatisticsDatabaseAndSystem_AreTold()
+    {
+        var host = await StartAsync();
+        var admin = await LoginAsync(host);
+        using (await host.Client.GetAsync("/iso6523-actorid-upis::9915:nobody"))
+        {
+            // counted
+        }
+
+        var statistics = await admin.GetAsync("/api/statistics");
+        var request = statistics["requests"]!.AsArray().Single(r => (string?)r!["status"] == "404")!;
+        Assert.AreEqual("GET", (string?)request["method"]);
+        Assert.AreEqual(1, (int)request["count"]!);
+        Assert.Contains("Read the log levels", statistics["tasks"]!.ToJsonString());
+
+        var database = await admin.GetAsync("/api/database");
+        Assert.StartsWith("PostgreSQL", (string)database["version"]!);
+        Assert.IsGreaterThan(0, (long)database["size"]!);
+        Assert.Contains("LoginsAndLogLevels", database["migrations"]!.ToJsonString());
+        Assert.Contains("xena-smp-predefined-data", database["migrations"]!.ToJsonString());
+
+        Environment.SetEnvironmentVariable("XENA_TEST_PASSWORD", "hidden-1");
+        Environment.SetEnvironmentVariable("XENA_TEST_TEXT", "shown-1");
+        var system = (await admin.GetAsync("/api/system-information")).ToJsonString();
+        Assert.Contains("shown-1", system);
+        Assert.Contains(".NET", system);
+        Assert.DoesNotContain("hidden-1", system);
+        Assert.DoesNotContain("__Secure-xena-smp", system);
+
+        var without = await StartAsync(new() { ["Smp:Administration:ShowEnvironmentVariables"] = "false" });
+        Assert.DoesNotContain("shown-1", (await (await LoginAsync(without)).GetAsync("/api/system-information")).ToJsonString());
+    }
+
+    [TestMethod]
+    [DataRow("PGPASSWORD", "x", true)]
+    [DataRow("SMTP_PWD", "x", true)]
+    [DataRow("DATABASE", "Host=db;Password=x", true)]
+    [DataRow("PROXY", "http://user:x@proxy/", true)]
+    [DataRow("Cookie", "x", true)]
+    [DataRow("PATH", "/usr/bin", false)]
+    public void Secrets_AreFound(string name, string value, bool isSecret) => Assert.AreEqual(isSecret, Server.Administration.SmpSystemInformation.IsSecret(name, value));
+
+    [TestMethod]
+    public async Task Errors_AreSentByMail_OnceAnHour_AndAgainWhenItFailed()
+    {
+        using var smtp = new FakeSmtp();
+        var host = await StartAsync(new()
+        {
+            ["Smp:Mail:Host"] = "127.0.0.1", ["Smp:Mail:Port"] = smtp.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), ["Smp:Mail:StartTls"] = "false",
+            ["Smp:Mail:From"] = "smp@example.org", ["Smp:Mail:To"] = "a@example.org, b@example.org",
+        });
+        var admin = await LoginAsync(host);
+        var mailer = host.Get<SmpErrorMailer>();
+        var logger = host.Get<ILoggerFactory>().CreateLogger("My.Part");
+        logger.LogWarning("not this");
+        logger.LogError(new InvalidOperationException("the reason"), "It broke");
+        await mailer.SendErrorsAsync(CancellationToken.None);
+        logger.LogError("It broke again");
+        await mailer.SendErrorsAsync(CancellationToken.None);
+        var mail = smtp.Mails.Single();
+        foreach (var part in new[] { "a@example.org", "b@example.org", "My.Part", "It broke", "the reason" })
+        {
+            Assert.Contains(part, mail);
+        }
+
+        Assert.DoesNotContain("not this", mail);
+        Assert.DoesNotContain("again", mail);
+
+        smtp.IsRefusing = true;
+        logger.LogError(new EventId(7), "Another one");
+        await mailer.SendErrorsAsync(CancellationToken.None);
+        var failed = (await admin.GetAsync("/api/mails"))["failed"]!.AsArray().Single()!;
+        Assert.Contains("Another one", (string)failed["body"]!);
+        await admin.CallAsync(HttpMethod.Post, $"/api/mails/{failed["id"]}/send", expected: HttpStatusCode.ServiceUnavailable);
+        await admin.CallAsync(HttpMethod.Post, "/api/mails/test", expected: HttpStatusCode.ServiceUnavailable);
+        smtp.IsRefusing = false;
+        await admin.CallAsync(HttpMethod.Post, $"/api/mails/{failed["id"]}/send", expected: HttpStatusCode.NoContent);
+        await admin.CallAsync(HttpMethod.Post, "/api/mails/test", expected: HttpStatusCode.NoContent);
+        Assert.IsEmpty((await admin.GetAsync("/api/mails"))["failed"]!.AsArray());
+        Assert.HasCount(3, smtp.Mails);
+        await admin.CallAsync(HttpMethod.Delete, "/api/mails/x", expected: HttpStatusCode.NotFound);
+    }
+
+    [TestMethod]
+    public async Task NetworkTools_TellWhatTheServerReaches()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var (open, closed) = (((IPEndPoint)listener.LocalEndpoint).Port, TestGarnet.GetFreePort());
+        var host = await StartAsync();
+        var admin = await LoginAsync(host);
+        var ports = (await admin.CallAsync(HttpMethod.Post, "/api/tools/ports", new { host = "127.0.0.1", ports = $"{open}, {closed}" }))["ports"]!.AsArray();
+        Assert.IsTrue((bool)ports[0]!["isOpen"]!);
+        Assert.IsFalse((bool)ports[1]!["isOpen"]!);
+        Assert.IsNotNull(ports[1]!["error"]);
+        await admin.RefusedAsync(HttpStatusCode.BadRequest, "InvalidPorts", HttpMethod.Post, "/api/tools/ports", new { host = "127.0.0.1", ports = "0" });
+        await admin.RefusedAsync(HttpStatusCode.BadRequest, "InvalidUrl", HttpMethod.Post, "/api/tools/http", new { url = "file:///etc/passwd", @as = "sml" });
+
+        // the tests have no network
+        var answer = await admin.CallAsync(HttpMethod.Post, "/api/tools/http", new { url = "https://sml.example.org/", @as = "otherSmp" });
+        Assert.IsNotNull(answer["error"]);
+        Assert.IsNull(answer["status"]);
+    }
+
+    [ProviderAlias("Capture")]
+    private sealed class Capture : ILoggerProvider, ILogger
+    {
+        public List<string> Messages { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public void Dispose()
+        {
+            // nothing to free
+        }
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull
+            => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
+    }
+
+    /// <summary>A mail server that keeps what it gets.</summary>
+    private sealed class FakeSmtp : IDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+
+        public FakeSmtp()
+        {
+            _listener.Start();
+            _ = RunAsync();
+        }
+
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+        public bool IsRefusing { get; set; }
+
+        public List<string> Mails { get; } = [];
+
+        public void Dispose() => _listener.Dispose();
+
+        private async Task RunAsync()
+        {
+            try
+            {
+                while (true)
+                {
+                    using var client = await _listener.AcceptTcpClientAsync();
+                    using var reader = new StreamReader(client.GetStream(), Encoding.UTF8);
+                    await using var writer = new StreamWriter(client.GetStream(), new UTF8Encoding(false)) { NewLine = "\r\n", AutoFlush = true };
+                    await writer.WriteLineAsync("220 test");
+                    while (await reader.ReadLineAsync() is { } line)
+                    {
+                        if (line == "DATA")
+                        {
+                            await writer.WriteLineAsync("354 go on");
+                            var mail = new StringBuilder();
+                            while (await reader.ReadLineAsync() is { } text && text != ".")
+                            {
+                                mail.AppendLine(text);
+                            }
+
+                            Mails.Add(mail.ToString());
+                        }
+
+                        await writer.WriteLineAsync(line.StartsWith("MAIL", StringComparison.Ordinal) && IsRefusing ? "550 no" : line == "QUIT" ? "221 bye" : "250 ok");
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is SocketException or ObjectDisposedException or IOException)
+            {
+                // the test has ended
+            }
+        }
+    }
+}

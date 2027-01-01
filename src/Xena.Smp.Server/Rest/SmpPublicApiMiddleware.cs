@@ -481,7 +481,7 @@ public sealed partial class SmpPublicApiMiddleware
     private async Task WriteErrorAsync(HttpContext context, SmpServerException ex)
     {
         var status = GetStatusCode(ex, context.Request.Method, _options.Rest.DeleteNotFoundOk);
-        LogQueryFailed(context.Request.Method, LogEscape(context.Request.Path.Value), status, LogEscape(ex.Message), _options.Rest.LogExceptions ? ex : null);
+        LogQueryFailed(GetLogLevel(status), context.Request.Method, LogEscape(context.Request.Path.Value), status, LogEscape(ex.Message), _options.Rest.LogExceptions ? ex : null);
         await WriteErrorAsync(context, ex, status, _options.Rest.PayloadOnError);
     }
 
@@ -501,6 +501,9 @@ public sealed partial class SmpPublicApiMiddleware
         SmpServiceUnavailableException => StatusCodes.Status503ServiceUnavailable,
         _ => StatusCodes.Status500InternalServerError,
     };
+
+    /// <summary>An answer 500 is an error of the server; the others tell what is wrong with the request, or to come again.</summary>
+    public static LogLevel GetLogLevel(int status) => status == StatusCodes.Status500InternalServerError ? LogLevel.Error : LogLevel.Information;
 
     /// <summary>Writes an error response: the status and, when <paramref name="payloadOnError"/>, the message as text.</summary>
     public static async Task WriteErrorAsync(HttpContext context, SmpServerException exception, int status, bool payloadOnError)
@@ -557,6 +560,6 @@ public sealed partial class SmpPublicApiMiddleware
     [LoggerMessage(Level = LogLevel.Debug, Message = "[REST API] {Method} /{Path}")]
     private partial void LogQueryCore(string method, string path);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "[REST API] {Method} {Path} answered {Status}: {Reason}")]
-    private partial void LogQueryFailed(string method, string path, int status, string reason, Exception? exception);
+    [LoggerMessage(Message = "[REST API] {Method} {Path} answered {Status}: {Reason}")]
+    private partial void LogQueryFailed(LogLevel level, string method, string path, int status, string reason, Exception? exception);
 }

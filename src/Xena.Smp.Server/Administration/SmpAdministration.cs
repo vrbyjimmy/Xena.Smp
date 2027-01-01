@@ -78,6 +78,8 @@ public static class SmpAdministration
                 SmpUserEndpoints.Map(administrators);
                 SmpMonitoringEndpoints.Map(administrators);
                 SmpSystemEndpoints.Map(users, administrators);
+                SmpServerEndpoints.Map(administrators);
+                SmpNetworkToolEndpoints.Map(administrators);
             });
         });
     }

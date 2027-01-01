@@ -68,7 +68,7 @@ public sealed partial class SmpManagementApiMiddleware(
             
             // the path of an inbound migration has the migration key, which may still be valid
             var path = segments![0] == "migration" ? route.Template : SmpPublicApiMiddleware.LogEscape(context.Request.Path.Value);
-            LogFailed(context.Request.Method, path, status, SmpPublicApiMiddleware.LogEscape(ex.Message), _options.Rest.LogExceptions ? ex : null);
+            LogFailed(SmpPublicApiMiddleware.GetLogLevel(status), context.Request.Method, path, status, SmpPublicApiMiddleware.LogEscape(ex.Message), _options.Rest.LogExceptions ? ex : null);
             if (context.Response.HasStarted)
             {
                 throw;
@@ -327,8 +327,8 @@ public sealed partial class SmpManagementApiMiddleware(
     private Route Public(string name, string template, Func<HttpContext, SmpApiUser?, Task> handler)
         => new(name, template, false, true, async c => await handler(c, await authenticator.TryAuthenticateAsync(c)));
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "[REST API] {Method} {Path} answered {Status}: {Reason}")]
-    private partial void LogFailed(string method, string path, int status, string reason, Exception? exception);
+    [LoggerMessage(Message = "[REST API] {Method} {Path} answered {Status}: {Reason}")]
+    private partial void LogFailed(LogLevel level, string method, string path, int status, string reason, Exception? exception);
 
     private sealed record Route(string Name, string Template, bool IsWrite, bool IsPublic, Func<HttpContext, Task> Handler);
 }
