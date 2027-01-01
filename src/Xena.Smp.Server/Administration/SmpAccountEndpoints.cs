@@ -44,7 +44,7 @@ internal static class SmpAccountEndpoints
         {
             var user = await logins.ConfirmPasswordAsync(context, request.CurrentPassword);
             SmpAdminException.ThrowIfFailed(await users.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword));
-            await logins.RenewAsync(context);
+            await logins.RenewAsync(context, user);
             return TypedResults.NoContent();
         }).LimitAttempts();
 
@@ -56,7 +56,7 @@ internal static class SmpAccountEndpoints
         {
             var user = await logins.ConfirmPasswordAsync(context, request.CurrentPassword);
             SmpAdminException.ThrowIfFailed(await users.ResetAuthenticatorKeyAsync(user));
-            await logins.RenewAsync(context);
+            await logins.RenewAsync(context, user);
             var secret = (await users.GetAuthenticatorKeyAsync(user))!;
             return new TwoFactorSetupResponse(secret, GetUri(options.Value.Administration.TwoFactorIssuer, user.UserName, secret));
         }).LimitAttempts();
@@ -77,7 +77,7 @@ internal static class SmpAccountEndpoints
 
             var (result, codes) = await ((SmpUserManager)users).EnableTwoFactorAsync(user, RecoveryCodeCount);
             SmpAdminException.ThrowIfFailed(result);
-            await logins.RenewAsync(context);
+            await logins.RenewAsync(context, user);
             return new RecoveryCodesResponse(codes);
         }).LimitAttempts();
 
@@ -97,7 +97,7 @@ internal static class SmpAccountEndpoints
         {
             var user = await logins.ConfirmPasswordAsync(context, request.CurrentPassword);
             SmpAdminException.ThrowIfFailed(await ((SmpUserManager)users).RemoveTwoFactorAsync(user));
-            await logins.RenewAsync(context);
+            await logins.RenewAsync(context, user);
             return TypedResults.NoContent();
         }).LimitAttempts();
     }

@@ -99,6 +99,23 @@ public sealed class AdminLoginTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task OldPassword_IsNoUse_WhenItIsReplacedDuringTheCheck()
+    {
+        var hasher = new PausingHasher();
+        var host = await StartAsync(new() { ["Smp:Administration:LoginAttemptsPerMinute"] = "0" }, services: s => s.AddSingleton<IPasswordHasher<SmpUser>>(hasher));
+        var browser = Browser(host);
+        await browser.LoginAsync(AdminName);
+        hasher.AfterCheck = () => ResetPasswordAsync("Other-Pass2");
+        await Browser(host).LoginAsync(AdminName, expected: HttpStatusCode.Unauthorized);
+
+        await browser.LoginAsync(AdminName, "Other-Pass2");
+        hasher.AfterCheck = () => ResetPasswordAsync(Password);
+        await browser.RefusedAsync(HttpStatusCode.Unauthorized, "NotLoggedIn", HttpMethod.Post, "/api/account/two-factor", new { currentPassword = "Other-Pass2" });
+
+        Task ResetPasswordAsync(string password) => WithUserAsync(AdminId, async (users, user) => await users.ResetPasswordAsync(user, await users.GeneratePasswordResetTokenAsync(user), password));
+    }
+
+    [TestMethod]
     public async Task Login_ErrorDetails_AreAnOption()
     {
         var host = await StartAsync(new() { ["Smp:Administration:LoginErrorDetails"] = "true" });
@@ -433,6 +450,29 @@ public sealed class AdminLoginTests : ManagementApiTestBase
     }
 
     private AdminApiClient Browser(SmpTestHost? host = null) => new((host ?? Host).Client);
+
+    /// <summary>Does something once, right after a password was checked.</summary>
+    private sealed class PausingHasher : IPasswordHasher<SmpUser>
+    {
+        private readonly SmpPasswordHasher _hasher = new();
+
+        public Func<Task>? AfterCheck { get; set; }
+
+        public string HashPassword(SmpUser user, string password) => _hasher.HashPassword(user, password);
+
+        public PasswordVerificationResult VerifyHashedPassword(SmpUser user, string hashedPassword, string providedPassword)
+        {
+            var result = _hasher.VerifyHashedPassword(user, hashedPassword, providedPassword);
+            var afterCheck = AfterCheck;
+            AfterCheck = null;
+            if (afterCheck is not null)
+            {
+                Task.Run(afterCheck).GetAwaiter().GetResult();
+            }
+
+            return result;
+        }
+    }
 
     private async Task WithUserAsync(string id, Func<UserManager<SmpUser>, SmpUser, Task<IdentityResult>> change)
     {

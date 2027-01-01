@@ -161,6 +161,9 @@ public sealed class ApiAuthenticationTests : ManagementApiTestBase
         Assert.IsNotNull(response.Headers.RetryAfter);
         await AssertStatusAsync(HttpStatusCode.OK, await SendAsync(HttpMethod.Get, "/servicegroupids/all", Bearer(secret), host: host));
 
+        // a read that gives the owner more must not answer as if nobody had logged in
+        await AssertStatusAsync(HttpStatusCode.TooManyRequests, await SendAsync(HttpMethod.Get, Path(Participant) + "/customproperties", Basic(UserName), host: host));
+
         // the administration has a count of its own
         await new AdminApiClient(host.Client).LoginAsync(AdminName);
     }

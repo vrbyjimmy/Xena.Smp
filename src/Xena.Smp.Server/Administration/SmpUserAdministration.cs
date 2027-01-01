@@ -115,8 +115,11 @@ public sealed class SmpUserAdministration(UserManager<SmpUser> users, UserDirect
         {
             // read after the user: a change in between makes the save fail, and all of this is done again
             SmpRecordVersion.Check(GetVersion(await directory.GetAsync(id, cancellationToken) ?? throw NotFound(id)), request.Version);
+            var isDisabledNow = request.Disabled && !user.Disabled;
             Apply(user, request);
-            return await _users.UpdateAsync(user);
+
+            // the logins of a disabled user must not come back when it is enabled again
+            return isDisabledNow ? await _users.UpdateSecurityStampAsync(user) : await _users.UpdateAsync(user);
         });
         return await GetAsync(id, cancellationToken);
     }

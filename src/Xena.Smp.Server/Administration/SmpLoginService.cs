@@ -86,10 +86,18 @@ public sealed partial class SmpLoginService(
         }
 
         // other attempts at the same time may have locked the user out: then the right password is no use either
+        var stamp = user.SecurityStamp;
         user = await users.FindByIdAsync(user.Id);
         if (user is null || await users.IsLockedOutAsync(user))
         {
             throw user is null ? Failed(userName, "The user does not exist") : await FailedAsync(user, "user-is-locked-out", "The user is locked out after too many failed logins");
+        }
+
+        // the password may have been replaced meanwhile. From here on the login stands for the user as read now: each
+        // later change of the password makes its stamp outdated.
+        if (user.SecurityStamp != stamp && !await users.CheckPasswordAsync(user, password))
+        {
+            throw await FailedAsync(user, "invalid-password", "The password was changed during the login");
         }
 
         var roleIds = await CheckAllowedAsync(user);
@@ -131,7 +139,13 @@ public sealed partial class SmpLoginService(
             throw new SmpAdminException(StatusCodes.Status401Unauthorized, "InvalidCode", "The code is wrong or was used before. Try again with a new one.");
         }
 
+        var stamp = user.SecurityStamp;
         user = await users.FindByIdAsync(user.Id);
+        if (user is not null && user.SecurityStamp != stamp)
+        {
+            throw Failed(user.UserName, "The password or the two-factor login was changed during the login");
+        }
+
         if (user is null || await users.IsLockedOutAsync(user))
         {
             throw user is null ? Failed(string.Empty, "The user does not exist") : await FailedAsync(user, "user-is-locked-out", "The user is locked out after too many failed logins");
@@ -149,14 +163,16 @@ public sealed partial class SmpLoginService(
     public async Task LogoutAsync(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+
+        // first: this browser is logged out whatever happens then
+        await context.SignOutAsync(IdentityConstants.ApplicationScheme);
+        await context.SignOutAsync(IdentityConstants.TwoFactorUserIdScheme);
         if (context.User.FindFirstValue(ClaimTypes.NameIdentifier) is { } id)
         {
             await EndLoginsAsync(id);
             await auditor.AuditAsync(AuditActionType.Execute, true, "logout", id);
         }
 
-        await context.SignOutAsync(IdentityConstants.ApplicationScheme);
-        await context.SignOutAsync(IdentityConstants.TwoFactorUserIdScheme);
         context.User = new ClaimsPrincipal();
     }
 
@@ -182,7 +198,13 @@ public sealed partial class SmpLoginService(
         }
 
         // as in a login: other attempts at the same time may have locked the user out
+        var stamp = user.SecurityStamp;
         user = await GetCurrentUserAsync(context);
+        if (user.SecurityStamp != stamp)
+        {
+            throw NotLoggedIn();
+        }
+
         if (await users.IsLockedOutAsync(user))
         {
             throw await LockedOutAsync(user);
@@ -197,15 +219,21 @@ public sealed partial class SmpLoginService(
     {
         ArgumentNullException.ThrowIfNull(context);
         return await users.FindByIdAsync(context.User.FindFirstValue(ClaimTypes.NameIdentifier)!)
-            ?? throw new SmpAdminException(StatusCodes.Status401Unauthorized, "NotLoggedIn", "Log in first");
+            ?? throw NotLoggedIn();
     }
 
-    /// <summary>Keeps the browser logged in after a change of the user that ended all its logins.</summary>
-    public async Task RenewAsync(HttpContext context)
+    /// <summary>
+    /// Keeps the browser logged in after a change of the user that ended all its logins. It takes the user as it was
+    /// saved: another change since then ends this login too.
+    /// </summary>
+    public async Task RenewAsync(HttpContext context, SmpUser user)
     {
-        var user = await GetCurrentUserAsync(context);
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(user);
         await SmpLoginCookies.RenewAsync(context, user, await userGroups.GetRoleIdsAsync(user.Id, context.RequestAborted));
     }
+
+    private static SmpAdminException NotLoggedIn() => new(StatusCodes.Status401Unauthorized, "NotLoggedIn", "Log in first");
 
     private async Task<SmpAdminException> LockedOutAsync(SmpUser user)
     {

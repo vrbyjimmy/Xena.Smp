@@ -160,6 +160,24 @@ public sealed class AdminApiTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task User_DisabledAndEnabledAgain_HasToLogInAgain()
+    {
+        var admin = await AdminAsync();
+        var id = await CreateUserAsync(Host, "second@example.org", admin: true);
+        var second = new AdminApiClient(Host.Client);
+        await second.LoginAsync("second@example.org");
+        foreach (var disabled in new[] { true, false })
+        {
+            var change = Change(await admin.GetAsync("/api/users/" + id));
+            change["disabled"] = disabled;
+            await admin.CallAsync(HttpMethod.Put, "/api/users/" + id, change);
+        }
+
+        await second.RefusedAsync(HttpStatusCode.Unauthorized, "NotLoggedIn", HttpMethod.Get, "/api/session");
+        await second.LoginAsync("second@example.org");
+    }
+
+    [TestMethod]
     public async Task User_OwnLogin_IsNotChangedWithoutTheCurrentPassword()
     {
         var admin = await AdminAsync();

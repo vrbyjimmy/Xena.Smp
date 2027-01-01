@@ -85,6 +85,7 @@ public sealed partial class SmpApiAuthenticator(
     }
 
     /// <summary>The user of the request, or <c>null</c> when it has no valid credentials (for the public reads).</summary>
+    /// <exception cref="SmpTooManyAttemptsException">The credentials were not checked: whoever has valid ones must not get less without being told.</exception>
     public async Task<SmpApiUser?> TryAuthenticateAsync(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -97,7 +98,7 @@ public sealed partial class SmpApiAuthenticator(
         {
             return await AuthenticateAsync(context);
         }
-        catch (Exception ex) when (ex is SmpUnauthorizedException or SmpTooManyAttemptsException)
+        catch (SmpUnauthorizedException)
         {
             return null;
         }
