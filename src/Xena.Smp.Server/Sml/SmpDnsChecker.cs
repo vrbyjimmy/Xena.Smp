@@ -30,8 +30,20 @@ public sealed class NaptrResolver : INaptrResolver
     {
         ArgumentNullException.ThrowIfNull(options);
         var servers = options.Value.DnsCheck.GetServers();
-        _client = new Lazy<LookupClient>(() => new LookupClient(
-            new LookupClientOptions([.. servers]) { UseCache = false, Retries = 2, Timeout = TimeSpan.FromSeconds(5), AutoResolveNameServers = servers.Count == 0 }));
+        _client = new Lazy<LookupClient>(() => new LookupClient(CreateOptions(servers)));
+    }
+
+    /// <summary>The options for these servers, or for those of the system when there are none.</summary>
+    public static LookupClientOptions CreateOptions(IReadOnlyList<System.Net.IPAddress> servers)
+    {
+        ArgumentNullException.ThrowIfNull(servers);
+
+        // the constructor with servers refuses an empty list
+        var options = servers.Count == 0 ? new LookupClientOptions { AutoResolveNameServers = true } : new LookupClientOptions([.. servers]) { AutoResolveNameServers = false };
+        options.UseCache = false;
+        options.Retries = 2;
+        options.Timeout = TimeSpan.FromSeconds(5);
+        return options;
     }
 
     /// <inheritdoc/>

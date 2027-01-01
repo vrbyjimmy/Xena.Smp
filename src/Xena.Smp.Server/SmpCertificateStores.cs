@@ -127,7 +127,7 @@ public sealed partial class SmpCertificateStores
         var certificates = new X509Certificate2Collection();
         if (X509Certificate2.GetCertContentType(truststore.Path!) == X509ContentType.Pkcs12)
         {
-            certificates = X509CertificateLoader.LoadPkcs12CollectionFromFile(truststore.Path!, truststore.Password, X509KeyStorageFlags.EphemeralKeySet);
+            certificates = SmpPkcs12.Load(truststore.Path!, truststore.Password);
         }
         else
         {

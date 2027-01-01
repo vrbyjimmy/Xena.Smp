@@ -6,13 +6,13 @@
 
 An SMP tells the senders of an eDelivery network where a participant receives documents: which document types and processes it supports, the URL of its access point and the certificate to encrypt for.
 
-> **The port is in progress.** The storage, the public and the writing REST API, import and export, the multi-node cache, the SML, the Peppol Directory and the administration with its web application are done, and a phoss-SMP database can be taken over. Nothing was tried against a real SML or Peppol Directory, see [Status](#status). Do not run it as an SMP yet.
+> **The port is complete and ready for its first release.** Everything that phoss-SMP can do is there, and a phoss-SMP database can be taken over. It was tried against the SML of the Peppol test network (T-SML) with an SMP certificate of that network, see [Tried against the Peppol test network](#tried-against-the-peppol-test-network). It has not run in production yet: try it with your own test certificate first.
 
 ---
 
 ## What it is
 
-*   **PostgreSQL only, through Entity Framework Core.** phoss-SMP can keep its data in XML files, MongoDB or five SQL databases; Xena.Smp has one storage. The database has the structure of phoss-SMP on PostgreSQL, so that an existing database can be taken over (planned).
+*   **PostgreSQL only, through Entity Framework Core.** phoss-SMP can keep its data in XML files, MongoDB or five SQL databases; Xena.Smp has one storage. The database has the structure of phoss-SMP on PostgreSQL, so that an [existing database can be taken over](#taking-over-a-phoss-smp-database).
 *   **Access Points as records of their own.** An endpoint can reference an Access Point instead of keeping a URL and a certificate itself. A new certificate or URL is then changed once and holds for every participant. This extension comes from the [fork of phoss-SMP](https://github.com/vrbyjimmy/phoss-smp).
 *   **ASP.NET Core Identity** for the users of the administration, with two-factor authentication (TOTP), and tokens for the REST API. They are stored in the tables and formats of phoss-SMP: its users keep their passwords, API tokens, two-factor logins and recovery codes.
 *   **Several nodes**: any number of servers on one database, with a distributed cache on [FusionCache](https://github.com/ZiggyCreatures/FusionCache) and [Garnet](https://github.com/microsoft/garnet).
@@ -39,6 +39,24 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | [Taking over a phoss-SMP database](#taking-over-a-phoss-smp-database), of phoss-SMP itself and of the fork with Access Points; the answers were compared with those of both | done |
 | Cache as in the fork of phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | done |
 | OpenTelemetry as in the fork of phoss-SMP: traces, metrics and logs by OTLP | done |
+
+### Tried against the Peppol test network
+
+On 1 January 2027, with a G3 test certificate of an SMP, the Docker image on Linux and the server on Windows:
+
+| What | Result |
+| --- | --- |
+| TLS with the SMP certificate as client certificate, from Linux and from Windows | works |
+| Register an SMP, read its registration, unregister it | works |
+| Register participants, register one again, remove them | works |
+| NAPTR records of the participants in the DNS | there after a few minutes, and after a migration with the URL of the new SMP |
+| Compare the service groups with the SML, also for an SMP without participants | works |
+| Migrate a participant from one Xena.Smp to another: start, take over, finish | works |
+| Cancel a prepared migration | refused: the test SML is older than DomiSML 5.1, and Xena.Smp says so. `start?renew=true` makes a new key instead, with which the migration was finished. |
+| Tell the Peppol Test Directory of new and deleted business cards | accepted; whether the Directory then reads the cards was not tried, as these servers were not reachable from outside |
+| An existing client of the REST API of phoss-SMP: service groups, endpoints with a shared Access Point, business cards | works unchanged |
+
+The production SML and the production Directory were not tried.
 
 ## Projects
 
@@ -146,7 +164,7 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:Directory:RequestTimeout`, `Parallelism` | 30 s, 4 | The time limit of a call to the Peppol Directory, and how many a node sends at a time. |
 | `Smp:Directory:Keystore:*`, `Smp:Directory:Truststore:*` | empty | Another key and other trusted authorities for the Peppol Directory, as `Smp:Keystore` and `Smp:Truststore`, which are used when these are empty. |
 | `Smp:Jobs:ExportRetentionDays`, `ImportRetentionDays` | 30, 365 | After how many days the file of an export or the report of an import is deleted from the list of jobs, when the next one starts; 0 = never. |
-| `Smp:DnsCheck:Servers`, `Parallelism` | empty, 8 | The DNS servers (IP addresses; empty: those of the system) of the DNS check, and how many lookups run at a time. |
+| `Smp:DnsCheck:Servers`, `Parallelism` | empty, 8 | The DNS servers (IP addresses; empty: those of the system) of the DNS check and of the lookup of participants of other SMPs, and how many lookups of the check run at a time. They must answer NAPTR records: the DNS of Docker Desktop leaves them out, and every participant looks not registered. |
 | `Smp:Settings:*` | | The values of the runtime settings until they are saved for the first time: `SmlEnabled` (`false`), `SmlInfoId`, `SmlRequired`, `DirectoryIntegrationEnabled` (`true`), `DirectoryIntegrationAutoUpdate` (`true`), `DirectoryHostName` (`https://directory.peppol.eu`), `RestWritableApiDisabled` (`false`). |
 | `Smp:OpenTelemetry:Enabled` | `false` | Send traces, metrics and logs to an OpenTelemetry collector, see [OpenTelemetry](#opentelemetry). |
 | `Smp:OpenTelemetry:ServiceName` | `xena-smp` | The service name, the same on all nodes. |

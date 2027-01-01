@@ -102,7 +102,7 @@ public sealed partial class SmpSigningKey : IDisposable
         var issuers = new X509Certificate2Collection();
         if (string.IsNullOrWhiteSpace(keystore.PrivateKeyPath))
         {
-            issuers.AddRange(X509CertificateLoader.LoadPkcs12CollectionFromFile(keystore.Path!, keystore.Password, X509KeyStorageFlags.EphemeralKeySet).Where(c => !c.HasPrivateKey).ToArray());
+            issuers.AddRange(SmpPkcs12.Load(keystore.Path!, keystore.Password).Where(c => !c.HasPrivateKey).ToArray());
         }
         else
         {
@@ -124,7 +124,7 @@ public sealed partial class SmpSigningKey : IDisposable
                 : X509Certificate2.CreateFromEncryptedPemFile(path, keystore.PrivateKeyPassword, keystore.PrivateKeyPath);
         }
 
-        var all = X509CertificateLoader.LoadPkcs12CollectionFromFile(path, keystore.Password, storage);
+        var all = SmpPkcs12.Load(path, keystore.Password, storage);
         var keys = all.Where(c => c.HasPrivateKey).ToList();
         if (!string.IsNullOrWhiteSpace(keystore.KeyAlias))
         {
