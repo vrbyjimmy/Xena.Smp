@@ -1,4 +1,4 @@
-// Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
+// Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026-2027 Jakub Vrbata.
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 using System.Collections.Concurrent;
