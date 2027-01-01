@@ -50,6 +50,8 @@ public static class SmpServerServiceCollectionExtensions
                 {
                     o.Cache.Garnet = configuration.GetConnectionString("Garnet");
                 }
+
+                o.CompleteTruststores(Environment.CurrentDirectory);
             })
             .Validate(o => AreOptionsValid(o), "Smp:IdentifierType, Smp:RestType, Smp:PublicUrlMode, Smp:TrustedProxies or Smp:TimeZone is invalid, or Smp:PublicUrl is no https URL")
             .Validate(o => AreOutboundOptionsValid(o), "Smp:Sml:LogicalAddress or Smp:HttpProxy:Address is no http or https URL, Smp:DnsCheck:Servers has something else than IP addresses, or a number or time of Smp:Rest, Smp:Sml, Smp:Directory, Smp:DnsCheck or Smp:Jobs is out of range")

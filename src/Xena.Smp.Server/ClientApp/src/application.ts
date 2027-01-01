@@ -6,6 +6,7 @@ import { get, type Application } from './api'
 export const application = reactive<Application>({
   name: 'Xena.Smp',
   version: '',
+  build: null,
   isTest: false,
   logo: null,
   imprintText: null,
@@ -22,4 +23,6 @@ export const application = reactive<Application>({
 
 export async function loadApplication(): Promise<void> {
   Object.assign(application, await get<Application>('/application'))
+  // the page may have been opened before its name was known
+  document.title = document.title.replace('Xena.Smp administration', () => application.name + ' administration')
 }

@@ -142,6 +142,7 @@ export interface SessionResponse {
 export interface Application {
   name: string
   version: string
+  build: string | null
   isTest: boolean
   logo: string | null
   imprintText: string | null

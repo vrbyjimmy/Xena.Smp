@@ -2,6 +2,8 @@ using System.Formats.Asn1;
 using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xena.Smp.Server;
@@ -56,6 +58,54 @@ public sealed class SigningKeyTests
             File.Delete(path);
             File.Delete(certificatePath);
             File.Delete(keyPath);
+        }
+    }
+
+    /// <summary>The default is that of the production network for the REST API of Peppol alone; an empty path is none.</summary>
+    [TestMethod]
+    [DataRow("peppol", null, "peppol.pem")]
+    [DataRow("peppol", "", "")]
+    [DataRow("bdxr", null, null)]
+    [DataRow("bdxr2", null, null)]
+    public void Truststore_HasADefaultForPeppol(string restType, string? path, string? expected)
+    {
+        var settings = new Dictionary<string, string?> { ["ConnectionStrings:Smp"] = "Host=unused", ["Smp:RestType"] = restType };
+        if (path is not null)
+        {
+            settings["Smp:Truststore:Path"] = path;
+        }
+
+        using var services = new ServiceCollection().AddSmpServer(new ConfigurationBuilder().AddInMemoryCollection(settings).Build()).BuildServiceProvider();
+        var options = services.GetRequiredService<IOptions<SmpServerOptions>>().Value;
+        Assert.AreEqual(expected, Path.GetFileName(options.Truststore.Path));
+        Assert.IsNull(options.Directory.Truststore.Path);
+    }
+
+    [TestMethod]
+    [DataRow("peppol.pem", "CN=PEPPOL Root CA - G3,", "CN=PEPPOL Root TEST CA - G3,")]
+    [DataRow("peppol-test.pem", "CN=PEPPOL Root TEST CA - G3,", "CN=PEPPOL Root CA - G3,")]
+    public void Truststores_ComeWithTheServer(string file, string root, string other)
+    {
+        var keystore = new SmpKeystoreOptions { Path = TestKeys.WriteRsaPkcs12("pw"), Password = "pw" };
+        try
+        {
+            var options = new SmpServerOptions { Keystore = keystore };
+            options.Truststore.Path = "truststores/" + file;
+
+            // started in another folder than its own
+            options.CompleteTruststores(Path.GetTempPath());
+            Assert.IsTrue(Path.IsPathRooted(options.Truststore.Path));
+            var wrapped = Options.Create(options);
+            using var signingKey = new SmpSigningKey(wrapped, NullLogger<SmpSigningKey>.Instance);
+            var store = new SmpCertificateStores(signingKey, wrapped, NullLogger<SmpCertificateStores>.Instance).Truststore;
+            Assert.IsNull(store.Error);
+            Assert.HasCount(10, store.Certificates);
+            Assert.IsTrue(store.Certificates.Any(c => c.Subject.StartsWith(root, StringComparison.Ordinal)));
+            Assert.IsFalse(store.Certificates.Any(c => c.Subject.StartsWith(other, StringComparison.Ordinal) || c.HasPrivateKey));
+        }
+        finally
+        {
+            File.Delete(keystore.Path);
         }
     }
 

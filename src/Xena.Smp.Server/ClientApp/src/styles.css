@@ -60,9 +60,10 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .app.covered { filter: blur(0.25rem); }
 .top { display: flex; align-items: center; gap: 1rem; padding: 0.375rem 1rem; background: #004389; color: #fff; }
 .brand { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 700; }
-.brand img { max-width: 10rem; max-height: 2rem; }
+.brand img { max-width: 10rem; height: 2rem; object-fit: contain; padding: 0.25rem 0.375rem; background: #fff; border-radius: 0.25rem; }
 .test-banner { padding: 0.25rem 1rem; background: var(--warning-back); font-weight: 700; text-align: center; }
 .imprint { padding: 0.5rem 1rem; border-top: var(--hairline) solid var(--line); color: var(--muted); font-size: 0.875rem; text-align: center; overflow-wrap: anywhere; }
+.imprint p { margin: 0.125rem 0; }
 .top nav { display: flex; flex: 1; align-items: center; gap: 0.25rem; }
 .top nav a { padding: 0.375rem 0.625rem; border-radius: var(--radius); color: #fff; text-decoration: none; }
 .top nav a:hover, .top nav a.current { background: rgb(255 255 255 / 18%); }
@@ -173,6 +174,7 @@ dialog::backdrop { background: rgb(0 0 0 / 45%); }
 .login { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 1rem; overflow: auto; }
 .login form { width: min(30rem, 100%); padding: 1.5rem; box-shadow: 0 0.5rem 2rem rgb(0 0 0 / 20%); }
 .login .about { margin-right: auto; align-self: center; }
+.login .logo { display: block; max-width: 100%; height: 4rem; object-fit: contain; margin: 0 auto 1rem; padding: 0.5rem 0.75rem; background: #fff; border-radius: 0.375rem; }
 .login h1 { margin-bottom: 0.75rem; }
 .login .field { grid-template-columns: 7rem minmax(0, 1fr); }
 .recovery-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); flex: 1 1 100%; gap: 0.25rem 1rem; padding: 0; list-style: none; font-family: ui-monospace, Consolas, monospace; }

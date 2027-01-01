@@ -50,6 +50,9 @@ internal sealed class SmpTestHost : IAsyncDisposable
             ["ConnectionStrings:Smp"] = connectionString,
             ["Smp:Keystore:Path"] = KeystorePath,
             ["Smp:Keystore:Password"] = KeystorePassword,
+
+            // the certificates of the tests are not of Peppol
+            ["Smp:Truststore:Path"] = "",
             ["Smp:Cache:SecondInvalidationDelay"] = "00:00:00.300",
         };
         foreach (var (key, value) in settings ?? new Dictionary<string, string?>())

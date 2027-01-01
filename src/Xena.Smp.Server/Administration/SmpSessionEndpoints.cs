@@ -31,6 +31,7 @@ public sealed record SessionResponse(bool TwoFactorRequired, SessionUser? User);
 public sealed record ApplicationResponse(
     string Name,
     string Version,
+    string? Build,
     bool IsTest,
     string? Logo,
     string? ImprintText,
@@ -51,7 +52,8 @@ public sealed record ApplicationResponse(
         var (a, administration) = (options.Appearance, options.Administration);
         return new ApplicationResponse(
             a.ApplicationName,
-            SmpExchangeApi.SmpVersion,
+            SmpBuild.Version,
+            SmpBuild.Number,
             a.TestVersion,
             SmpPublicPage.GetLogo(options),
             string.IsNullOrWhiteSpace(a.ImprintText) ? null : a.ImprintText,

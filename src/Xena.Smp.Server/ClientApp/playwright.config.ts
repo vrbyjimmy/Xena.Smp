@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from '@playwright/test'
 import { adminName, password } from './e2e/helpers'
@@ -15,6 +15,9 @@ if (!existsSync(certificate)) {
   mkdirSync(temporary, { recursive: true })
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '30', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost', '-keyout', key, '-out', certificate], { stdio: 'ignore' })
 }
+
+const logo = temporary + 'logo.svg'
+writeFileSync(logo, '<svg xmlns="http://www.w3.org/2000/svg" width="130" height="24" viewBox="0 0 130 24"><path fill="#064893" d="M0 0h24v24H0zM30 6h100v12H30z"/></svg>')
 
 export default defineConfig({
   testDir: './e2e',
@@ -41,6 +44,8 @@ export default defineConfig({
       Smp__InitialAdministrator__UserName: adminName,
       Smp__InitialAdministrator__Password: password,
       Smp__Administration__LoginAttemptsPerMinute: '1000',
+      Smp__Appearance__ApplicationName: 'Our own SMP',
+      Smp__Appearance__LogoPath: logo,
       Smp__Appearance__ImprintText: 'The operator of this test',
       Smp__Appearance__ImprintUrl: 'https://example.org/imprint',
       Smp__Settings__DirectoryIntegrationEnabled: 'false',

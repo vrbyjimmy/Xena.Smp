@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 using System.Net;
+using Xena.Smp.Server;
 
 namespace Xena.Smp.Tests;
 
@@ -83,13 +84,26 @@ public class WebApplicationTests
     }
 
     [TestMethod]
+    [DataRow("42", "1.2.3+0123456789abcdef", "42")]
+    [DataRow(" ", "1.2.3+0123456789abcdef", "01234567")]
+    [DataRow(null, "1.2.3", null)]
+    public void BuildNumber_IsThatOfTheBuildOrItsCommit(string? number, string version, string? expected) => Assert.AreEqual(expected, SmpBuild.GetNumber(number, version));
+
+    [TestMethod]
     public async Task PublicPage_TellsWhatTheConfigurationSays()
     {
         await using (var host = await SmpTestHost.StartAsync(ConnectionString))
         {
             var (html, response) = await GetPublicPageAsync(host);
             Assert.Contains("Peppol SMP 1 REST API", html);
-            Assert.Contains("../admin/", html);
+            Assert.DoesNotContain("admin", html);
+            Assert.DoesNotContain("Log in", html);
+            Assert.Contains("Xena.Smp " + SmpBuild.Text + " with", html);
+            Assert.Contains("href=\"favicon.svg\"", html);
+            using var icon = await host.Client.GetAsync("/public/favicon.svg");
+            Assert.AreEqual("image/svg+xml", icon.Content.Headers.ContentType!.MediaType);
+            Assert.StartsWith("<svg", await icon.Content.ReadAsStringAsync());
+            Assert.Contains("../public/favicon.svg", await host.Client.GetStringAsync(Xena.Smp.Server.Rest.SmpApiReference.PagePath + "/"));
             Assert.Contains("github.com/vrbyjimmy/Xena.Smp", html);
             Assert.Contains("Created by", html);
             Assert.DoesNotContain("test system", html);
@@ -104,6 +118,8 @@ public class WebApplicationTests
             Assert.AreNotEqual(HttpStatusCode.NoContent, report.StatusCode);
             var application = System.Text.Json.Nodes.JsonNode.Parse(await host.Client.GetStringAsync("/api/application"))!;
             Assert.AreEqual("Xena.Smp", (string?)application["name"]);
+            Assert.AreEqual(SmpBuild.Version, (string?)application["version"]);
+            Assert.AreEqual(SmpBuild.Number, (string?)application["build"]);
             Assert.IsTrue((bool)application["twoFactorEnabled"]!);
         }
 
@@ -128,7 +144,9 @@ public class WebApplicationTests
         });
         {
             var (html, response) = await GetPublicPageAsync(other);
-            Assert.Contains("My &lt;SMP&gt;", html);
+            Assert.Contains("<strong>My &lt;SMP&gt;</strong>", html);
+            Assert.Contains("<title>My &lt;SMP&gt;</title>", html);
+            Assert.Contains("<img src=\"../public/logo\"", html);
             Assert.Contains("OASIS BDXR SMP 2", html);
             Assert.Contains("test system", html);
             Assert.DoesNotContain("../admin/", html);

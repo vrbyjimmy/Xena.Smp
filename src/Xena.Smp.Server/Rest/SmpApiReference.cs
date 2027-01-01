@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Scalar.AspNetCore;
+using Xena.Smp.Server.Administration;
 using Xena.Smp.Server.Telemetry;
 
 namespace Xena.Smp.Server.Rest;
@@ -86,6 +87,7 @@ public static class SmpApiReference
             branch.UseEndpoints(e => e.MapScalarApiReference(PagePath, (scalar, context) =>
             {
                 scalar.Title = options.Appearance.ApplicationName + " REST API";
+                scalar.Favicon = ".." + SmpPublicPage.IconPath;
                 scalar.OpenApiRoutePattern = DocumentPath;
                 scalar.Nonce = (string)context.Items[PagePath]!;
                 scalar.Theme = ScalarTheme.Default;

@@ -44,7 +44,7 @@ Everything that [phoss-SMP](https://github.com/phax/phoss-smp) can do can be don
 | Country, currency, language, time zone data | Countries, currencies, languages and time zones |
 | REST API overview | REST API |
 | Extended help on the pages, its default in the settings and the choice of each user | Help on the pages, in the same settings |
-| Public start page with the source and author, login, imprint, logo | The same |
+| Public start page with the source and author, login, imprint, logo | The same, without the login: the administration is opened by its address |
 
 These pages show the inside of the Java framework. There is nothing to show in Xena.Smp:
 
