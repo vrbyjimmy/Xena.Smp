@@ -162,7 +162,7 @@ public static class SmpServerServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Requires HTTPS, compresses the responses and answers the public page, <c>/ping</c>, <c>/smp-status/</c>, <c>/smp-ready</c>, the API and the web application of the administration, the management REST API and the public read REST
+    /// Requires HTTPS, compresses the responses and answers the public page, the reference of the REST API, <c>/ping</c>, <c>/smp-status/</c>, <c>/smp-ready</c>, the API and the web application of the administration, the management REST API and the public read REST
     /// API; any other request goes on to the next middleware.
     /// </summary>
     public static IApplicationBuilder UseSmpServer(this IApplicationBuilder app)
@@ -204,6 +204,7 @@ public static class SmpServerServiceCollectionExtensions
         });
         app.UseSmpContentSecurityReports();
         app.UseSmpPublicPage();
+        app.UseSmpApiReference();
         app.UseSmpAdministration();
         app.UseSmpWebApplication();
         app.UseMiddleware<SmpManagementApiMiddleware>();

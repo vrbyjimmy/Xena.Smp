@@ -150,7 +150,7 @@ public sealed partial class SmpHealthEndpoints(
     public async Task WriteStatusAsync(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        await SmpRestIo.WriteJsonAsync(context, await GetStatusAsync(context.RequestAborted));
+        await SmpRestIo.WriteObjectAsync(context, "smpStatus", await GetStatusAsync(context.RequestAborted));
     }
 
     /// <summary>Answers <c>/smp-ready</c>: 200 <c>{"ready":true}</c> or 503 <c>{"ready":false}</c>.</summary>
@@ -158,7 +158,7 @@ public sealed partial class SmpHealthEndpoints(
     {
         ArgumentNullException.ThrowIfNull(context);
         var ready = await IsReadyAsync(context.RequestAborted);
-        await SmpRestIo.WriteJsonAsync(context, new JsonObject { ["ready"] = ready }, ready ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
+        await SmpRestIo.WriteObjectAsync(context, "smpReady", new JsonObject { ["ready"] = ready }, ready ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The SMP is not ready: {Reason}")]

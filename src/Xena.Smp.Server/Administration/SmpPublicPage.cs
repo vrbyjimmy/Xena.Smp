@@ -148,6 +148,8 @@ public static class SmpPublicPage
 
         html.Append("<main>\n<h1>Service Metadata Publisher</h1>\n<p>This server is a <strong>Service Metadata Publisher (SMP)</strong>. It publishes what its participants can receive in the electronic exchange of documents: the types of the documents, and for each of them the address and the certificate of the Access Point that takes it.</p>\n<p>Before an Access Point sends a document, it asks here with the identifier of the recipient, by the <strong>")
             .Append(E(api)).Append(" REST API</strong>. The answers are signed XML documents. No login is needed for it.</p>\n");
+        html.Append("<p><a href=\"..").Append(SmpApiReference.PagePath).Append("/\">The reference of the REST API</a> describes all its calls, in XML and JSON (<a href=\"..").Append(SmpApiReference.DocumentPath).Append("\">OpenAPI document</a>).</p>\n");
+
         if (a.ShowSource)
         {
             html.Append("<p>The software is open source, free to use and to review. <a href=\"").Append(SourceUrl).Append("\" target=\"_blank\" rel=\"noopener noreferrer\">The source code is on GitHub</a>.</p>\n");
