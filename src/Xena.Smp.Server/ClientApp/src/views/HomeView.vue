@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { get, type FormOptions, type Overview, type SystemMessage } from '../api'
+import { application } from '../application'
 import PageHeader from '../components/PageHeader.vue'
+import SystemMessageBox from '../components/SystemMessageBox.vue'
 import { reloadAfterLogin } from '../form'
 import { loadFormOptions } from '../options'
 import { session } from '../session'
@@ -41,12 +43,12 @@ reloadAfterLogin(() => error.value !== undefined, load)
   <PageHeader title="Overview">
     <RouterLink class="button primary" :to="{ name: 'new-service-group' }">New service group</RouterLink>
   </PageHeader>
-  <div v-if="message?.message" class="message" :class="message.type"><p>{{ message.message }}</p></div>
-  <div v-if="session.user && !session.user.twoFactorEnabled" class="message">
+  <SystemMessageBox :message="message" />
+  <div v-if="application.twoFactorEnabled && session.user && !session.user.twoFactorEnabled" class="message">
     <p>Your login needs only a password. <RouterLink :to="{ name: 'account' }">Set up the two-factor login</RouterLink> to protect it.</p>
   </div>
   <div v-if="options?.smlMissing || options?.directoryMissing" class="message warning">
-    <p>{{ [options.smlMissing ? 'the SML' : '', options.directoryMissing ? 'the Peppol Directory' : ''].filter(Boolean).join(' and ').replace(/^t/, 'T') }} should be used, but is off. <RouterLink :to="{ name: 'settings' }">Open the settings</RouterLink></p>
+    <p>{{ [options.smlMissing ? 'the SML' : '', options.directoryMissing ? `the ${application.directoryName}` : ''].filter(Boolean).join(' and ').replace(/^t/, 'T') }} should be used, but is off. <RouterLink :to="{ name: 'settings' }">Open the settings</RouterLink></p>
   </div>
   <div v-if="error" class="message error" role="alert"><p>{{ error }}</p><button type="button" @click="load">Try again</button></div>
   <p v-else-if="!overview" class="loading" role="status">Loading…</p>
@@ -58,7 +60,7 @@ reloadAfterLogin(() => error.value !== undefined, load)
       <dt>Identifiers</dt><dd>{{ options.identifierType }}</dd>
       <dt>REST API</dt><dd>{{ options.restType }}</dd>
       <dt>SML</dt><dd>{{ options.smlEnabled ? 'used' : 'not used' }}</dd>
-      <dt>Peppol Directory</dt><dd>{{ options.directoryEnabled ? (options.directoryAutoUpdate ? 'used, told of every change' : 'used, business cards are sent by hand') : 'not used' }}</dd>
+      <dt>{{ application.directoryName }}</dt><dd>{{ options.directoryEnabled ? (options.directoryAutoUpdate ? 'used, told of every change' : 'used, business cards are sent by hand') : 'not used' }}</dd>
     </dl>
   </template>
 </template>

@@ -49,6 +49,8 @@ public sealed class AdminApiTests : ManagementApiTestBase
             ("GET", "/api/export/own", false), ("GET", "/api/export/service-group", false), ("GET", "/api/exports", true), ("POST", "/api/exports", true), ("GET", "/api/exports/x/file", true),
             ("POST", "/api/import", true), ("GET", "/api/import/x", true),
             ("GET", "/api/bulk-changes/url", true), ("GET", "/api/bulk-changes/url/value", true), ("POST", "/api/bulk-changes/url", true),
+            ("GET", "/api/certificates", true), ("POST", "/api/certificates/reload", true), ("GET", "/api/problems", true), ("GET", "/api/configuration", true),
+            ("GET", "/api/identifier-names/processes", false), ("POST", "/api/identifier-names/reload", true), ("POST", "/api/transport-profiles/defaults", false),
         ];
         var admin = await AdminAsync();
         await admin.CallAsync(HttpMethod.Post, "/api/users", NewUser("config@example.org", "ugconfig"), HttpStatusCode.Created);

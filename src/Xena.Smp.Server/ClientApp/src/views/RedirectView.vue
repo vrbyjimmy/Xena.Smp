@@ -79,7 +79,7 @@ async function remove() {
     <section class="card">
       <template v-if="isNew && options">
         <ServiceGroupField v-model="model.serviceGroupId" />
-        <IdentifierFields v-model="model.documentType" label="Document type ID" name="documentType" :options="options.documentType" />
+        <IdentifierFields v-model="model.documentType" label="Document type ID" name="documentType" :options="options.documentType" known="document-types" />
       </template>
       <dl v-else class="facts"><dt>Document type</dt><dd>{{ documentTypeId }}</dd></dl>
       <FieldRow label="Target URL" name="targetUrl" required help="The address of the document type at the other SMP.">

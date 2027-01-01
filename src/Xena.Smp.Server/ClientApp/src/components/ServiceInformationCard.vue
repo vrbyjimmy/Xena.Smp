@@ -4,6 +4,7 @@ import { call } from '../api'
 import { endpointLink, serviceGroupLink, type EndpointKey } from '../links'
 import { formatDate, formatPeriod, getValidity, plural } from '../text'
 import { ask, attempt, notify } from '../ui'
+import IdentifierName from './IdentifierName.vue'
 
 // A document type of a service group with the endpoints of its processes.
 const props = defineProps<{ information: ServiceInformation; showServiceGroup?: boolean }>()
@@ -47,6 +48,7 @@ async function removeAll(processId?: string) {
       <div>
         <p v-if="showServiceGroup"><RouterLink :to="serviceGroupLink(information.serviceGroupId)">{{ information.serviceGroupId }}</RouterLink></p>
         <h3>{{ information.documentType.id }}</h3>
+        <IdentifierName :id="information.documentType.id" />
       </div>
       <div class="commands">
         <RouterLink class="button" :to="{ name: 'new-endpoint', query: { serviceGroupId: information.serviceGroupId, documentTypeId: information.documentType.id } }">New endpoint</RouterLink>
@@ -55,7 +57,7 @@ async function removeAll(processId?: string) {
     </header>
     <div v-for="p in information.processes" :key="p.process.id" class="process">
       <div class="process-header">
-        <h4>{{ p.process.id }}</h4>
+        <div><h4>{{ p.process.id }}</h4><IdentifierName :id="p.process.id" /></div>
         <button v-if="information.processes.length > 1" type="button" class="link danger" @click="removeAll(p.process.id)">Delete process</button>
       </div>
       <table class="list">

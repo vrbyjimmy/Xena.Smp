@@ -195,7 +195,7 @@ public sealed partial class SmpApiAuthenticator(
             throw new SmpUnauthorizedException(AuthFailedMessage);
         }
 
-        if (await users.GetTwoFactorEnabledAsync(user))
+        if (_options.Administration.TwoFactorEnabled && await users.GetTwoFactorEnabledAsync(user))
         {
             // a password alone does not prove a user with a second factor
             LogFailed(SmpPublicApiMiddleware.LogEscape(userName), "two-factor user with Basic auth");

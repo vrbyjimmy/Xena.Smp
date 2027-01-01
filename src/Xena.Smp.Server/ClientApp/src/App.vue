@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { application, loadApplication } from './application'
 import NoticeList from './components/NoticeList.vue'
 import QuestionDialog from './components/QuestionDialog.vue'
 import { keepAlive, loadSession, logOut, session } from './session'
@@ -23,7 +24,7 @@ const error = ref<string>()
 async function start() {
   error.value = undefined
   try {
-    await loadSession()
+    await Promise.all([loadSession(), loadApplication()])
   } catch (e) {
     error.value = messageOf(e)
   }
@@ -56,7 +57,7 @@ onMounted(() => {
     <!-- below the login form when the login has ended: what was entered stays -->
     <div v-if="session.user || session.ended" class="app" :inert="!session.user" :class="{ covered: !session.user }">
       <div class="top">
-        <span class="brand">Xena.Smp</span>
+        <span class="brand"><img v-if="application.logo" :src="application.logo" alt="" />{{ application.name }}</span>
         <button type="button" class="menu-button" :aria-expanded="isMenuOpen" aria-controls="menu" @click="isMenuOpen = !isMenuOpen">Menu</button>
         <nav id="menu" aria-label="Main menu" :class="{ open: isMenuOpen }">
           <RouterLink v-for="m in menu" :key="m.name" :to="{ name: m.name }" :class="{ current: route.meta.menu === m.name }">{{ m.title }}</RouterLink>
@@ -66,11 +67,16 @@ onMounted(() => {
           </span>
         </nav>
       </div>
+      <p v-if="application.isTest" class="test-banner">This is a test system.</p>
       <main>
+        <p v-if="application.isHrEDelivery && /^sml|sml$|migration/.test(String(route.name))" class="message warning">This SMP is configured for the Croatian eDelivery. Its central register does not seem to offer these functions of an SML: calls may fail with strange errors.</p>
         <RouterView v-slot="{ Component, route: r }">
           <component :is="Component" :key="r.meta.isList ? String(r.name) : r.fullPath" />
         </RouterView>
       </main>
+      <footer v-if="application.imprintText" class="imprint">
+        Imprint: <a v-if="application.imprintUrl" :href="application.imprintUrl" :target="application.imprintInNewTab ? '_blank' : undefined" rel="noopener noreferrer">{{ application.imprintText }}</a><template v-else>{{ application.imprintText }}</template>
+      </footer>
     </div>
     <LoginView v-if="!session.user" />
   </template>

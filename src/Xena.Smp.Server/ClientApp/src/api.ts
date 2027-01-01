@@ -138,6 +138,21 @@ export interface SessionResponse {
   user: SessionUser | null
 }
 
+export interface Application {
+  name: string
+  version: string
+  isTest: boolean
+  logo: string | null
+  imprintText: string | null
+  imprintUrl: string | null
+  imprintInNewTab: boolean
+  directoryName: string
+  twoFactorEnabled: boolean
+  showExtensions: boolean
+  systemMessageMarkdown: boolean
+  isHrEDelivery: boolean
+}
+
 export interface SystemMessage {
   type: 'info' | 'warning' | 'error' | 'success'
   message: string | null
@@ -208,6 +223,8 @@ export interface ServiceGroupSummary {
   ownerName: string | null
   businessCardName: string | null
   hasExtension: boolean
+  /** Only when the list should show it. */
+  extension: string | null
   customPropertyCount: number
   documentTypeCount: number
   processCount: number
@@ -517,6 +534,40 @@ export interface AuditEntry {
 }
 
 /** The rows of the lists. */
+/** A keystore or truststore of the configuration. */
+export interface CertificateStore {
+  kind: 'keystore' | 'truststore' | 'directory-keystore' | 'directory-truststore'
+  path: string | null
+  error: string | null
+  authority: { name: string; isDeprecated: boolean } | null
+  expectedChainLength: number | null
+  certificates: Certificate[]
+}
+
+export type ProblemLevel = 'error' | 'warning' | 'info'
+
+export interface Problem {
+  level: ProblemLevel
+  title: string
+  detail: string | null
+  serviceGroupId: string | null
+  endpoint: { serviceGroupId: string; documentTypeId: string; processId: string; endpointId: string } | null
+}
+
+export interface Configuration {
+  sources: { name: string; valueCount: number }[]
+  values: { key: string; value: string | null; isSecret: boolean; source: string | null }[]
+}
+
+export type IdentifierKind = 'document-types' | 'processes'
+
+export interface IdentifierName {
+  id: string
+  name: string
+  state: 'active' | 'deprecated' | 'removed'
+  processIds: string[]
+}
+
 export interface ListRows {
   '/service-groups': ServiceGroupSummary
   '/endpoints': ServiceInformation
@@ -525,6 +576,8 @@ export interface ListRows {
   '/access-points': AccessPoint
   '/transport-profiles': TransportProfile
   '/smls': Sml
+  '/problems': Problem
+  [path: `/identifier-names/${string}`]: IdentifierName
   '/sml/comparisons': Job
   '/migrations': Migration
   '/jobs': Job

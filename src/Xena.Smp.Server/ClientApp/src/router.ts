@@ -1,3 +1,5 @@
+import { application } from './application'
+import { watchEffect } from 'vue'
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
 import AccessPointListView from './views/AccessPointListView.vue'
 import AccessPointView from './views/AccessPointView.vue'
@@ -9,16 +11,20 @@ import BulkChangeListView from './views/BulkChangeListView.vue'
 import BulkChangeView from './views/BulkChangeView.vue'
 import BusinessCardListView from './views/BusinessCardListView.vue'
 import BusinessCardView from './views/BusinessCardView.vue'
+import CertificatesView from './views/CertificatesView.vue'
+import ConfigurationView from './views/ConfigurationView.vue'
 import EndpointListView from './views/EndpointListView.vue'
 import EndpointView from './views/EndpointView.vue'
 import ExchangeView from './views/ExchangeView.vue'
 import ExportListView from './views/ExportListView.vue'
 import HomeView from './views/HomeView.vue'
+import IdentifierNameListView from './views/IdentifierNameListView.vue'
 import InboundMigrationView from './views/InboundMigrationView.vue'
 import JobListView from './views/JobListView.vue'
 import JobView from './views/JobView.vue'
 import MigrationListView from './views/MigrationListView.vue'
 import OutboundMigrationView from './views/OutboundMigrationView.vue'
+import ProblemListView from './views/ProblemListView.vue'
 import RedirectListView from './views/RedirectListView.vue'
 import RedirectView from './views/RedirectView.vue'
 import ServiceGroupListView from './views/ServiceGroupListView.vue'
@@ -95,6 +101,10 @@ export const routes: RouteRecordRaw[] = [
   { path: '/system-message', name: 'system-message', component: SystemMessageView, meta: { title: 'System message', menu: 'administration' } },
   { path: '/jobs', name: 'jobs', component: JobListView, meta: { title: 'Jobs', menu: 'administration', isList: true } },
   { path: '/jobs/view', name: 'job', component: JobView, meta: { title: 'Job', menu: 'administration' } },
+  { path: '/problems', name: 'problems', component: ProblemListView, meta: { title: 'Tasks and problems', menu: 'administration', isList: true } },
+  { path: '/certificates', name: 'certificates', component: CertificatesView, meta: { title: 'Certificates', menu: 'administration' } },
+  { path: '/configuration', name: 'configuration', component: ConfigurationView, meta: { title: 'Configuration', menu: 'administration' } },
+  { path: '/identifier-names', name: 'identifier-names', component: IdentifierNameListView, meta: { title: 'Names of identifiers', menu: 'administration', isList: true } },
   { path: '/account', name: 'account', component: AccountView, meta: { title: 'My account', menu: 'account' } },
   { path: '/:path(.*)*', redirect: '/' },
 ]
@@ -106,6 +116,10 @@ export const router = createRouter({
   scrollBehavior: (to, from, saved) => saved ?? (to.name === from.name && to.meta.isList ? false : { top: 0 }),
 })
 
-router.afterEach((to) => {
-  document.title = `${to.meta.title} – Xena.Smp administration`
+// the name is known only after the first page
+watchEffect(() => {
+  const { title } = router.currentRoute.value.meta
+  if (title) {
+    document.title = `${title} – ${application.name} administration`
+  }
 })

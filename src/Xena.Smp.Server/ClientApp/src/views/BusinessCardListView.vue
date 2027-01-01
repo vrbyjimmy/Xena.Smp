@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, useTemplateRef } from 'vue'
 import { call, type BusinessCardSummary, type FormOptions } from '../api'
+import { application } from '../application'
 import ListPage from '../components/ListPage.vue'
 import { reloadAfterLogin } from '../form'
 import { businessCardLink, serviceGroupLink } from '../links'
@@ -17,7 +18,7 @@ reloadAfterLogin(() => options.value === undefined, loadOptions)
 async function send(id: string) {
   isSending.value = true
   if (await attempt(() => call('POST', '/business-card/push', { serviceGroupId: id }))) {
-    notify('The business card was sent to the Peppol Directory.')
+    notify(`The business card was sent to the ${application.directoryName}.`)
   }
 
   isSending.value = false
@@ -25,10 +26,10 @@ async function send(id: string) {
 
 async function sendAll() {
   if (
-    (await ask({ title: 'Send all business cards?', text: 'All business cards are sent to the Peppol Directory in the background. This may take a while.', action: 'Send all' })) &&
+    (await ask({ title: 'Send all business cards?', text: `All business cards are sent to the ${application.directoryName} in the background. This may take a while.`, action: 'Send all' })) &&
     (await attempt(() => call('POST', '/business-cards/push')))
   ) {
-    notify('The business cards are being sent to the Peppol Directory in the background.')
+    notify(`The business cards are being sent to the ${application.directoryName} in the background.`)
   }
 }
 
@@ -46,7 +47,7 @@ async function remove(c: BusinessCardSummary) {
 <template>
   <ListPage ref="list" title="Business cards" path="/business-cards" search-label="Search by service group or name" empty="There is no business card yet.">
     <template #commands>
-      <button v-if="options?.directoryEnabled" type="button" @click="sendAll">Send all to the Peppol Directory</button>
+      <button v-if="options?.directoryEnabled" type="button" @click="sendAll">Send all to the {{ application.directoryName }}</button>
       <RouterLink class="button primary" :to="{ name: 'new-business-card' }">New business card</RouterLink>
     </template>
     <template #default="{ items }">

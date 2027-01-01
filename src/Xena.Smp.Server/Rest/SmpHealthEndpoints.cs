@@ -6,6 +6,7 @@
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Xena.Smp.Data;
@@ -28,6 +29,7 @@ public sealed partial class SmpHealthEndpoints(
     SmpSigningKey signingKey,
     SmpGarnetConnection garnet,
     TimeProvider time,
+    IHostEnvironment environment,
     IOptions<SmpServerOptions> options,
     ILogger<SmpHealthEndpoints> logger)
 {
@@ -51,20 +53,26 @@ public sealed partial class SmpHealthEndpoints(
         {
             ["startup.datetime"] = SmpExchangeXml.FormatDateTime(_started),
             ["status.datetime"] = SmpExchangeXml.FormatDateTime(now),
+            ["status.datetime.utc"] = SmpExchangeXml.FormatDateTime(now.ToUniversalTime()),
             ["version.smp"] = SmpExchangeApi.SmpVersion,
             ["version.dotnet"] = Environment.Version.ToString(),
+            ["global.production"] = environment.IsProduction(),
+            ["smp.application"] = _options.Appearance.ApplicationName,
             ["smp.backend"] = "postgresql",
+            ["smp.mode"] = _options.Appearance.TestVersion ? "test" : "production",
             ["smp.resttype"] = _options.GetRestType().GetId(),
             ["smp.identifiertype"] = _options.IdentifierType,
+            ["smp.id"] = _options.Sml.SmpId,
             ["smp.read-only"] = _options.ReadOnly,
-            ["smp.writable-rest-api.enabled"] = !settings.RestWritableApiDisabled,
-            ["smp.rest-remote-query-api.enabled"] = false,
+            ["smp.writable-rest-api.enabled"] = !_options.ReadOnly && !settings.RestWritableApiDisabled,
+            ["smp.rest-remote-query-api.enabled"] = _options.Rest.RemoteQueryEnabled,
             ["smp.publicurl"] = _options.PublicUrl,
             ["smp.forceroot"] = _options.ForceRoot,
             ["smp.publicurl.mode"] = _options.PublicUrlMode,
+            ["smp.rest.log-exceptions"] = _options.Rest.LogExceptions,
             ["smp.rest.payload-on-error"] = _options.Rest.PayloadOnError,
             ["smp.rest.basic-auth.enabled"] = _options.Rest.BasicAuthEnabled,
-            ["smp.totp.enabled"] = true,
+            ["smp.totp.enabled"] = _options.Administration.TwoFactorEnabled,
             ["smp.cache.enabled"] = _options.Cache.Enabled,
             ["smp.cache.garnet.configured"] = garnet.IsConfigured,
             ["smp.sml.enabled"] = settings.SmlEnabled,
@@ -80,6 +88,7 @@ public sealed partial class SmpHealthEndpoints(
             status["smp.sml.dnszone"] = sml.DnsZone;
         }
 
+        status["smp.sml.connection-timeout-ms"] = (long)_options.Sml.ConnectTimeout.TotalMilliseconds;
         status["smp.sml.request-timeout-ms"] = (long)_options.Sml.RequestTimeout.TotalMilliseconds;
         var certificate = signingKey.Signer?.Certificate;
         status["smp.certificate.configuration-valid"] = certificate is not null;
@@ -88,9 +97,21 @@ public sealed partial class SmpHealthEndpoints(
             status["smp.certificate.issuer"] = certificate.Issuer;
             status["smp.certificate.subject"] = certificate.Subject;
             status["smp.certificate.expired"] = now > certificate.NotAfter;
-            status["smp.certificate.notbefore"] = SmpExchangeXml.FormatDateTime(certificate.NotBefore.ToUniversalTime());
-            status["smp.certificate.notafter"] = SmpExchangeXml.FormatDateTime(certificate.NotAfter.ToUniversalTime());
+            if (_options.StatusShowCertificateDates)
+            {
+                status["smp.certificate.notbefore"] = SmpExchangeXml.FormatDateTime(certificate.NotBefore.ToUniversalTime());
+                status["smp.certificate.notafter"] = SmpExchangeXml.FormatDateTime(certificate.NotAfter.ToUniversalTime());
+            }
         }
+
+        var hasProxy = !string.IsNullOrWhiteSpace(_options.HttpProxy.Address);
+        status["proxy.http.configured"] = hasProxy;
+        status["proxy.https.configured"] = hasProxy;
+        status["proxy.username.configured"] = hasProxy && !string.IsNullOrEmpty(_options.HttpProxy.UserName);
+        var contentSecurity = _options.Administration.ContentSecurity;
+        status["csp.enabled"] = contentSecurity.Enabled;
+        status["csp.reporting.only"] = contentSecurity.ReportOnly;
+        status["csp.reporting.enabled"] = contentSecurity.ReportingEnabled;
 
         return status;
     }

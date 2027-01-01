@@ -25,11 +25,11 @@ public class WebApplicationTests
         await File.WriteAllTextAsync(Path.Combine(_webRoot, "secret.txt"), "secret");
         await using var host = await SmpTestHost.StartAsync(ConnectionString, pathBase: "/smp", webRoot: _webRoot);
 
-        foreach (var path in new[] { "/", "/admin", "/smp/", "/smp/admin" })
+        foreach (var (path, target) in new[] { ("/", "public/"), ("/admin", "admin/"), ("/smp/", "public/"), ("/smp/admin", "admin/"), ("/smp/public", "public/") })
         {
             using var redirect = await host.Client.GetAsync(path);
             Assert.AreEqual(HttpStatusCode.Found, redirect.StatusCode, path);
-            Assert.AreEqual("admin/", redirect.Headers.Location!.OriginalString);
+            Assert.AreEqual(target, redirect.Headers.Location!.OriginalString);
         }
 
         foreach (var path in new[] { "/admin/", "/smp/admin/", "/admin/index.html" })
@@ -73,5 +73,75 @@ public class WebApplicationTests
         await using var host = await SmpTestHost.StartAsync(ConnectionString, new Dictionary<string, string?> { ["Smp:ReadOnly"] = "true" }, webRoot: _webRoot);
         using var response = await host.Client.GetAsync("/admin/");
         Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    private static async Task<(string Html, HttpResponseMessage Response)> GetPublicPageAsync(SmpTestHost host)
+    {
+        var response = await host.Client.GetAsync("/public/");
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadAsStringAsync(), response);
+    }
+
+    [TestMethod]
+    public async Task PublicPage_TellsWhatTheConfigurationSays()
+    {
+        await using (var host = await SmpTestHost.StartAsync(ConnectionString))
+        {
+            var (html, response) = await GetPublicPageAsync(host);
+            Assert.Contains("Peppol SMP 1 REST API", html);
+            Assert.Contains("../admin/", html);
+            Assert.Contains("github.com/vrbyjimmy/Xena.Smp", html);
+            Assert.Contains("Created by", html);
+            Assert.DoesNotContain("test system", html);
+            Assert.DoesNotContain("Imprint", html);
+            Assert.DoesNotContain("<img", html);
+            Assert.DoesNotContain("report-uri", response.Headers.GetValues("Content-Security-Policy").Single());
+            using var css = await host.Client.GetAsync("/public/style.css");
+            Assert.AreEqual("text/css", css.Content.Headers.ContentType!.MediaType);
+            using var logo = await host.Client.GetAsync("/public/logo");
+            Assert.AreEqual(HttpStatusCode.NotFound, logo.StatusCode);
+            using var report = await host.Client.PostAsync("/smp-cspreporting", new StringContent("{}"));
+            Assert.AreNotEqual(HttpStatusCode.NoContent, report.StatusCode);
+            var application = System.Text.Json.Nodes.JsonNode.Parse(await host.Client.GetStringAsync("/api/application"))!;
+            Assert.AreEqual("Xena.Smp", (string?)application["name"]);
+            Assert.IsTrue((bool)application["twoFactorEnabled"]!);
+        }
+
+        var file = Path.Combine(_webRoot, "logo.svg");
+        await File.WriteAllTextAsync(file, "<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
+        await using var other = await SmpTestHost.StartAsync(ConnectionString, new Dictionary<string, string?>
+        {
+            ["Smp:ReadOnly"] = "true",
+            ["Smp:RestType"] = "bdxr2",
+            ["Smp:IdentifierType"] = "bdxr2",
+            ["Smp:Appearance:ApplicationName"] = "My <SMP>",
+            ["Smp:Appearance:TestVersion"] = "true",
+            ["Smp:Appearance:LogoPath"] = file,
+            ["Smp:Appearance:ShowSource"] = "false",
+            ["Smp:Appearance:ShowAuthor"] = "false",
+            ["Smp:Appearance:ShowApplicationName"] = "false",
+            ["Smp:Appearance:ImprintText"] = "Who \"we\" are",
+            ["Smp:Appearance:ImprintUrl"] = "https://example.org/?a=1&b=2",
+            ["Smp:Appearance:ImprintInNewTab"] = "true",
+            ["Smp:Administration:ContentSecurity:ReportOnly"] = "true",
+            ["Smp:Administration:ContentSecurity:ReportingEnabled"] = "true",
+        });
+        {
+            var (html, response) = await GetPublicPageAsync(other);
+            Assert.Contains("My &lt;SMP&gt;", html);
+            Assert.Contains("OASIS BDXR SMP 2", html);
+            Assert.Contains("test system", html);
+            Assert.DoesNotContain("../admin/", html);
+            Assert.DoesNotContain("github.com", html);
+            Assert.DoesNotContain("Created by", html);
+            Assert.Contains("<a href=\"https://example.org/?a=1&amp;b=2\" target=\"_blank\" rel=\"noopener noreferrer\">Who &quot;we&quot; are</a>", html);
+            Assert.IsFalse(response.Headers.Contains("Content-Security-Policy"));
+            Assert.Contains("report-uri /smp-cspreporting", response.Headers.GetValues("Content-Security-Policy-Report-Only").Single());
+            using var logo = await other.Client.GetAsync("/public/logo");
+            Assert.AreEqual("image/svg+xml", logo.Content.Headers.ContentType!.MediaType);
+            Assert.Contains("sandbox", logo.Headers.GetValues("Content-Security-Policy").Single());
+            using var report = await other.Client.PostAsync("/smp-cspreporting", new StringContent("{}"));
+            Assert.AreEqual(HttpStatusCode.NoContent, report.StatusCode);
+        }
     }
 }

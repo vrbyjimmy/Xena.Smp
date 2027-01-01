@@ -11,6 +11,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.ResponseCompression;
 using Xena.Smp.Data;
+using Xena.Smp.Domain;
 using Xena.Smp.Data.Entities;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Data.Security;
@@ -50,9 +51,11 @@ public static class SmpServerServiceCollectionExtensions
                 }
             })
             .Validate(o => AreOptionsValid(o), "Smp:IdentifierType, Smp:RestType, Smp:PublicUrlMode, Smp:TrustedProxies or Smp:TimeZone is invalid, or Smp:PublicUrl is no https URL")
-            .Validate(o => AreOutboundOptionsValid(o), "Smp:Sml:LogicalAddress is no http or https URL, Smp:DnsCheck:Servers has something else than IP addresses, or a number or time of Smp:Sml, Smp:Directory or Smp:DnsCheck is out of range")
+            .Validate(o => AreOutboundOptionsValid(o), "Smp:Sml:LogicalAddress or Smp:HttpProxy:Address is no http or https URL, Smp:DnsCheck:Servers has something else than IP addresses, or a number or time of Smp:Rest, Smp:Sml, Smp:Directory, Smp:DnsCheck or Smp:Jobs is out of range")
             .Validate(o => o.Administration.SessionTimeout >= TimeSpan.FromMinutes(1) && o.Administration.LongestSession >= o.Administration.SessionTimeout && o.Administration.LoginAttemptsPerMinute >= 0 && !string.IsNullOrWhiteSpace(o.Administration.TwoFactorIssuer)
                 && !o.Administration.TwoFactorIssuer.Contains(':', StringComparison.Ordinal), "Smp:Administration:SessionTimeout is less than a minute, LongestSession is shorter than SessionTimeout, LoginAttemptsPerMinute is negative, or TwoFactorIssuer is empty or has a colon")
+            .Validate(o => !o.HrEDelivery.Enabled || (o.RestType == "bdxr" && SgPredefinedCustomProperty.HrOib.IsValueValid(o.HrEDelivery.AccessPointOib)), "Smp:HrEDelivery needs the Smp:RestType 'bdxr' and an AccessPointOib of 11 digits")
+            .Validate(o => o.Appearance.IsValid, "Smp:Appearance:ApplicationName or DirectoryName is empty, LogoUrl is no https URL, or ImprintUrl is no http, https or mailto URL")
             .Validate(o => o.OpenTelemetry.IsValid, "Smp:OpenTelemetry:Endpoint is no http or https URL, or MetricsInterval is not between 1 second and 1 day")
             .ValidateOnStart();
         services.AddSmpTelemetry(configuration);
@@ -69,13 +72,17 @@ public static class SmpServerServiceCollectionExtensions
         services.AddSingleton<ISmpChangeListener, SmpCacheInvalidator>();
 
         // the SML and the Peppol Directory; whether they are used is a runtime setting
-        services.TryAddSingleton<SmpOutboundHttp>();
+        services.TryAddSingleton<SmpCertificateStores>();
+        services.TryAddSingleton(p => new SmpOutboundHttp(p.GetRequiredService<SmpSigningKey>(), p.GetRequiredService<SmpCertificateStores>(), p.GetRequiredService<IOptions<SmpServerOptions>>()));
+        services.TryAddSingleton<SmpIdentifierNames>();
+        services.AddHostedService<SmpFileWatcher>();
         services.TryAddSingleton<SmlConnector>();
         services.TryAddSingleton<IRegistrationHook, SmlRegistrationHook>();
         services.TryAddSingleton<SmlPublisherRegistration>();
         services.TryAddSingleton<SmlReconciliation>();
         services.TryAddSingleton<INaptrResolver, NaptrResolver>();
         services.TryAddSingleton<SmpDnsChecker>();
+        services.TryAddSingleton<SmpRemoteQueryApi>();
         services.TryAddSingleton<SmpDirectoryClient>();
         services.TryAddSingleton<SmpDirectoryUpdater>();
         services.TryAddSingleton<SmpDirectoryPush>();
@@ -137,7 +144,7 @@ public static class SmpServerServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Requires HTTPS, compresses the responses and answers <c>/ping</c>, <c>/smp-status/</c>, <c>/smp-ready</c>, the API and the web application of the administration, the management REST API and the public read REST
+    /// Requires HTTPS, compresses the responses and answers the public page, <c>/ping</c>, <c>/smp-status/</c>, <c>/smp-ready</c>, the API and the web application of the administration, the management REST API and the public read REST
     /// API; any other request goes on to the next middleware.
     /// </summary>
     public static IApplicationBuilder UseSmpServer(this IApplicationBuilder app)
@@ -177,6 +184,8 @@ public static class SmpServerServiceCollectionExtensions
 
             await next(context);
         });
+        app.UseSmpContentSecurityReports();
+        app.UseSmpPublicPage();
         app.UseSmpAdministration();
         app.UseSmpWebApplication();
         app.UseMiddleware<SmpManagementApiMiddleware>();
@@ -195,14 +204,19 @@ public static class SmpServerServiceCollectionExtensions
         var limit = TimeSpan.FromDays(1);
         return (string.IsNullOrWhiteSpace(options.Sml.LogicalAddress) || (Uri.TryCreate(options.Sml.LogicalAddress, UriKind.Absolute, out var url) && url.Scheme is "http" or "https"))
             && options.Sml.RequestTimeout >= TimeSpan.Zero && options.Sml.RequestTimeout <= limit
+            && options.Sml.ConnectTimeout > TimeSpan.Zero && options.Sml.ConnectTimeout <= limit
+            && options.Directory.ConnectTimeout > TimeSpan.Zero && options.Directory.ConnectTimeout <= limit
+            && (string.IsNullOrWhiteSpace(options.HttpProxy.Address) || (Uri.TryCreate(options.HttpProxy.Address, UriKind.Absolute, out var proxy) && proxy.Scheme is "http" or "https"))
             && options.Sml.SyncPageDelay >= TimeSpan.Zero && options.Sml.SyncPageDelay <= limit
             && options.Sml.SyncRetentionDays is >= 0 and <= 36500
             && options.Jobs.ExportRetentionDays is >= 0 and <= 36500
             && options.Jobs.ImportRetentionDays is >= 0 and <= 36500
             && options.Sml.RepairChunkSize is >= 1 and <= 10_000
+            && options.Rest.RemoteQueryParallelism is >= 1 and <= 1000
             && options.Sml.Parallelism is >= 1 and <= 1000
             && options.Directory.RequestTimeout >= TimeSpan.Zero && options.Directory.RequestTimeout <= limit
             && options.Directory.Parallelism is >= 1 and <= 1000
+            && options.Rest.RemoteQueryTimeout > TimeSpan.Zero && options.Rest.RemoteQueryTimeout <= limit
             && options.DnsCheck.Parallelism is >= 1 and <= 1000
             && options.DnsCheck.Servers.All(s => System.Net.IPAddress.TryParse(s, out _));
     }

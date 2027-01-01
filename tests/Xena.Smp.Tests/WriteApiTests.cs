@@ -288,6 +288,34 @@ public sealed class WriteApiTests : ManagementApiTestBase
         var status = await host.Client.GetStringAsync("/smp-status/");
         StringAssert.Contains(status, "\"smp.backend\": \"postgresql\"");
         StringAssert.Contains(status, "\"smp.certificate.configuration-valid\": true");
+        StringAssert.Contains(status, "smp.certificate.notafter");
+
+        host = await StartAsync(new()
+        {
+            ["Smp:StatusEnabled"] = "true",
+            ["Smp:StatusShowCertificateDates"] = "false",
+            ["Smp:ReadOnly"] = "true",
+            ["Smp:Rest:RemoteQueryEnabled"] = "true",
+            ["Smp:Rest:LogExceptions"] = "true",
+            ["Smp:Sml:SmpId"] = "MY-SMP",
+            ["Smp:HttpProxy:Address"] = "http://proxy.example.org:8080",
+            ["Smp:Appearance:TestVersion"] = "true",
+            ["Smp:Administration:TwoFactorEnabled"] = "false",
+            ["Smp:Administration:ContentSecurity:ReportingEnabled"] = "true",
+        });
+        var json = System.Text.Json.Nodes.JsonNode.Parse(await host.Client.GetStringAsync("/smp-status/"))!.AsObject();
+        Assert.IsFalse(json.ContainsKey("smp.certificate.notafter"));
+        Assert.AreEqual("test", (string?)json["smp.mode"]);
+        Assert.AreEqual("MY-SMP", (string?)json["smp.id"]);
+        Assert.AreEqual("Xena.Smp", (string?)json["smp.application"]);
+        foreach (var (name, expected) in new[]
+        {
+            ("smp.writable-rest-api.enabled", false), ("smp.rest-remote-query-api.enabled", true), ("smp.rest.log-exceptions", true), ("smp.totp.enabled", false), ("proxy.https.configured", true),
+            ("proxy.username.configured", false), ("csp.enabled", true), ("csp.reporting.only", false), ("csp.reporting.enabled", true), ("global.production", false),
+        })
+        {
+            Assert.AreEqual(expected, (bool)json[name]!, name);
+        }
     }
 
     [TestMethod]

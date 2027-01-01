@@ -185,13 +185,14 @@ public sealed class SmpXmlSigner
 
             var oid = rdn.GetSingleElementType().Value ?? string.Empty;
             var value = rdn.GetSingleElementValue();
-            parts.Add(value is null ? oid + "=#" + Convert.ToHexString(rdn.RawData.Span).ToLowerInvariant() : ShortName(oid) + "=" + Escape(value));
+            parts.Add(value is null ? oid + "=#" + Convert.ToHexString(rdn.RawData.Span).ToLowerInvariant() : GetRfc2253Type(oid) + "=" + Escape(value));
         }
 
         return string.Join(',', parts);
     }
 
-    private static string ShortName(string oid) => oid switch
+    /// <summary>The name of a part of a distinguished name, e.g. <c>CN</c>; its OID when RFC 2253 has none for it.</summary>
+    public static string GetRfc2253Type(string oid) => oid switch
     {
         "2.5.4.3" => "CN",
         "2.5.4.6" => "C",

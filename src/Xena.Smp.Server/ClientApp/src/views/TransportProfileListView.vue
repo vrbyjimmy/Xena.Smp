@@ -4,6 +4,13 @@ import { call, type TransportProfile } from '../api'
 import ListPage from '../components/ListPage.vue'
 import { ask, attempt, notify } from '../ui'
 
+async function createDefaults() {
+  if (await attempt(() => call('POST', '/transport-profiles/defaults'))) {
+    notify('All predefined transport profiles are here.')
+    await list.value?.load()
+  }
+}
+
 const list = useTemplateRef<{ load: () => Promise<void> }>('list')
 
 async function remove(p: TransportProfile) {
@@ -16,7 +23,7 @@ async function remove(p: TransportProfile) {
 
 <template>
   <ListPage ref="list" title="Transport profiles" path="/transport-profiles" search-label="Search by name or ID" empty="There is no transport profile." :text-of="(p) => `${p.name} ${p.id}`">
-    <template #commands><RouterLink class="button primary" :to="{ name: 'new-transport-profile' }">New transport profile</RouterLink></template>
+    <template #commands><button type="button" @click="createDefaults">Add the predefined ones</button><RouterLink class="button primary" :to="{ name: 'new-transport-profile' }">New transport profile</RouterLink></template>
     <template #default="{ items }">
       <table class="list card">
         <thead><tr><th>Name</th><th>ID</th><th><span class="hidden">Commands</span></th></tr></thead>

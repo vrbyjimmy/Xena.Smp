@@ -21,6 +21,7 @@ namespace Xena.Smp.Publishing;
 /// <param name="ServiceInformation">The service information, by document type.</param>
 /// <param name="Redirects">The redirects, by document type.</param>
 /// <param name="BusinessCard">The business card, or <c>null</c>.</param>
+/// <param name="HrOib">The Croatian OIB number of the custom property <c>hr.oib</c>, or <c>null</c>.</param>
 public sealed record SmpPublicParticipant(
     string ParticipantScheme,
     string ParticipantValue,
@@ -28,7 +29,8 @@ public sealed record SmpPublicParticipant(
     DateTimeOffset? LastModified,
     IReadOnlyList<SmpPublicServiceInformation> ServiceInformation,
     IReadOnlyList<SmpPublicRedirect> Redirects,
-    SmpPublicBusinessCard? BusinessCard)
+    SmpPublicBusinessCard? BusinessCard,
+    string? HrOib = null)
 {
     /// <summary>The participant identifier.</summary>
     [JsonIgnore]
@@ -57,7 +59,8 @@ public sealed record SmpPublicParticipant(
             serviceGroup.LastModified,
             [.. serviceInformation.Select(SmpPublicServiceInformation.Of)],
             [.. redirects.Select(SmpPublicRedirect.Of)],
-            businessCard is null ? null : SmpPublicBusinessCard.Of(businessCard));
+            businessCard is null ? null : SmpPublicBusinessCard.Of(businessCard),
+            serviceGroup.CustomProperties?.FirstOrDefault(p => p.Name == SgPredefinedCustomProperty.HrOib.Name)?.Value);
     }
 }
 

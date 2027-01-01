@@ -315,6 +315,19 @@ public sealed class AdminLoginTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task TwoFactor_SwitchedOffInTheConfiguration_IsNotAskedFor()
+    {
+        var browser = Browser();
+        await browser.LoginAsync(AdminName);
+        await browser.SetUpTwoFactorAsync();
+        var host = await StartAsync(new() { ["Smp:Administration:TwoFactorEnabled"] = "false" });
+        var other = new AdminApiClient(host.Client);
+        Assert.IsFalse((bool)(await other.LoginAsync(AdminName))["twoFactorRequired"]!);
+        await other.RefusedAsync(HttpStatusCode.Conflict, "TwoFactorNotUsed", HttpMethod.Post, "/api/account/two-factor", new { currentPassword = Password });
+        Assert.IsTrue((bool)(await Browser().LoginAsync(AdminName))["twoFactorRequired"]!);
+    }
+
+    [TestMethod]
     public async Task TwoFactor_RecoveryCode_WorksOnce()
     {
         var browser = Browser();

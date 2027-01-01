@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { call, get, type Settings, type Sml } from '../api'
+import { application } from '../application'
 import FieldRow from '../components/FieldRow.vue'
 import FormPage from '../components/FormPage.vue'
 import { useModel } from '../form'
@@ -49,9 +50,9 @@ async function save() {
       </FieldRow>
     </section>
     <section class="card">
-      <h2>Peppol Directory</h2>
+      <h2>{{ application.directoryName }}</h2>
       <FieldRow v-slot="{ field }" label="Use" name="directoryIntegrationEnabled">
-        <label class="check"><input v-bind="field" v-model="model.directoryIntegrationEnabled" type="checkbox" /> Publish business cards in the Peppol Directory</label>
+        <label class="check"><input v-bind="field" v-model="model.directoryIntegrationEnabled" type="checkbox" /> Publish business cards in the {{ application.directoryName }}</label>
       </FieldRow>
       <FieldRow v-slot="{ field }" label="Changes" name="directoryIntegrationAutoUpdate">
         <label class="check"><input v-bind="field" v-model="model.directoryIntegrationAutoUpdate" type="checkbox" /> Tell the Directory of every change at once</label>

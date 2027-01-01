@@ -303,6 +303,18 @@ public static partial class SmpXmlReader
         return new SmpBusinessCardPayload(Id(root.Element(ns + "ParticipantIdentifier"), "scheme"), entities);
     }
 
+    /// <summary>The OASIS extensions of an element as stored (JSON), or <c>null</c>.</summary>
+    public static string? ReadExtensions(SmpRestType type, XElement parent)
+    {
+        ArgumentNullException.ThrowIfNull(parent);
+        return type switch
+        {
+            SmpRestType.Peppol => PeppolExtension(parent),
+            SmpRestType.Bdxr1 => Bdxr1Extensions(parent),
+            _ => Bdxr2Extensions(parent),
+        };
+    }
+
     /// <summary>
     /// Reads an <c>xs:dateTime</c>, as a time of the zone; a text without a zone is a local time of it.
     /// </summary>

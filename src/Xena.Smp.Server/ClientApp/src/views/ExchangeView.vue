@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from 'vue'
 import { call, download, get, getAll, type FormOptions, type Job, type Owner, type StartedJob } from '../api'
+import { application } from '../application'
 import FieldRow from '../components/FieldRow.vue'
 import ImportReportCard from '../components/ImportReportCard.vue'
 import PageHeader from '../components/PageHeader.vue'
@@ -71,7 +72,7 @@ async function importFile(isDryRun: boolean) {
   const text = [
     isOverwriting.value ? 'Service groups and business cards of the file replace those that are here.' : 'Service groups and business cards that are here already stay as they are.',
     options.value?.smlEnabled === false ? '' : 'Every new service group is registered in the SML.',
-    options.value?.directoryEnabled === false ? '' : 'The Peppol Directory is told of the business cards when the settings say so.',
+    options.value?.directoryEnabled === false ? '' : `The ${application.directoryName} is told of the business cards when the settings say so.`,
   ].filter(Boolean).join('\n\n')
   if (!isDryRun && !(await ask({ title: 'Import the file?', text: `${file.value.name}\n\n${text}`, action: 'Import', isDangerous: isOverwriting.value }))) {
     return

@@ -32,7 +32,7 @@ public sealed partial class SmpPublicApiMiddleware
     public static readonly IReadOnlySet<string> ReservedSegments = new HashSet<string>(StringComparer.Ordinal)
     {
         "admin", "ajax", "api", "favicon.ico", "go", "health", "logout", "ping", "public", "secure", "smp-ready",
-        "smp-status", "smpquery", "businesscardquery", "stream", "user", "userupload", ".well-known",
+        "smp-status", "smpquery", "businesscardquery", "smp-cspreporting", "stream", "user", "userupload", ".well-known",
     };
 
     private readonly RequestDelegate _next;
@@ -322,7 +322,8 @@ public sealed partial class SmpPublicApiMiddleware
             signer.Certificate.GetCertHashString(HashAlgorithmName.SHA256),
             _xmlOptions.Bdxr2CertificateMimeCode,
             _xmlOptions.Bdxr2CertificateTypeCode,
-            _xmlOptions.TimeZone.Id);
+            _xmlOptions.TimeZone.Id,
+            _xmlOptions.HrAccessPointOib);
         var value = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)).AsSpan(0, 16));
         _variant = new(signer, value);
         return value;
@@ -480,7 +481,7 @@ public sealed partial class SmpPublicApiMiddleware
     private async Task WriteErrorAsync(HttpContext context, SmpServerException ex)
     {
         var status = GetStatusCode(ex, context.Request.Method, _options.Rest.DeleteNotFoundOk);
-        LogQueryFailed(context.Request.Method, LogEscape(context.Request.Path.Value), status, LogEscape(ex.Message));
+        LogQueryFailed(context.Request.Method, LogEscape(context.Request.Path.Value), status, LogEscape(ex.Message), _options.Rest.LogExceptions ? ex : null);
         await WriteErrorAsync(context, ex, status, _options.Rest.PayloadOnError);
     }
 
@@ -557,5 +558,5 @@ public sealed partial class SmpPublicApiMiddleware
     private partial void LogQueryCore(string method, string path);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "[REST API] {Method} {Path} answered {Status}: {Reason}")]
-    private partial void LogQueryFailed(string method, string path, int status, string reason);
+    private partial void LogQueryFailed(string method, string path, int status, string reason, Exception? exception);
 }

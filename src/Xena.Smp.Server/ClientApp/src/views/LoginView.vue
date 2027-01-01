@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, useTemplateRef } from 'vue'
 import { ApiError, get, type SystemMessage } from '../api'
+import { application } from '../application'
 import FieldRow from '../components/FieldRow.vue'
+import SystemMessageBox from '../components/SystemMessageBox.vue'
 import { logInWithCode, logInWithPassword, session } from '../session'
 import { messageOf } from '../ui'
 
@@ -66,8 +68,9 @@ onMounted(async () => {
 <template>
   <div class="login">
     <form ref="form" class="card" aria-labelledby="login-title" @submit.prevent="submit">
-      <h1 id="login-title">Xena.Smp administration</h1>
-      <div v-if="systemMessage?.message" class="message" :class="systemMessage.type"><p>{{ systemMessage.message }}</p></div>
+      <h1 id="login-title">{{ application.name }} administration</h1>
+      <p v-if="application.isTest" class="message warning">This is a test system.</p>
+      <SystemMessageBox :message="systemMessage" />
       <p v-if="session.ended" class="message warning">Your login has ended. Log in again to go on where you were.</p>
       <template v-if="!needsCode">
         <FieldRow v-slot="{ field }" label="User name"><input v-bind="field" v-model="userName" type="text" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" required /></FieldRow>
@@ -78,6 +81,7 @@ onMounted(async () => {
       </FieldRow>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <div class="buttons">
+        <a class="about" href="../public/">About this server</a>
         <button v-if="needsCode" type="button" @click="startAgain">Back</button>
         <button type="submit" class="primary" :disabled="isBusy">{{ needsCode ? 'Confirm' : 'Log in' }}</button>
       </div>

@@ -39,12 +39,19 @@ public sealed record CertificateResponse(bool IsValid, string? Subject, string? 
         try
         {
             using var x509 = X509CertificateLoader.LoadCertificate(Convert.FromBase64String(SmpCertificateHelper.GetNormalizedCertificate(certificate)));
-            return new CertificateResponse(true, x509.Subject, x509.Issuer, x509.SerialNumber, x509.NotBefore.ToUniversalTime(), x509.NotAfter.ToUniversalTime());
+            return Of(x509);
         }
         catch (Exception ex) when (ex is FormatException or CryptographicException)
         {
             return new CertificateResponse(false, null, null, null, null, null);
         }
+    }
+
+    /// <summary>The response of a certificate.</summary>
+    public static CertificateResponse Of(X509Certificate2 certificate)
+    {
+        ArgumentNullException.ThrowIfNull(certificate);
+        return new CertificateResponse(true, certificate.Subject, certificate.Issuer, certificate.SerialNumber, certificate.NotBefore.ToUniversalTime(), certificate.NotAfter.ToUniversalTime());
     }
 }
 

@@ -41,6 +41,8 @@ export default defineConfig({
       Smp__InitialAdministrator__UserName: adminName,
       Smp__InitialAdministrator__Password: password,
       Smp__Administration__LoginAttemptsPerMinute: '1000',
+      Smp__Appearance__ImprintText: 'The operator of this test',
+      Smp__Appearance__ImprintUrl: 'https://example.org/imprint',
       Smp__Settings__DirectoryIntegrationEnabled: 'false',
     },
   },

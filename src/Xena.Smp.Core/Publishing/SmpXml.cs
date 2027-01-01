@@ -78,6 +78,12 @@ public sealed record SmpXmlOptions
 
     /// <summary>The time zone of the days of certificates in OASIS BDXR SMP 2.</summary>
     public SmpTimeZone TimeZone { get; init; } = SmpTimeZone.Utc;
+
+    /// <summary>
+    /// The OIB number of the Access Point (<c>smp.hredelivery.accesspointoib</c>) for the extension of the Croatian
+    /// eDelivery, which then replaces those of the service metadata of OASIS BDXR SMP 1; <c>null</c> = not used.
+    /// </summary>
+    public string? HrAccessPointOib { get; init; }
 }
 
 /// <summary>Namespaces of the SMP specifications.</summary>
@@ -85,6 +91,9 @@ public static class SmpNamespaces
 {
     /// <summary>Peppol SMP 1.</summary>
     public static readonly XNamespace PeppolSmp = "http://busdox.org/serviceMetadata/publishing/1.0/";
+
+    /// <summary>The extension of the Croatian eDelivery.</summary>
+    public static readonly XNamespace HrExtension = "http://porezna-uprava.hr/mps/extension";
 
     /// <summary>Peppol identifiers 1.</summary>
     public static readonly XNamespace PeppolIds = "http://busdox.org/transport/identifiers/1.0/";
@@ -161,7 +170,7 @@ public static partial class SmpXmlWriter
             metadata = type switch
             {
                 SmpRestType.Peppol => PeppolRedirect(redirect),
-                SmpRestType.Bdxr1 => Bdxr1Redirect(redirect),
+                SmpRestType.Bdxr1 => Bdxr1Redirect(participant, redirect, options),
                 SmpRestType.Bdxr2 => Bdxr2Redirect(participant, redirect, options),
                 _ => throw new ArgumentOutOfRangeException(nameof(type), type, null),
             };
@@ -172,7 +181,7 @@ public static partial class SmpXmlWriter
             metadata = info is null ? null : type switch
             {
                 SmpRestType.Peppol => PeppolServiceInformation(participant, info),
-                SmpRestType.Bdxr1 => Bdxr1ServiceInformation(participant, info),
+                SmpRestType.Bdxr1 => Bdxr1ServiceInformation(participant, info, options),
                 SmpRestType.Bdxr2 => Bdxr2ServiceMetadata(participant, info, options),
                 _ => throw new ArgumentOutOfRangeException(nameof(type), type, null),
             };
@@ -399,7 +408,28 @@ public static partial class SmpXmlWriter
             Bdxr1Extensions(participant.Extension));
     }
 
-    private static XElement? Bdxr1ServiceInformation(SmpPublicParticipant participant, SmpPublicServiceInformation info)
+    // as phoss-SMP: instead of what is saved, and nothing for a participant without an OIB number
+    private static IEnumerable<XElement> HrExtension(SmpPublicParticipant participant, string accessPointOib)
+    {
+        const string Prefix = "9934:";
+        var oib = participant.HrOib ?? (participant.ParticipantValue.StartsWith(Prefix, StringComparison.Ordinal) ? participant.ParticipantValue[Prefix.Length..] : null);
+        if (oib is null)
+        {
+            return [];
+        }
+
+        var ns = SmpNamespaces.Bdxr1;
+        var hr = SmpNamespaces.HrExtension;
+        return
+        [
+            new XElement(
+                ns + "Extension",
+                new XElement(ns + "ExtensionID", "eRacunParticipantData"),
+                new XElement(hr + "HRMPS", new XAttribute(XNamespace.Xmlns + "hrext", hr), new XElement(hr + "ParticipantOIB", oib), new XElement(hr + "AccessPointOIB", accessPointOib))),
+        ];
+    }
+
+    private static XElement? Bdxr1ServiceInformation(SmpPublicParticipant participant, SmpPublicServiceInformation info, SmpXmlOptions? options = null)
     {
         var ns = SmpNamespaces.Bdxr1;
         var processes = info.Processes.Where(p => p.Endpoints.Count > 0).Select(p => new XElement(
@@ -419,7 +449,7 @@ public static partial class SmpXmlWriter
                 Bdxr1Id("ParticipantIdentifier", participant.ParticipantId),
                 Bdxr1Id("DocumentIdentifier", info.DocumentTypeId),
                 new XElement(ns + "ProcessList", processes),
-                Bdxr1Extensions(info.Extension)));
+                options?.HrAccessPointOib is { } oib ? HrExtension(participant, oib) : Bdxr1Extensions(info.Extension)));
     }
 
     private static XElement Bdxr1Endpoint(SmpPublicEndpoint endpoint)
@@ -442,7 +472,7 @@ public static partial class SmpXmlWriter
             Bdxr1Extensions(endpoint.Extension));
     }
 
-    private static XElement Bdxr1Redirect(SmpPublicRedirect redirect)
+    private static XElement Bdxr1Redirect(SmpPublicParticipant participant, SmpPublicRedirect redirect, SmpXmlOptions options)
     {
         var ns = SmpNamespaces.Bdxr1;
         return new XElement(
@@ -451,7 +481,7 @@ public static partial class SmpXmlWriter
                 ns + "Redirect",
                 new XAttribute("href", GetPercentEncodedUrl(redirect.TargetHref)),
                 new XElement(ns + "CertificateUID", redirect.SubjectUniqueIdentifier ?? string.Empty),
-                Bdxr1Extensions(redirect.Extension)));
+                options.HrAccessPointOib is { } oib ? HrExtension(participant, oib) : Bdxr1Extensions(redirect.Extension)));
     }
 
     // ---- OASIS BDXR SMP 2

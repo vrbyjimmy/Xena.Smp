@@ -2,6 +2,7 @@
 import { ref, shallowRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { call, get, type BusinessCard, type BusinessEntity, type FormOptions } from '../api'
+import { application } from '../application'
 import FieldRow from '../components/FieldRow.vue'
 import FormPage from '../components/FormPage.vue'
 import ServiceGroupField from '../components/ServiceGroupField.vue'
@@ -47,13 +48,13 @@ async function save() {
   }
 
   show(await call<BusinessCard>('PUT', '/business-card', { serviceGroupId: id }, { version: version.value, entities }))
-  notify(options.value?.directoryEnabled && options.value.directoryAutoUpdate ? 'The business card was saved. The Peppol Directory is told in the background.' : 'The business card was saved.')
+  notify(options.value?.directoryEnabled && options.value.directoryAutoUpdate ? `The business card was saved. The ${application.directoryName} is told in the background.` : 'The business card was saved.')
 }
 
 async function send() {
   isSending.value = true
   if (await attempt(() => call('POST', '/business-card/push', { serviceGroupId: id }))) {
-    notify('The business card was sent to the Peppol Directory.')
+    notify(`The business card was sent to the ${application.directoryName}.`)
   }
 
   isSending.value = false
@@ -75,7 +76,7 @@ async function remove() {
     <template #commands>
       <template v-if="!isNew">
         <RouterLink class="button" :to="serviceGroupLink(id)">Service group</RouterLink>
-        <button v-if="options?.directoryEnabled" type="button" :disabled="isSending || isChanged" @click="send">Send to the Peppol Directory</button>
+        <button v-if="options?.directoryEnabled" type="button" :disabled="isSending || isChanged" @click="send">Send to the {{ application.directoryName }}</button>
         <button type="button" class="danger" @click="remove">Delete</button>
       </template>
       <button type="button" @click="model.entities.push(newEntity())">Add a business entity</button>

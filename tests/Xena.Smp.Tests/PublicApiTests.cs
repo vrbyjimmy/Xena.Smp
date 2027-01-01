@@ -94,6 +94,43 @@ public sealed class PublicApiTests
     }
 
     [TestMethod]
+    public async Task HrEDelivery_TellsTheOibNumbers()
+    {
+        var host = await StartAsync(new() { ["Smp:RestType"] = "bdxr", ["Smp:HrEDelivery:Enabled"] = "true", ["Smp:HrEDelivery:AccessPointOib"] = "11111111111" });
+        XNamespace hr = "http://porezna-uprava.hr/mps/extension";
+        async Task<XElement?> GetExtensionAsync(ParticipantIdentifier participant, DocumentTypeIdentifier documentType)
+        {
+            var xml = XDocument.Parse(await host.Client.GetStringAsync(Path(participant, documentType)));
+            SmpXmlTests.Validate(xml);
+            var extension = xml.Descendants(SmpNamespaces.Bdxr1 + "Extension").SingleOrDefault();
+            Assert.AreEqual(extension is null ? null : "eRacunParticipantData", extension?.Element(SmpNamespaces.Bdxr1 + "ExtensionID")?.Value);
+            return extension?.Element(hr + "HRMPS");
+        }
+
+        // by the identifier, by the custom property, and neither
+        var croatian = new ParticipantIdentifier(Participant.Scheme, "9934:22222222222");
+        await CreateParticipantAsync(host, croatian);
+        var data = (await GetExtensionAsync(croatian, Invoice))!;
+        Assert.AreEqual("22222222222", data.Element(hr + "ParticipantOIB")?.Value);
+        Assert.AreEqual("11111111111", data.Element(hr + "AccessPointOIB")?.Value);
+
+        await CreateParticipantAsync(host);
+        Assert.IsNull(await GetExtensionAsync(Participant, Invoice));
+        await host.Get<RedirectManager>().CreateOrUpdateAsync(new SmpRedirect(Participant, Redirected, "https://other.example.org/x", "CN=Other", null, null));
+        var group = (await host.Get<ServiceGroupManager>().GetAsync(Participant))!;
+        await host.Get<ServiceGroupManager>().UpdateAsync(Participant, group.OwnerId, null, new SgCustomPropertyList([SgCustomProperty.CreatePublic("hr.oib", "33333333333")]));
+        Assert.AreEqual("33333333333", (await GetExtensionAsync(Participant, Invoice))!.Element(hr + "ParticipantOIB")?.Value);
+        Assert.AreEqual("33333333333", (await GetExtensionAsync(Participant, Redirected))!.Element(hr + "ParticipantOIB")?.Value);
+    }
+
+    [TestMethod]
+    [DataRow("peppol", "11111111111")]
+    [DataRow("bdxr", "1")]
+    [DataRow("bdxr", null)]
+    public async Task HrEDelivery_NeedsItsConfiguration(string restType, string? oib)
+        => await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => StartAsync(new() { ["Smp:RestType"] = restType, ["Smp:HrEDelivery:Enabled"] = "true", ["Smp:HrEDelivery:AccessPointOib"] = oib }));
+
+    [TestMethod]
     public async Task ServiceMetadata_IsSignedWithTheKey()
     {
         var host = await StartAsync();

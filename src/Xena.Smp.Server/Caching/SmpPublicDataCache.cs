@@ -80,7 +80,7 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
         _options = options.Value.Cache;
         _identifiers = SmpIdentifierFactory.Of(options.Value.GetIdentifierType());
         _logger = loggerFactory.CreateLogger<SmpPublicDataCache>();
-        _keyHead = _options.KeyPrefix + ":v1:e";
+        _keyHead = _options.KeyPrefix + ":v2:e";
         if (!_options.Enabled)
         {
             return;

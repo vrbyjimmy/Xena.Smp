@@ -5,8 +5,10 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Options;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Data.Security;
+using Xena.Smp.Server.Rest;
 
 namespace Xena.Smp.Server.Administration;
 
@@ -22,6 +24,42 @@ public sealed record SessionUser(
 
 /// <summary>The state of the login: with a user, or waiting for the two-factor code.</summary>
 public sealed record SessionResponse(bool TwoFactorRequired, SessionUser? User);
+
+/// <summary>The name and the looks of the application, and which of its functions the configuration leaves on.</summary>
+public sealed record ApplicationResponse(
+    string Name,
+    string Version,
+    bool IsTest,
+    string? Logo,
+    string? ImprintText,
+    string? ImprintUrl,
+    bool ImprintInNewTab,
+    string DirectoryName,
+    bool TwoFactorEnabled,
+    bool ShowExtensions,
+    bool SystemMessageMarkdown,
+    bool IsHrEDelivery)
+{
+    /// <summary>That of a configuration.</summary>
+    public static ApplicationResponse Of(SmpServerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var (a, administration) = (options.Appearance, options.Administration);
+        return new ApplicationResponse(
+            a.ApplicationName,
+            SmpExchangeApi.SmpVersion,
+            a.TestVersion,
+            SmpPublicPage.GetLogo(options),
+            string.IsNullOrWhiteSpace(a.ImprintText) ? null : a.ImprintText,
+            string.IsNullOrWhiteSpace(a.ImprintUrl) ? null : a.ImprintUrl,
+            a.ImprintInNewTab,
+            a.DirectoryName,
+            administration.TwoFactorEnabled,
+            administration.ShowExtensions,
+            administration.SystemMessageMarkdown,
+            options.HrEDelivery.Enabled);
+    }
+}
 
 /// <summary>Login and logout.</summary>
 internal static class SmpSessionEndpoints
@@ -48,7 +86,8 @@ internal static class SmpSessionEndpoints
             return TypedResults.NoContent();
         }).RequireAuthorization(SmpLoginCookies.UserPolicy);
 
-        // shown on the login page too
+        // what the login page needs too
+        api.MapGet("/application", (IOptions<SmpServerOptions> options) => ApplicationResponse.Of(options.Value));
         api.MapGet("/system-message", async (SystemMessageManager messages, CancellationToken cancellationToken) => await messages.GetAsync(cancellationToken));
     }
 

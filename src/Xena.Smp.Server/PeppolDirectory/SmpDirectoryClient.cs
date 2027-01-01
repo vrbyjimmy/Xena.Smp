@@ -68,7 +68,7 @@ public sealed class SmpDirectoryClient(SmpOutboundHttp http, IOptions<SmpServerO
                 using var request = new HttpRequestMessage(method, url.AbsoluteUri + path) { Content = content };
                 try
                 {
-                    var (status, _) = await http.SendAsync(request, options.Value.Directory.RequestTimeout, cancellationToken);
+                    var (status, _) = await http.SendAsync(request, options.Value.Directory.RequestTimeout, cancellationToken, isDirectory: true);
                     return status is >= 200 and < 300 ? status : throw new SmpDirectoryException($"The Peppol Directory '{url.Host}' answered with HTTP status {status}");
                 }
                 catch (Exception ex) when (ex is HttpRequestException or TimeoutException or IOException)
