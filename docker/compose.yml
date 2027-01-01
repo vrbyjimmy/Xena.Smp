@@ -20,6 +20,8 @@ x-smp: &smp
     # the defaults are on and the production Peppol Directory; once the settings were saved, these count no more
     Smp__Settings__DirectoryIntegrationEnabled: "false"
     Smp__Settings__DirectoryHostName: https://test-directory.peppol.eu
+    # the authorities of the test network; without this line those of the production network
+    Smp__Truststore__Path: truststores/peppol-test.pem
     # the certificate of the SMP, which signs the responses:
     # Smp__Keystore__Path: /keystore/smp.p12
     # Smp__Keystore__Password: ${KEYSTORE_PASSWORD:?set it in .env}

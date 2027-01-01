@@ -91,7 +91,7 @@ test('the own password and the two-factor login', async ({ page, browser }) => {
   await remove()
 })
 
-test('the start of the site is for everybody and leads to the login', async ({ page }) => {
+test('the start of the site is for everybody and does not lead to the login', async ({ page }) => {
   const errors: string[] = []
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
   await page.goto('/')
@@ -100,8 +100,15 @@ test('the start of the site is for everybody and leads to the login', async ({ p
   await expect(page.getByRole('link', { name: 'The operator of this test' })).toHaveAttribute('href', 'https://example.org/imprint')
   await expect(page.locator('header')).toHaveCSS('background-color', 'rgb(0, 67, 137)')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
-  await page.getByRole('link', { name: 'Log in' }).click()
-  await expect(page.getByLabel('User name')).toBeVisible()
+  await expect(page.locator('header')).toHaveText('Our own SMP')
+  await expect(page.locator('footer')).toContainText(/Our own SMP \d+\.\d+\.\d+ \(build \w+\)/)
+  await expect(page.locator('a[href*=admin]')).toHaveCount(0)
+  const isShown = (selector: string) => page.locator(selector).evaluate((i: HTMLImageElement) => i.decode().then(() => i.naturalWidth > 0 && i.clientWidth > 0))
+  expect(await isShown('header img')).toBe(true)
+  await page.goto('/admin/')
+  await expect(page.getByRole('heading', { name: 'Our own SMP administration' })).toBeVisible()
+  await expect(page).toHaveTitle(/Our own SMP administration$/)
+  expect(await isShown('.login .logo')).toBe(true)
   await page.getByRole('link', { name: 'About this server' }).click()
   await expect(page).toHaveURL(/\/public\/$/)
   expect(errors.filter((e) => !e.includes('401'))).toEqual([])

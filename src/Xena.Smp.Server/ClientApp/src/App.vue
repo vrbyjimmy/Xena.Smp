@@ -74,8 +74,9 @@ onMounted(() => {
           <component :is="Component" :key="r.meta.isList ? String(r.name) : r.fullPath" />
         </RouterView>
       </main>
-      <footer v-if="application.imprintText" class="imprint">
-        Imprint: <a v-if="application.imprintUrl" :href="application.imprintUrl" :target="application.imprintInNewTab ? '_blank' : undefined" rel="noopener noreferrer">{{ application.imprintText }}</a><template v-else>{{ application.imprintText }}</template>
+      <footer class="imprint">
+        <p v-if="application.imprintText">Imprint: <a v-if="application.imprintUrl" :href="application.imprintUrl" :target="application.imprintInNewTab ? '_blank' : undefined" rel="noopener noreferrer">{{ application.imprintText }}</a><template v-else>{{ application.imprintText }}</template></p>
+        <p>{{ application.name }} {{ application.version }}<template v-if="application.build"> (build {{ application.build }})</template></p>
       </footer>
     </div>
     <LoginView v-if="!session.user" />

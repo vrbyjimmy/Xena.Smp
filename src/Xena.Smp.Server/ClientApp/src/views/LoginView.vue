@@ -68,6 +68,7 @@ onMounted(async () => {
 <template>
   <div class="login">
     <form ref="form" class="card" aria-labelledby="login-title" @submit.prevent="submit">
+      <img v-if="application.logo" class="logo" :src="application.logo" alt="" />
       <h1 id="login-title">{{ application.name }} administration</h1>
       <p v-if="application.isTest" class="message warning">This is a test system.</p>
       <SystemMessageBox :message="systemMessage" />

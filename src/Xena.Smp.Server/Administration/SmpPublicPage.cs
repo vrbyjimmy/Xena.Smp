@@ -14,7 +14,7 @@ using Xena.Smp.Server.Telemetry;
 
 namespace Xena.Smp.Server.Administration;
 
-/// <summary>The page for everybody at <c>/public/</c>, where the start of the site leads: what this server is, and the login. Every node has it.</summary>
+/// <summary>The page for everybody at <c>/public/</c>, where the start of the site leads: what this server is. It does not lead to the administration. Every node has it.</summary>
 public static class SmpPublicPage
 {
     /// <summary>Where it is; never a service group.</summary>
@@ -22,6 +22,9 @@ public static class SmpPublicPage
 
     /// <summary>Where the logo is, when it is a file.</summary>
     public const string LogoPath = PathPrefix + "/logo";
+
+    /// <summary>Where the icon is.</summary>
+    public const string IconPath = PathPrefix + "/favicon.svg";
 
     private const string SourceUrl = "https://github.com/vrbyjimmy/Xena.Smp";
 
@@ -31,9 +34,8 @@ public static class SmpPublicPage
         * { box-sizing: border-box; }
         body { margin: 0; font-family: Roboto, "Segoe UI", system-ui, sans-serif; line-height: 1.5; color: var(--text); background: var(--back); display: flex; flex-direction: column; min-height: 100vh; }
         header { background: var(--main); color: var(--on-main); padding: 0.75rem 1rem; display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
-        header strong { font-size: 1.25rem; margin-right: auto; }
-        header img { max-height: 3rem; max-width: 60vw; }
-        header a { color: var(--on-main); border: 0.0625rem solid currentColor; border-radius: 0.25rem; padding: 0.375rem 1rem; text-decoration: none; }
+        header strong { font-size: 1.25rem; }
+        header img { height: 3rem; max-width: 60vw; object-fit: contain; padding: 0.375rem 0.625rem; background: #fff; border-radius: 0.375rem; }
         .test { background: var(--warn); padding: 0.5rem 1rem; text-align: center; font-weight: 700; }
         main { flex: 1; width: 100%; max-width: 60rem; margin: 0 auto; padding: 1rem; overflow-wrap: anywhere; }
         h1 { font-size: 1.5rem; color: var(--link); }
@@ -73,6 +75,9 @@ public static class SmpPublicPage
                 case PathPrefix + "/style.css":
                     await WriteAsync(context, "text/css; charset=utf-8", Style);
                     return;
+                case IconPath:
+                    await WriteAsync(context, "image/svg+xml", Icon.Value);
+                    return;
                 case LogoPath when GetLogoType(options) is { } type && File.Exists(options.Appearance.LogoPath):
                     response.ContentType = type;
                     response.Headers.CacheControl = "no-cache";
@@ -93,6 +98,12 @@ public static class SmpPublicPage
             }
         }));
     }
+
+    private static readonly Lazy<string> Icon = new(() =>
+    {
+        using var reader = new StreamReader(typeof(SmpPublicPage).Assembly.GetManifestResourceStream("Xena.Smp.favicon.svg")!);
+        return reader.ReadToEnd();
+    });
 
     /// <summary>The URL of the logo for a page below the start of the site (<c>/admin/</c>, <c>/public/</c>), or <c>null</c>.</summary>
     public static string? GetLogo(SmpServerOptions options)
@@ -128,19 +139,13 @@ public static class SmpPublicPage
         };
         var html = new StringBuilder();
         html.Append("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n<meta name=\"color-scheme\" content=\"light dark\" />\n")
-            .Append("<title>").Append(E(a.ApplicationName)).Append("</title>\n<link rel=\"stylesheet\" href=\"style.css\" />\n</head>\n<body>\n<header>");
+            .Append("<title>").Append(E(a.ApplicationName)).Append("</title>\n<link rel=\"icon\" type=\"image/svg+xml\" href=\"favicon.svg\" />\n<link rel=\"stylesheet\" href=\"style.css\" />\n</head>\n<body>\n<header>");
         if (GetLogo(options) is { } logo)
         {
             html.Append("<img src=\"").Append(E(logo)).Append("\" alt=\"\" />");
         }
 
-        html.Append("<strong>").Append(E(a.ApplicationName)).Append("</strong>");
-        if (!options.ReadOnly)
-        {
-            html.Append("<a href=\"../admin/\">Log in</a>");
-        }
-
-        html.Append("</header>\n");
+        html.Append("<strong>").Append(E(a.ApplicationName)).Append("</strong></header>\n");
         if (a.TestVersion)
         {
             html.Append("<div class=\"test\">This is a test system.</div>\n");
@@ -159,7 +164,7 @@ public static class SmpPublicPage
         var footer = new StringBuilder();
         if (a.ShowApplicationName)
         {
-            footer.Append("<p>").Append(E($"{a.ApplicationName} {SmpExchangeApi.SmpVersion} with the {api} API")).Append("</p>\n");
+            footer.Append("<p>").Append(E($"{a.ApplicationName} {SmpBuild.Text} with the {api} API")).Append("</p>\n");
         }
 
         if (a.ShowAuthor)

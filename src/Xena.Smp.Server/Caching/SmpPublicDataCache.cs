@@ -13,7 +13,6 @@ using Xena.Smp.Publishing;
 using Xena.Smp.Server.Telemetry;
 using ZiggyCreatures.Caching.Fusion;
 using ZiggyCreatures.Caching.Fusion.Backplane;
-using ZiggyCreatures.Caching.Fusion.Backplane.StackExchangeRedis;
 using ZiggyCreatures.Caching.Fusion.Events;
 using ZiggyCreatures.Caching.Fusion.Serialization.SystemTextJson;
 
@@ -135,9 +134,7 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
                 _cache.SetupDistributedCache(distributed, new FusionCacheSystemTextJsonSerializer());
             }
 
-            _cache.SetupBackplane(new RedisBackplane(
-                new RedisBackplaneOptions { ConnectionMultiplexerFactory = garnet.GetAsync },
-                loggerFactory.CreateLogger<RedisBackplane>()));
+            _cache.SetupBackplane(new SmpGarnetBackplane(garnet, DropMemory, loggerFactory));
             _cache.Events.Backplane.MessageReceived += OnBackplaneMessage;
         }
     }

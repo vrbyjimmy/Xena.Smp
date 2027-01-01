@@ -15,7 +15,9 @@ COPY Directory.Build.props Directory.Packages.props README.md NOTICE LICENSE LIC
 COPY src/Xena.Smp.Core/ src/Xena.Smp.Core/
 COPY src/Xena.Smp.Data/ src/Xena.Smp.Data/
 COPY src/Xena.Smp.Server/ src/Xena.Smp.Server/
-RUN dotnet publish src/Xena.Smp.Server --configuration Release --output /app -p:UseAppHost=false -p:SkipWebApplication=true
+# shown beside the version
+ARG BUILD_NUMBER=
+RUN dotnet publish src/Xena.Smp.Server --configuration Release --output /app -p:UseAppHost=false -p:SkipWebApplication=true -p:BuildNumber=$BUILD_NUMBER
 COPY LICENSE LICENSE-MPL-2.0 NOTICE /app/
 
 FROM mcr.microsoft.com/dotnet/aspnet:11.0

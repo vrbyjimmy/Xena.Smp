@@ -52,7 +52,8 @@ public sealed class SmpServerOptions
 
     /// <summary>
     /// The certificates of the authorities that may issue the certificates of the SML (and of the Peppol Directory,
-    /// unless it has its own); empty = those of the system (<c>smp.truststore.*</c>).
+    /// unless it has its own) and of other SMPs. Without a path those of the Peppol production network, when the REST API
+    /// is that of Peppol; an empty path = those of the system (<c>smp.truststore.*</c>).
     /// </summary>
     public SmpTruststoreOptions Truststore { get; set; } = new();
 
@@ -136,6 +137,18 @@ public sealed class SmpServerOptions
     /// <summary>The identifier rules as a value.</summary>
     public SmpIdentifierType GetIdentifierType()
         => SmpIdentifierTypes.FromId(IdentifierType) ?? throw new InvalidOperationException($"Unknown Smp:IdentifierType '{IdentifierType}'");
+
+    /// <summary>Gives the truststore its default, and finds the files that come with the server from any working directory.</summary>
+    internal void CompleteTruststores(string workingDirectory)
+    {
+        if (Truststore.Path is null && SmpRestTypes.FromId(RestType) == SmpRestType.Peppol)
+        {
+            Truststore.Path = SmpTruststoreOptions.PeppolPath;
+        }
+
+        Truststore.Path = SmpTruststoreOptions.FindFile(Truststore.Path, workingDirectory);
+        Directory.Truststore.Path = SmpTruststoreOptions.FindFile(Directory.Truststore.Path, workingDirectory);
+    }
 
     /// <summary>The REST API as a value.</summary>
     public SmpRestType GetRestType()
@@ -287,6 +300,14 @@ public sealed class SmpKeystoreOptions
 /// <summary>Certificates that are trusted: a PKCS#12 or PEM file. A chain must end in a root certificate of it.</summary>
 public sealed class SmpTruststoreOptions
 {
+    /// <summary>The file with the authorities of the Peppol production network, which comes with the server; beside it is <c>peppol-test.pem</c>.</summary>
+    public static readonly string PeppolPath = System.IO.Path.Combine(AppContext.BaseDirectory, "truststores", "peppol.pem");
+
+    /// <summary>A relative path is one of the working directory, or else of the folder of the server.</summary>
+    internal static string? FindFile(string? path, string workingDirectory)
+        => !string.IsNullOrWhiteSpace(path) && !File.Exists(System.IO.Path.Combine(workingDirectory, path))
+            && System.IO.Path.Combine(AppContext.BaseDirectory, path) is var beside && File.Exists(beside) ? beside : path;
+
     /// <summary>The path of the file (<c>smp.truststore.path</c>).</summary>
     public string? Path { get; set; }
 

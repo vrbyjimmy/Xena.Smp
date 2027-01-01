@@ -59,7 +59,7 @@ public sealed partial class SmpExchangeApi(
     public const string ParamDryRun = "dry-run";
 
     /// <summary>The version written into exports.</summary>
-    public static readonly string SmpVersion = typeof(SmpExchangeApi).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
+    public static readonly string SmpVersion = SmpBuild.Version;
 
     /// <summary>The type of the job of an export.</summary>
     public const string ExportJobType = "service-group-export";

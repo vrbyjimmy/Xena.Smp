@@ -23,6 +23,7 @@ const mockSml = async (page: Page) =>
 test('every page of the administration opens and fits the screen', async ({ page }) => {
   await logIn(page)
   await open(page, '/administration', 'Administration')
+  await expect(page.locator('footer')).toContainText(/Our own SMP \d+\.\d+\.\d+ \(build \w+\)/)
   const links = page.locator('main .links a')
   await expect(links).toHaveCount(29)
   const titles = await links.locator('strong').allTextContents()

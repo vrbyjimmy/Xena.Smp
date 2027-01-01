@@ -347,6 +347,35 @@ public sealed class CacheTests
         await WaitForAsync(async () => (await GetMetadataAsync(b)).Contains(NewUrl, StringComparison.Ordinal));
     }
 
+    /// <summary>A change of one participant is told by the backplane alone: no new epoch and no expired memory helps.</summary>
+    [TestMethod]
+    public async Task NodeStartedWhileGarnetWasDown_HearsAndTellsOfOneChange()
+    {
+        var more = new Dictionary<string, string?> { ["Smp:Cache:MemoryDuration"] = "01:00:00", ["Smp:Cache:Duration"] = "01:00:00" };
+        _garnet = new TestGarnet();
+        _garnet.Stop();
+        var (b, _) = await StartNodeAsync(_garnet.Configuration, more: more);
+        await PublicApiTests.CreateParticipantAsync(b, url: OldUrl);
+        _garnet.Start();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration, more: more);
+
+        // both nodes are on the backplane and of one epoch
+        var channel = RedisChannel.Literal("xena-smp.Backplane:v2");
+        var server = (await a.Get<SmpGarnetConnection>().GetAsync()).GetServers().Single();
+        await WaitForAsync(async () => await IsConnectedAsync(b)
+            && await server.SubscriptionSubscriberCountAsync(channel) == 2
+            && a.Get<SmpCacheEpoch>().Current == b.Get<SmpCacheEpoch>().Current);
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        Assert.Contains(OldUrl, await GetMetadataAsync(a));
+        Assert.Contains(OldUrl, await GetMetadataAsync(b));
+
+        await ChangeUrlAsync(a, NewUrl);
+        await WaitForAsync(async () => (await GetMetadataAsync(b)).Contains(NewUrl, StringComparison.Ordinal));
+        Assert.Contains(NewUrl, await GetMetadataAsync(a));
+        await ChangeUrlAsync(b, OldUrl);
+        await WaitForAsync(async () => (await GetMetadataAsync(a)).Contains(OldUrl, StringComparison.Ordinal));
+    }
+
     private static async Task<bool> IsConnectedAsync(SmpTestHost host)
         => (await host.Get<SmpGarnetConnection>().GetAsync()).IsConnected;
 

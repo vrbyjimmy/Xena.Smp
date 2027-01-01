@@ -63,7 +63,8 @@ public static class SmpSystemInformation
         return new("Application",
         [
             Of("Server", Environment.MachineName),
-            Of("Version", SmpExchangeApi.SmpVersion),
+            Of("Version", SmpBuild.Version),
+            Of("Build", SmpBuild.Number),
             Of("Started", process.StartTime.ToUniversalTime()),
             Of("Processor time", process.TotalProcessorTime.ToString("c", CultureInfo.InvariantCulture)),
             Of("Process", Environment.ProcessId),

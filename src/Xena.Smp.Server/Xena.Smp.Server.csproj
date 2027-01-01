@@ -23,6 +23,11 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Resources\CodeLists\*.xml" LogicalName="Xena.Smp.CodeLists/%(Filename)%(Extension)" />
+    <!-- the public page has the icon of the web application of the administration -->
+    <EmbeddedResource Include="ClientApp\public\favicon.svg" LogicalName="Xena.Smp.favicon.svg" />
+    <Content Include="truststores\*.pem" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <AssemblyMetadata Condition="'$(BuildNumber)' != ''" Include="BuildNumber" Value="$(BuildNumber)" />
+    <InternalsVisibleTo Include="Xena.Smp.Tests" />
   </ItemGroup>
   <!-- the web application of the administration: its sources are in ClientApp, and every build makes it with npm into wwwroot/admin when they have changed -->
   <ItemGroup>
