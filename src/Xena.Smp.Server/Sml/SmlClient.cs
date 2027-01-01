@@ -41,7 +41,7 @@ public sealed class SmlClient(SmpOutboundHttp http, SmlInfo sml, TimeSpan timeou
 
     /// <summary>A page of the participants of the SMP; without an ID the first.</summary>
     public async Task<SmlParticipantPage> ListParticipantsAsync(string smpId, string? pageId, CancellationToken cancellationToken)
-        => SmlMessages.ReadPage(await CallParticipantsAsync("listIn", SmlMessages.PageRequest(smpId, pageId), cancellationToken));
+        => SmlMessages.ReadPage(await CallParticipantsAsync("listIn", SmlMessages.PageRequest(smpId, pageId), cancellationToken, needsSoap: true));
 
     /// <summary>Tells the SML the key with which another SMP may take the participant over.</summary>
     public Task PrepareMigrationAsync(string smpId, ParticipantIdentifier participantId, string migrationKey, CancellationToken cancellationToken)
@@ -92,13 +92,13 @@ public sealed class SmlClient(SmpOutboundHttp http, SmlInfo sml, TimeSpan timeou
             SmlMessages.PrepareChangeCertificate(pem, migrationDate),
             cancellationToken);
 
-    private Task<XElement?> CallParticipantsAsync(string operation, XElement body, CancellationToken cancellationToken, string? secret = null)
-        => CallAsync(sml.ManageParticipantIdentifierEndpointAddress, "participant." + operation, SmlMessages.ParticipantAction(operation), body, cancellationToken, secret);
+    private Task<XElement?> CallParticipantsAsync(string operation, XElement body, CancellationToken cancellationToken, string? secret = null, bool needsSoap = false)
+        => CallAsync(sml.ManageParticipantIdentifierEndpointAddress, "participant." + operation, SmlMessages.ParticipantAction(operation), body, cancellationToken, secret, needsSoap);
 
     private Task<XElement?> CallPublishersAsync(string operation, XElement body, CancellationToken cancellationToken)
         => CallAsync(sml.ManageServiceMetaDataEndpointAddress, "smp." + operation, SmlMessages.PublisherAction(operation), body, cancellationToken);
 
-    private async Task<XElement?> CallAsync(string url, string operation, string soapAction, XElement body, CancellationToken cancellationToken, string? secret = null)
+    private async Task<XElement?> CallAsync(string url, string operation, string soapAction, XElement body, CancellationToken cancellationToken, string? secret = null, bool needsSoap = false)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
         {
@@ -116,7 +116,7 @@ public sealed class SmlClient(SmpOutboundHttp http, SmlInfo sml, TimeSpan timeou
                 try
                 {
                     var (status, bytes) = await http.SendAsync(request, timeout, cancellationToken);
-                    return Read(status, bytes);
+                    return Read(status, bytes, needsSoap);
                 }
                 catch (SmlException ex) when (secret is not null && ex.Message.Contains(secret, StringComparison.Ordinal))
                 {
@@ -132,10 +132,10 @@ public sealed class SmlClient(SmpOutboundHttp http, SmlInfo sml, TimeSpan timeou
             uri.Host);
     }
 
-    private static XElement? Read(int status, byte[] bytes)
+    private static XElement? Read(int status, byte[] bytes, bool needsSoap)
     {
         // a fault has status 500; an empty answer is one of a call that returns nothing
-        if (bytes.Length == 0 && status is >= 200 and < 300)
+        if (bytes.Length == 0 && status is >= 200 and < 300 && !needsSoap)
         {
             return null;
         }

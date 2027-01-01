@@ -437,6 +437,24 @@ public sealed class SmlTests : PeppolNetworkTestBase
         Assert.IsNull(SmlReconciliation.GetSummary(job));
     }
 
+    /// <summary>The Peppol test SML answers so for an SMP that has no participants yet.</summary>
+    [TestMethod]
+    public async Task Sync_TakesAnEmptySoapBodyAsNoParticipants_ButNotAnEmptyAnswer()
+    {
+        var content = """<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body/></soap:Envelope>""";
+        Network.Intercept = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(content) };
+        Assert.AreEqual((0, false), await Host.Get<SmlPublisherRegistration>().CountFirstPageAsync());
+        var reconciliation = Host.Get<SmlReconciliation>();
+        var job = await reconciliation.SyncAsync(AdminId);
+        Assert.IsTrue(job.Success, job.Result);
+        Assert.AreEqual(0, SmlReconciliation.GetSummary(job)!.SmlParticipantCount);
+
+        // no SOAP at all says nothing: with an empty list every participant would look missing
+        content = string.Empty;
+        await Assert.ThrowsExactlyAsync<SmpSmlException>(() => Host.Get<SmlPublisherRegistration>().CountFirstPageAsync());
+        await Assert.ThrowsExactlyAsync<SmpSmlException>(() => reconciliation.SyncAsync(AdminId));
+    }
+
     [TestMethod]
     public async Task Sync_DeletesOldReports()
     {
@@ -447,6 +465,19 @@ public sealed class SmlTests : PeppolNetworkTestBase
         await Host.Get<SmlReconciliation>().SyncAsync(AdminId);
         Assert.IsNull(await jobs.GetAsync("old"));
         Assert.AreEqual("bad  character", (await jobs.GetAsync("new"))!.Result);
+    }
+
+    [TestMethod]
+    public void DnsOptions_TakeTheServersOfTheSystemWithoutOwnOnes()
+    {
+        var system = NaptrResolver.CreateOptions([]);
+        Assert.IsTrue(system.AutoResolveNameServers);
+        Assert.IsEmpty(system.NameServers);
+
+        var own = NaptrResolver.CreateOptions([System.Net.IPAddress.Parse("192.0.2.53")]);
+        Assert.IsFalse(own.AutoResolveNameServers);
+        Assert.AreEqual("192.0.2.53", own.NameServers.Single().Address);
+        Assert.IsFalse(own.UseCache);
     }
 
     [TestMethod]

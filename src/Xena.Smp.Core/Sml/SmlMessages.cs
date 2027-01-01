@@ -150,10 +150,15 @@ public static class SmlMessages
             Text(endpoint, "PhysicalAddress"));
     }
 
-    /// <summary>The page of participants of a response.</summary>
+    /// <summary>The page of participants of a response. For an SMP without participants DomiSML answers with an empty SOAP body.</summary>
     public static SmlParticipantPage ReadPage(XElement? body)
     {
-        if (body?.Name != Locator + "ParticipantIdentifierPage")
+        if (body is null)
+        {
+            return new SmlParticipantPage([], null);
+        }
+
+        if (body.Name != Locator + "ParticipantIdentifierPage")
         {
             // an empty list by mistake would make every participant look missing
             throw new SmlException(SmlErrorKind.Communication, "The answer of the SML has no page of participants");
