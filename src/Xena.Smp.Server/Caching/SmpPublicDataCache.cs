@@ -35,6 +35,10 @@ namespace Xena.Smp.Server.Caching;
 /// invalidation is therefore repeated on all nodes after <see cref="SmpCacheOptions.SecondInvalidationDelay"/>, which
 /// bounds how long such a value can be seen. A change of many participants starts a new <see cref="SmpCacheEpoch"/>.
 /// </para>
+/// <para>
+/// A read-only node (<see cref="SmpServerOptions.ReadOnly"/>) may read a replica of the database that lags behind: it
+/// keeps what it reads in its memory only, and writes and tells nothing to Garnet, but hears of every change.
+/// </para>
 /// </remarks>
 public sealed partial class SmpPublicDataCache : IAsyncDisposable
 {
@@ -52,6 +56,8 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
     private readonly MemoryCache? _memory;
     private readonly FusionCacheEntryOptions? _missOptions;
     private readonly string _keyHead;
+    private readonly SmpGarnetConnection _garnet;
+    private readonly bool _isReadOnly;
     private readonly long[] _generations = new long[StripeCount];
     private readonly CancellationTokenSource _stopping = new();
     private readonly ConcurrentDictionary<Task, bool> _pendingRemovals = new();
@@ -69,6 +75,8 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(loggerFactory);
         _source = source;
         _epoch = epoch;
+        _garnet = garnet;
+        _isReadOnly = options.Value.ReadOnly;
         _options = options.Value.Cache;
         _identifiers = SmpIdentifierFactory.Of(options.Value.GetIdentifierType());
         _logger = loggerFactory.CreateLogger<SmpPublicDataCache>();
@@ -92,6 +100,9 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
             ReThrowBackplaneExceptions = false,
             ReThrowSerializationExceptions = false,
             Size = 1,
+
+            // a read-only node only listens
+            SkipBackplaneNotifications = _isReadOnly,
         };
 
         // that a participant does not exist is kept briefly and only in memory: unknown identifiers cost no Garnet space
@@ -114,8 +125,17 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
         _cache = new FusionCache(cacheOptions, _memory, loggerFactory.CreateLogger<FusionCache>());
         if (shared)
         {
-            var distributed = new RedisCache(new RedisCacheOptions { ConnectionMultiplexerFactory = garnet.GetAsync });
-            _cache.SetupDistributedCache(distributed, new FusionCacheSystemTextJsonSerializer());
+            if (_isReadOnly)
+            {
+                // what is of an old epoch is never used again, unless Garnet was emptied and counts anew
+                _epoch.Changed += _memory.Clear;
+            }
+            else
+            {
+                var distributed = new RedisCache(new RedisCacheOptions { ConnectionMultiplexerFactory = garnet.GetAsync });
+                _cache.SetupDistributedCache(distributed, new FusionCacheSystemTextJsonSerializer());
+            }
+
             _cache.SetupBackplane(new RedisBackplane(
                 new RedisBackplaneOptions { ConnectionMultiplexerFactory = garnet.GetAsync },
                 loggerFactory.CreateLogger<RedisBackplane>()));
@@ -184,6 +204,7 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
         if (_cache is not null)
         {
             _cache.Events.Backplane.MessageReceived -= OnBackplaneMessage;
+            _epoch.Changed -= _memory!.Clear;
             _cache.Dispose();
         }
 
@@ -256,7 +277,12 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
     {
         Interlocked.Increment(ref _generations[GetStripe(name)]);
         await _epoch.RefreshAsync();
-        await _cache!.RemoveAsync(_keyHead + _epoch.Current + ":" + name, token: CancellationToken.None);
+        var head = _keyHead + _epoch.Current + ":";
+        await _cache!.RemoveAsync(head + name, token: CancellationToken.None);
+        if (name.StartsWith(ParticipantKind, StringComparison.Ordinal))
+        {
+            await RemoveSignedAsync(head + SignedKind + name[ParticipantKind.Length..]);
+        }
     }
 
     private async Task RemoveLaterAsync(string name)

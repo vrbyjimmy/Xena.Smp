@@ -11,10 +11,13 @@ internal static class TestKeys
     public static X509Certificate2 Ec { get; } = Create(true);
 
     /// <summary>The RSA key as a PKCS#12 file of a temporary path.</summary>
-    public static string WriteRsaPkcs12(string password)
+    public static string WriteRsaPkcs12(string password) => WritePkcs12(Rsa, password);
+
+    /// <summary>The key as a PKCS#12 file of a temporary path.</summary>
+    public static string WritePkcs12(X509Certificate2 key, string password)
     {
         var path = Path.Combine(Path.GetTempPath(), "xena-smp-test-" + Guid.NewGuid().ToString("N") + ".p12");
-        File.WriteAllBytes(path, Rsa.Export(X509ContentType.Pkcs12, password));
+        File.WriteAllBytes(path, key.Export(X509ContentType.Pkcs12, password));
         return path;
     }
 

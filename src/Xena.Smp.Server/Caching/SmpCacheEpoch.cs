@@ -12,7 +12,7 @@ namespace Xena.Smp.Server.Caching;
 /// The epoch is part of every cache key, so that a new epoch drops all cached values at once (a change of the
 /// endpoints of many participants). With Garnet the epoch is a counter there and every node is told of a new one over a
 /// channel; when Garnet can not be reached the node changes its own part of the epoch and makes the change in Garnet
-/// once it is reachable again.
+/// once it is reachable again. A read-only node never changes the epoch of Garnet.
 /// </summary>
 public sealed partial class SmpCacheEpoch : IAsyncDisposable
 {
@@ -22,6 +22,7 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
     private readonly RedisChannel _channel;
     private readonly SemaphoreSlim _lock = new(1, 1);
     private readonly Lock _gate = new();
+    private readonly bool _isReadOnly;
     private readonly string _nodeId = Guid.NewGuid().ToString("N")[..8];
     private long _shared;
     private long _local;
@@ -42,6 +43,7 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(options);
         _garnet = garnet;
+        _isReadOnly = options.Value.ReadOnly;
         _logger = logger;
         _key = new RedisKey(options.Value.Cache.KeyPrefix + ":epoch");
         _channel = RedisChannel.Literal(options.Value.Cache.KeyPrefix + ":epoch");
@@ -83,7 +85,7 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
         await _lock.WaitAsync();
         try
         {
-            if (_connection is not null && _connection.IsConnected)
+            if (!_isReadOnly && _connection is not null && _connection.IsConnected)
             {
                 try
                 {
@@ -123,7 +125,7 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
             }
 
             // until Garnet is reachable again this node goes on alone
-            _pending = _garnet.IsConfigured;
+            _pending = _garnet.IsConfigured && !_isReadOnly;
             Interlocked.Increment(ref _local);
             Update();
         }
@@ -217,14 +219,25 @@ public sealed partial class SmpCacheEpoch : IAsyncDisposable
 
     /// <summary>
     /// Takes the epoch of Garnet. When Garnet has none or a lower one (it restarted without its data), it gets the epoch
-    /// of this node back and all nodes are told, so that they agree again.
+    /// of this node back and all nodes are told, so that they agree again; a read-only node takes the lower one.
     /// </summary>
     private async Task ReadSharedAsync()
     {
+        // before the epoch of Garnet: what this node has seen was there already
+        var shared = Interlocked.Read(ref _shared);
         var database = _connection!.GetDatabase();
         var value = await database.StringGetAsync(_key);
         var remote = value.HasValue && long.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var epoch) ? epoch : 0;
-        var shared = Interlocked.Read(ref _shared);
+        if (remote < shared && _isReadOnly)
+        {
+            if (Interlocked.CompareExchange(ref _shared, remote, shared) == shared)
+            {
+                Update();
+            }
+
+            return;
+        }
+
         if (remote < shared)
         {
             remote = await database.StringIncrementAsync(_key, shared - remote);

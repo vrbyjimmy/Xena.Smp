@@ -36,6 +36,19 @@ public sealed class SmpDatabaseInitializer(IDbContextFactory<SmpDbContext> conte
     /// <summary>The key of the PostgreSQL advisory lock held while the migrations are applied.</summary>
     public const long MigrationLockKey = 0x58534D50_4D494752; // "XSMPMIGR"
 
+    /// <summary>Checks that the database is up to date, without changing anything: for a read-only node.</summary>
+    /// <exception cref="InvalidOperationException">A migration is pending.</exception>
+    public async Task CheckAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var pending = (await db.Database.GetPendingMigrationsAsync(cancellationToken)).ToList();
+        if (pending.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"The database is not up to date, and a read-only node does not change it. Start a node without Smp:ReadOnly first. Pending: {string.Join(", ", pending)}");
+        }
+    }
+
     /// <summary>
     /// Applies the pending migrations and creates the predefined transport profiles and SMLs once. What an administrator
     /// deletes later does not come back. A database of phoss-SMP is taken over

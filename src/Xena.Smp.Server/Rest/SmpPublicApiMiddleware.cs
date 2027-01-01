@@ -4,7 +4,6 @@
 // was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Http;
@@ -46,7 +45,7 @@ public sealed partial class SmpPublicApiMiddleware
     private readonly TimeProvider _time;
     private readonly DateTimeOffset _globalLastModified;
     private readonly ILogger<SmpPublicApiMiddleware> _logger;
-    private readonly ConditionalWeakTable<SmpPublicParticipant, Dictionary<string, byte[]>> _signed = [];
+    private volatile Variant? _variant;
 
     /// <summary>Creates the middleware.</summary>
     public SmpPublicApiMiddleware(
@@ -293,38 +292,43 @@ public sealed partial class SmpPublicApiMiddleware
 
         LogQuery("GET", serviceGroupId + "/services/" + documentTypeId);
         var signer = _signingKey.Signer ?? throw new SmpInternalErrorException("The SMP has no key to sign the response");
-        var bytes = GetSigned(participant, docTypeId, signer);
+        var bytes = await GetSignedAsync(participant, docTypeId, signer);
         await WriteXmlAsync(context, bytes, url, participant.LastModified, true);
     }
 
-    private byte[] GetSigned(SmpPublicParticipant participant, DocumentTypeIdentifier documentTypeId, SmpXmlSigner signer)
-    {
-        // the signed bytes only depend on the cached value, so they live as long as it does
-        var signed = _signed.GetOrCreateValue(participant);
-        var key = documentTypeId.UriEncoded;
-        lock (signed)
+    private Task<byte[]> GetSignedAsync(SmpPublicParticipant participant, DocumentTypeIdentifier documentTypeId, SmpXmlSigner signer)
+        => _cache.GetSignedAsync(participant, documentTypeId, GetVariant(signer), () =>
         {
-            if (signed.TryGetValue(key, out var cached))
+            var document = SmpXmlWriter.ServiceMetadata(_restType, participant, documentTypeId, _xmlOptions)
+                ?? throw new SmpNotFoundException($"Service Information for '{participant.ParticipantId.UriEncoded}' and '{documentTypeId.UriEncoded}' is not registered on this SMP");
+            using (SmpTelemetry.Source.StartActivity("smp.sign"))
             {
-                return cached;
+                return signer.SignToBytes(document, _restType);
             }
-        }
+        });
 
-        var document = SmpXmlWriter.ServiceMetadata(_restType, participant, documentTypeId, _xmlOptions)
-            ?? throw new SmpNotFoundException($"Service Information for '{participant.ParticipantId.UriEncoded}' and '{documentTypeId.UriEncoded}' is not registered on this SMP");
-        byte[] bytes;
-        using (SmpTelemetry.Source.StartActivity("smp.sign"))
+    /// <summary>What a signed response depends on beside the data: nodes that differ in it never share one.</summary>
+    private string GetVariant(SmpXmlSigner signer)
+    {
+        if (_variant is { } variant && ReferenceEquals(variant.Signer, signer))
         {
-            bytes = signer.SignToBytes(document, _restType);
+            return variant.Value;
         }
 
-        lock (signed)
-        {
-            signed[key] = bytes;
-        }
-
-        return bytes;
+        var text = string.Join(
+            '\n',
+            SmpExchangeApi.SmpVersion,
+            _restType,
+            signer.Certificate.GetCertHashString(HashAlgorithmName.SHA256),
+            _xmlOptions.Bdxr2CertificateMimeCode,
+            _xmlOptions.Bdxr2CertificateTypeCode,
+            _xmlOptions.TimeZone.Id);
+        var value = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)).AsSpan(0, 16));
+        _variant = new(signer, value);
+        return value;
     }
+
+    private sealed record Variant(SmpXmlSigner Signer, string Value);
 
     private async Task CompleteServiceGroupAsync(HttpContext context, string serviceGroupId)
     {

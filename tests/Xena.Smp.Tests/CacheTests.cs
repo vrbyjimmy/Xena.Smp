@@ -1,12 +1,17 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using StackExchange.Redis;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Domain;
 using Xena.Smp.Identifiers;
 using Xena.Smp.Publishing;
+using Xena.Smp.Server;
 using Xena.Smp.Server.Caching;
+using Xena.Smp.Server.Telemetry;
 
 namespace Xena.Smp.Tests;
 
@@ -39,13 +44,19 @@ public sealed class CacheTests
         await _db.DisposeAsync();
     }
 
-    private async Task<(SmpTestHost Host, TestSource Source)> StartNodeAsync(string? garnet = null, string? secondInvalidationDelay = null)
+    private async Task<(SmpTestHost Host, TestSource Source)> StartNodeAsync(
+        string? garnet = null, string? secondInvalidationDelay = null, IDictionary<string, string?>? more = null)
     {
         TestSource? source = null;
         var settings = new Dictionary<string, string?> { ["Smp:Cache:Garnet"] = garnet };
         if (secondInvalidationDelay is not null)
         {
             settings["Smp:Cache:SecondInvalidationDelay"] = secondInvalidationDelay;
+        }
+
+        foreach (var (key, value) in more ?? new Dictionary<string, string?>())
+        {
+            settings[key] = value;
         }
 
         var host = await SmpTestHost.StartAsync(_db.ConnectionString, settings, s => s.AddSingleton<ISmpPublicDataSource>(sp =>
@@ -358,6 +369,234 @@ public sealed class CacheTests
         // created on another node: the miss is dropped at once
         await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
         await WaitForAsync(async () => (await b.Client.GetAsync(MetadataPath)).StatusCode == HttpStatusCode.OK);
+    }
+
+    private static readonly Dictionary<string, string?> ReadOnly = new() { ["Smp:ReadOnly"] = "true" };
+
+    private static async Task<IServer> GetServerAsync(SmpTestHost host)
+        => (await host.Get<SmpGarnetConnection>().GetAsync()).GetServers().Single();
+
+    private static async Task<IDatabase> GetGarnetAsync(SmpTestHost host) => (await host.Get<SmpGarnetConnection>().GetAsync()).GetDatabase();
+
+    private static async Task<RedisKey> GetSignedKeyAsync(SmpTestHost host) => (await GetServerAsync(host)).Keys(pattern: "*:s:*").Single();
+
+    [TestMethod]
+    public async Task TwoNodes_SignOnceAndDropTheSignedResponseWithTheData()
+    {
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        var (b, _) = await StartNodeAsync(_garnet.Configuration);
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+
+        // after the second invalidation of the changes
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        using var signings = new SigningCounter();
+        var first = await GetMetadataAsync(a);
+        Assert.AreEqual(first, await GetMetadataAsync(b));
+        await GetMetadataAsync(a);
+        Assert.AreEqual(1, signings.Count);
+        var garnet = await GetGarnetAsync(a);
+        var key = await GetSignedKeyAsync(a);
+        Assert.IsNotNull(await garnet.KeyTimeToLiveAsync(key), "the responses expire");
+
+        await ChangeUrlAsync(a, NewUrl);
+        await WaitForAsync(async () => (await GetMetadataAsync(b)).Contains(NewUrl, StringComparison.Ordinal));
+        Assert.Contains(NewUrl, await GetMetadataAsync(a));
+
+        // without a read in between the change leaves nothing of the participant in Garnet
+        await ChangeUrlAsync(a, OldUrl);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        Assert.IsFalse((await GetServerAsync(a)).Keys(pattern: "*:s:*").Any());
+    }
+
+    [TestMethod]
+    public async Task SignedResponseOfOldData_IsNeverGivenOut()
+    {
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        Assert.Contains(OldUrl, await GetMetadataAsync(a));
+        var garnet = await GetGarnetAsync(a);
+        var key = await GetSignedKeyAsync(a);
+        var old = await garnet.HashGetAllAsync(key);
+
+        // a slow node writes the response of the old data after both removals
+        await ChangeUrlAsync(a, NewUrl);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        await garnet.HashSetAsync(key, old);
+        Assert.Contains(NewUrl, await GetMetadataAsync(a));
+        var (b, _) = await StartNodeAsync(_garnet.Configuration);
+        using var signings = new SigningCounter();
+        Assert.Contains(NewUrl, await GetMetadataAsync(b));
+        Assert.AreEqual(0, signings.Count, "the new response took the place of the old one");
+    }
+
+    [TestMethod]
+    public async Task NodeWithAnotherCertificate_NeverGetsTheResponseOfTheOther()
+    {
+        _garnet = new TestGarnet();
+        const string password = "other-password";
+        var keystore = TestKeys.WritePkcs12(TestKeys.Ec, password);
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        var (b, _) = await StartNodeAsync(_garnet.Configuration, more: new Dictionary<string, string?> { ["Smp:Keystore:Path"] = keystore, ["Smp:Keystore:Password"] = password });
+        var own = a.Get<SmpSigningKey>().Signer!.Certificate;
+        var other = b.Get<SmpSigningKey>().Signer!.Certificate;
+        Assert.AreNotEqual(own.Thumbprint, other.Thumbprint);
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+
+        Assert.Contains(Convert.ToBase64String(own.RawData), await GetMetadataAsync(a));
+        Assert.Contains(Convert.ToBase64String(other.RawData), await GetMetadataAsync(b));
+        Assert.AreEqual(2, await (await GetGarnetAsync(a)).HashLengthAsync(await GetSignedKeyAsync(a)), "both are in the entry of the participant");
+    }
+
+    [TestMethod]
+    public async Task SignedResponses_AreLimitedPerParticipant()
+    {
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        var cache = a.Get<SmpPublicDataCache>();
+        var participant = (await cache.GetParticipantAsync(Participant))!;
+        for (var i = 0; i <= SmpPublicDataCache.MaxSignedResponses; i++)
+        {
+            var value = (byte)i;
+            CollectionAssert.AreEqual(new[] { value }, await cache.GetSignedAsync(participant, SmpXmlTests.Invoice, "v" + i, () => [value]));
+        }
+
+        Assert.AreEqual(SmpPublicDataCache.MaxSignedResponses, await (await GetGarnetAsync(a)).HashLengthAsync(await GetSignedKeyAsync(a)));
+    }
+
+    [TestMethod]
+    public async Task ReadOnlyNode_WritesNothingToGarnetAndHearsOfChanges()
+    {
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        var (reader, source) = await StartNodeAsync(_garnet.Configuration, more: ReadOnly);
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        var server = await GetServerAsync(a);
+        foreach (var key in server.Keys(pattern: "*").ToList())
+        {
+            await (await GetGarnetAsync(a)).KeyDeleteAsync(key);
+        }
+
+        var subscriber = (await a.Get<SmpGarnetConnection>().GetAsync()).GetSubscriber();
+        var messages = 0;
+        await subscriber.SubscribeAsync(RedisChannel.Pattern("*"), (_, _) => Interlocked.Increment(ref messages));
+        Assert.Contains(OldUrl, await GetMetadataAsync(reader));
+        await GetMetadataAsync(reader);
+        Assert.AreEqual(1, source.Loads, "kept in its memory");
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        Assert.IsFalse(server.Keys(pattern: "*").Any());
+        Assert.AreEqual(0, messages);
+
+        await ChangeUrlAsync(a, NewUrl);
+        await WaitForAsync(async () => (await GetMetadataAsync(reader)).Contains(NewUrl, StringComparison.Ordinal));
+        await a.Get<ServiceInformationManager>().UpdateAllEndpointUrlsAsync(null, NewUrl, OldUrl);
+        await WaitForAsync(async () => (await GetMetadataAsync(reader)).Contains(OldUrl, StringComparison.Ordinal));
+        Assert.AreEqual(a.Get<SmpCacheEpoch>().Current, reader.Get<SmpCacheEpoch>().Current);
+    }
+
+    [TestMethod]
+    public async Task ReadOnlyNode_DoesNotGiveItsEpochToAnEmptyGarnet()
+    {
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        var (reader, _) = await StartNodeAsync(_garnet.Configuration, more: ReadOnly);
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+        await a.Get<ServiceInformationManager>().UpdateAllEndpointUrlsAsync(null, OldUrl, NewUrl);
+        await WaitForAsync(async () => (await GetMetadataAsync(reader)).Contains(NewUrl, StringComparison.Ordinal));
+        var epoch = reader.Get<SmpCacheEpoch>();
+        Assert.AreNotEqual("0", epoch.Current);
+        await a.DisposeAsync();
+        _hosts.Remove(a);
+
+        var garnet = await GetGarnetAsync(reader);
+        await garnet.KeyDeleteAsync("xena-smp:epoch");
+        await epoch.RefreshAsync();
+        Assert.AreEqual("0", epoch.Current);
+        Assert.IsFalse(await garnet.KeyExistsAsync("xena-smp:epoch"));
+
+        // the epochs counted anew may be those of before: nothing that was read then is used again
+        await garnet.StringSetAsync("xena-smp:epoch", 1);
+        await _db.ExecuteAsync("UPDATE smp_endpoint SET endpointreference = 'https://third.example.org/as4'");
+        await epoch.RefreshAsync();
+        Assert.Contains("https://third.example.org/as4", await GetMetadataAsync(reader));
+    }
+
+    [TestMethod]
+    public async Task ReadOnlyNode_ChangesNothingInTheDatabaseAtItsStart()
+    {
+        await using var database = await TestDatabase.CreateAsync(initialize: false);
+        await using var reader = await SmpTestHost.StartAsync(database.ConnectionString, ReadOnly);
+        var exception = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => reader.Services.InitializeSmpAsync());
+        Assert.Contains("read-only", exception.Message);
+
+        // up to date: no predefined data, no roles, no keys
+        await using (var db = await database.OpenAsync())
+        {
+            await db.Database.MigrateAsync();
+        }
+
+        await reader.Services.InitializeSmpAsync();
+        await using var after = await database.OpenAsync();
+        Assert.IsFalse(await after.TransportProfiles.AnyAsync());
+        Assert.IsFalse(await after.Roles.AnyAsync());
+        Assert.IsFalse(await after.DataProtectionKeys.AnyAsync());
+    }
+
+    [TestMethod]
+    public async Task ReadOnlyNode_WorksOnADatabaseThatRefusesWrites()
+    {
+        var (a, _) = await StartNodeAsync();
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+        await a.DisposeAsync();
+        _hosts.Remove(a);
+
+        // as a replica; the connections of the pooler are made anew to get the setting
+        await _db.ExecuteOnServerAsync($"ALTER DATABASE \"{_db.Name}\" SET default_transaction_read_only = on");
+        await _db.ExecuteOnServerAsync($"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{_db.Name}'");
+        await WaitForAsync(async () =>
+        {
+            try
+            {
+                return (await _db.QueryAsync("SHOW transaction_read_only")).Single() == "on";
+            }
+            catch (Npgsql.NpgsqlException)
+            {
+                return false;
+            }
+        });
+        var (reader, _) = await StartNodeAsync(more: ReadOnly);
+        await reader.Services.InitializeSmpAsync();
+        Assert.Contains(OldUrl, await GetMetadataAsync(reader));
+        using var status = await reader.Client.GetAsync("/smp-status/");
+        Assert.AreNotEqual(HttpStatusCode.InternalServerError, status.StatusCode);
+    }
+
+    /// <summary>Counts the signatures made in this process.</summary>
+    private sealed class SigningCounter : IDisposable
+    {
+        private readonly ActivityListener _listener;
+        private int _count;
+
+        public SigningCounter()
+        {
+            _listener = new ActivityListener
+            {
+                ShouldListenTo = s => s.Name == SmpTelemetry.SourceName,
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+                ActivityStarted = a => _count += a.OperationName == "smp.sign" ? 1 : 0,
+            };
+            ActivitySource.AddActivityListener(_listener);
+        }
+
+        public int Count => _count;
+
+        public void Dispose() => _listener.Dispose();
     }
 
     [TestMethod]
