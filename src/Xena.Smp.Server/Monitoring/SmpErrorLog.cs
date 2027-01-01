@@ -8,7 +8,11 @@ using Microsoft.Extensions.Options;
 namespace Xena.Smp.Server;
 
 /// <summary>An error from the log.</summary>
-public sealed record SmpLoggedError(DateTimeOffset Time, string Category, int EventId, string Message, string? Exception);
+public sealed record SmpLoggedError(DateTimeOffset Time, string Category, int EventId, string Message, string? Exception)
+{
+    /// <summary>The place of the code: many errors of different causes are logged by the same one, so that of the exception counts too.</summary>
+    public string Place { get; init; } = string.Empty;
+}
 
 /// <summary>Keeps the errors that are logged until <see cref="SmpErrorMailer"/> has sent them. It has no logger itself, as the loggers wait for it.</summary>
 public sealed class SmpErrorLog(IOptions<SmpServerOptions> options, TimeProvider time) : ILoggerProvider
@@ -29,6 +33,12 @@ public sealed class SmpErrorLog(IOptions<SmpServerOptions> options, TimeProvider
         }
 
         return errors;
+    }
+
+    private static string GetPlace(Exception? exception)
+    {
+        var cause = exception?.GetBaseException();
+        return cause is null ? string.Empty : $"{cause.GetType().FullName} {cause.StackTrace?.Split('\n', 2)[0].Trim()}";
     }
 
     /// <inheritdoc/>
@@ -53,7 +63,7 @@ public sealed class SmpErrorLog(IOptions<SmpServerOptions> options, TimeProvider
             // when there are too many, the first ones tell more
             if (log._isUsed && logLevel is (LogLevel.Error or LogLevel.Critical) && log._errors.Count < MaxCount)
             {
-                log._errors.Enqueue(new SmpLoggedError(log._time.GetUtcNow(), category, eventId.Id, formatter(state, exception), exception?.ToString()));
+                log._errors.Enqueue(new SmpLoggedError(log._time.GetUtcNow(), category, eventId.Id, formatter(state, exception), exception?.ToString()) { Place = GetPlace(exception) });
             }
         }
     }

@@ -23,6 +23,11 @@ export function exclusive<T>(work: () => Promise<T>): Promise<T> {
 }
 
 function setUser(user: SessionUser | null): void {
+  if (user && user.id === session.user?.id) {
+    // opened or closed here meanwhile: an answer on its way does not know it yet
+    user.helpExpanded = session.user.helpExpanded
+  }
+
   session.user = user
   if (user) {
     session.ended = false

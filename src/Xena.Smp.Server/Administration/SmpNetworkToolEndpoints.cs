@@ -50,7 +50,7 @@ internal static class SmpNetworkToolEndpoints
                 throw Invalid("InvalidUrl", "This is no http or https URL", "url");
             }
 
-            await auditor.AuditAsync(AuditActionType.Execute, true, "http-tool", url.GetLeftPart(UriPartial.Path), request.As.ToString());
+            await auditor.AuditAsync(AuditActionType.Execute, true, "http-tool", url.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped), request.As.ToString());
             var watch = Stopwatch.StartNew();
             try
             {
@@ -86,7 +86,7 @@ internal static class SmpNetworkToolEndpoints
             {
                 addresses = await Dns.GetHostAddressesAsync(host, cancellationToken);
             }
-            catch (SocketException ex)
+            catch (Exception ex) when (ex is SocketException or ArgumentException)
             {
                 throw Invalid("UnknownHost", $"The host was not found: {ex.Message}", "host");
             }

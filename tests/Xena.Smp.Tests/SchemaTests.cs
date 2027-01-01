@@ -22,9 +22,11 @@ public sealed class SchemaTests
         SELECT tablename || ' ' || regexp_replace(indexdef, 'INDEX \S+ ON \S+', 'INDEX ON') FROM pg_indexes WHERE schemaname = current_schema()
         """;
 
+    private static readonly string[] OwnTables = ["smp_data_protection_key", "smp_admin_session", "smp_log_level"];
+
     /// <summary>
     /// The database is the one of phoss-SMP (its PostgreSQL scripts and the Access Points): columns, defaults, keys,
-    /// foreign keys with their rules, indexes. It has one table more, for the keys of ASP.NET Core Data Protection.
+    /// foreign keys with their rules, indexes. It has three tables more: the keys of ASP.NET Core Data Protection, the logins and the log levels.
     /// </summary>
     [TestMethod]
     [DataRow(Columns)]
@@ -39,7 +41,7 @@ public sealed class SchemaTests
 
         var expected = await phoss.QueryAsync(query);
         var actual = (await database.QueryAsync(query))
-            .Where(x => !x.StartsWith("smp_data_protection_key", StringComparison.Ordinal) && !x.Contains("__EFMigrationsHistory", StringComparison.Ordinal)).ToList();
+            .Where(x => !Array.Exists(OwnTables, t => x.StartsWith(t, StringComparison.Ordinal)) && !x.Contains("__EFMigrationsHistory", StringComparison.Ordinal)).ToList();
         Assert.IsTrue(expected.Count > 5);
         Assert.AreEqual(string.Empty, string.Join('\n', expected.Except(actual).Select(x => "missing: " + x).Concat(actual.Except(expected).Select(x => "not in phoss-SMP: " + x))));
         Assert.HasCount(expected.Count, actual);

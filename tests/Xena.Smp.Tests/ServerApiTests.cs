@@ -56,7 +56,7 @@ public sealed class ServerApiTests : ManagementApiTestBase
     [TestMethod]
     public async Task LogLevel_CountsAtOnce_AndOnTheOtherNodesSoon()
     {
-        var settings = new Dictionary<string, string?> { ["Logging:LogLevel:Default"] = "Warning", ["Logging:LogLevel:Own"] = "Error", ["Logging:Capture:LogLevel:Own"] = "Critical" };
+        var settings = new Dictionary<string, string?> { ["Logging:LogLevel:Default"] = "Warning", ["Logging:LogLevel:Own"] = "Error", ["Logging:Capture:LogLevel:Own"] = "Critical", ["Logging:Capture:LogLevel:Default"] = "Warning" };
         var capture = new Capture();
         var host = await StartAsync(settings, services: s => s.AddSingleton<ILoggerProvider>(capture));
         var other = await StartAsync(settings);
@@ -78,7 +78,16 @@ public sealed class ServerApiTests : ManagementApiTestBase
         levels = (await admin.CallAsync(HttpMethod.Put, "/api/log-levels", new { category = "Own", level = (string?)null })).AsArray();
         Assert.IsFalse(levels.Any(l => (bool)l!["isSet"]!));
         Assert.IsFalse(logger.IsEnabled(LogLevel.Error));
-        await admin.RefusedAsync(HttpStatusCode.BadRequest, "InvalidCategory", HttpMethod.Put, "/api/log-levels", new { category = "a b", level = "debug" });
+        foreach (var wrong in new[] { "a b", "*.Sml.*" })
+        {
+            await admin.RefusedAsync(HttpStatusCode.BadRequest, "InvalidCategory", HttpMethod.Put, "/api/log-levels", new { category = wrong, level = "debug" });
+        }
+
+        // a rule of the provider alone does not win, and a broken one in the database does no harm
+        await admin.CallAsync(HttpMethod.Put, "/api/log-levels", new { category = "Third", level = "trace" });
+        Assert.IsTrue(host.Get<ILoggerFactory>().CreateLogger("Third.Part").IsEnabled(LogLevel.Trace));
+        host.Get<SmpLogLevels>().Set(new Dictionary<string, string> { ["*.*"] = "Debug" });
+        Assert.IsFalse(host.Get<ILoggerFactory>().CreateLogger("Fourth").IsEnabled(LogLevel.Debug));
     }
 
     [TestMethod]
@@ -139,7 +148,7 @@ public sealed class ServerApiTests : ManagementApiTestBase
         logger.LogWarning("not this");
         logger.LogError(new InvalidOperationException("the reason"), "It broke");
         await mailer.SendErrorsAsync(CancellationToken.None);
-        logger.LogError("It broke again");
+        logger.LogError(new InvalidOperationException("the reason"), "It broke again");
         await mailer.SendErrorsAsync(CancellationToken.None);
         var mail = smtp.Mails.Single();
         foreach (var part in new[] { "a@example.org", "b@example.org", "My.Part", "It broke", "the reason" })
@@ -163,6 +172,21 @@ public sealed class ServerApiTests : ManagementApiTestBase
         Assert.IsEmpty((await admin.GetAsync("/api/mails"))["failed"]!.AsArray());
         Assert.HasCount(3, smtp.Mails);
         await admin.CallAsync(HttpMethod.Delete, "/api/mails/x", expected: HttpStatusCode.NotFound);
+
+        // another cause at the same place of the log is another error
+        logger.LogError(new InvalidOperationException("the reason"), "It broke");
+        logger.LogError(new TimeoutException("too slow"), "It broke");
+        smtp.NeedsLogin = true;
+        await mailer.SendErrorsAsync(CancellationToken.None);
+        var body = (string)(await admin.GetAsync("/api/mails"))["failed"]!.AsArray().Single()!["body"]!;
+        Assert.Contains("too slow", body);
+        Assert.DoesNotContain("the reason", body);
+        smtp.NeedsLogin = false;
+
+        // the last errors go out when the server stops
+        logger.LogError(new EventId(8), "The last one");
+        await mailer.StopAsync(CancellationToken.None);
+        Assert.Contains("The last one", smtp.Mails[^1]);
     }
 
     [TestMethod]
@@ -179,6 +203,10 @@ public sealed class ServerApiTests : ManagementApiTestBase
         Assert.IsNotNull(ports[1]!["error"]);
         await admin.RefusedAsync(HttpStatusCode.BadRequest, "InvalidPorts", HttpMethod.Post, "/api/tools/ports", new { host = "127.0.0.1", ports = "0" });
         await admin.RefusedAsync(HttpStatusCode.BadRequest, "InvalidUrl", HttpMethod.Post, "/api/tools/http", new { url = "file:///etc/passwd", @as = "sml" });
+
+        await admin.RefusedAsync(HttpStatusCode.BadRequest, "UnknownHost", HttpMethod.Post, "/api/tools/ports", new { host = "0.0.0.0", ports = "80" });
+        Assert.Contains("this machine", (string)(await admin.CallAsync(HttpMethod.Post, "/api/tools/http", new { url = "http://user:hidden@169.254.169.254/x?y", @as = "sml" }))["error"]!);
+        Assert.DoesNotContain("hidden", (await admin.GetAsync("/api/audit")).ToJsonString());
 
         // the tests have no network
         var answer = await admin.CallAsync(HttpMethod.Post, "/api/tools/http", new { url = "https://sml.example.org/", @as = "otherSmp" });
@@ -222,6 +250,8 @@ public sealed class ServerApiTests : ManagementApiTestBase
 
         public bool IsRefusing { get; set; }
 
+        public bool NeedsLogin { get; set; }
+
         public List<string> Mails { get; } = [];
 
         public void Dispose() => _listener.Dispose();
@@ -250,7 +280,7 @@ public sealed class ServerApiTests : ManagementApiTestBase
                             Mails.Add(mail.ToString());
                         }
 
-                        await writer.WriteLineAsync(line.StartsWith("MAIL", StringComparison.Ordinal) && IsRefusing ? "550 no" : line == "QUIT" ? "221 bye" : "250 ok");
+                        await writer.WriteLineAsync(line.StartsWith("MAIL", StringComparison.Ordinal) && NeedsLogin ? "530 log in" : line.StartsWith("MAIL", StringComparison.Ordinal) && IsRefusing ? "550 no" : line == "QUIT" ? "221 bye" : "250 ok");
                     }
                 }
             }

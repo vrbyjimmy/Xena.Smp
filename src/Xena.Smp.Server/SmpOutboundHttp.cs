@@ -53,6 +53,9 @@ public sealed class SmpOutboundHttp : IDisposable
         }.Select(IPNetwork.Parse),
     ];
 
+    // where clouds tell the secrets of a machine to everything that runs on it
+    private static readonly IPNetwork[] MachineNetworks = [IPNetwork.Parse("169.254.0.0/16"), IPNetwork.Parse("fe80::/10"), IPNetwork.Parse("fd00:ec2::/32")];
+
     private readonly SmpSigningKey _signingKey;
     private readonly SmpCertificateStores? _stores;
     private readonly SmpServerOptions _options = new();
@@ -275,6 +278,10 @@ public sealed class SmpOutboundHttp : IDisposable
                 await CheckProxyTargetAsync(url, cancellationToken);
             }
         }
+        else if (await IsOfMachineAsync(url, cancellationToken))
+        {
+            throw new HttpRequestException($"'{url.Host}' is an address of this machine's network alone");
+        }
         else if (url.Scheme == Uri.UriSchemeHttps && GetError(clients, kind == SmpHttpProbeKind.Directory) is { } error)
         {
             throw new HttpRequestException(error);
@@ -297,6 +304,20 @@ public sealed class SmpOutboundHttp : IDisposable
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException($"No answer of '{url.Host}' within {timeout.TotalSeconds:0.#} seconds", ex);
+        }
+    }
+
+    private static async Task<bool> IsOfMachineAsync(Uri url, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await Dns.GetHostAddressesAsync(url.IdnHost.Trim('[', ']'), cancellationToken))
+                .Select(a => a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).Any(a => MachineNetworks.Any(n => n.Contains(a)));
+        }
+        catch (Exception ex) when (ex is SocketException or ArgumentException)
+        {
+            // the call itself tells it
+            return false;
         }
     }
 

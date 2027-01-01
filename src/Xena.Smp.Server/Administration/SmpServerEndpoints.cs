@@ -86,9 +86,9 @@ internal static class SmpServerEndpoints
         api.MapPut("/log-levels", async (LogLevelRequest request, LogLevelManager manager, SmpLogLevelWatcher watcher, SmpLogLevels levels, IOptionsMonitor<LoggerFilterOptions> filter, CancellationToken cancellationToken) =>
         {
             var category = request.Category.Trim();
-            if (category.Length > 255 || category.Any(char.IsWhiteSpace))
+            if (!SmpLogLevels.IsValidCategory(category))
             {
-                throw new SmpAdminException(StatusCodes.Status400BadRequest, [new SmpAdminError("InvalidCategory", "The name of a logger has no spaces and at most 255 characters") { Field = "category" }]);
+                throw new SmpAdminException(StatusCodes.Status400BadRequest, [new SmpAdminError("InvalidCategory", "The name of a logger has no spaces, at most one * and at most 255 characters") { Field = "category" }]);
             }
 
             await manager.SetAsync(category, request.Level?.ToString(), cancellationToken);
@@ -133,7 +133,7 @@ internal static class SmpServerEndpoints
             await mailer.RetryAsync(id, cancellationToken);
             return TypedResults.NoContent();
         });
-        api.MapDelete("/mails/{id}", (string id, SmpErrorMailer mailer) => mailer.Forget(id) ? TypedResults.NoContent() : throw new SmpNotFoundException($"There is no failed e-mail '{id}' on this server"));
+        api.MapDelete("/mails/{id}", (string id, SmpErrorMailer mailer) => mailer.Forget(id) ? TypedResults.NoContent() : throw SmpErrorMailer.NoMail(id));
     }
 
     private static async Task<DatabaseResponse> ReadDatabaseAsync(IDbContextFactory<SmpDbContext> contextFactory, CancellationToken cancellationToken)

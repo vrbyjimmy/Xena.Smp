@@ -118,7 +118,7 @@ public sealed partial class SmlRegistrationHook(SmlConnector connector, ILogger<
         }
     }
 
-    private async Task<Func<Task>> CallAsync(SmlConnection sml, ParticipantIdentifier participantId, bool create, CancellationToken cancellationToken)
+    private async Task<Func<Task>> CallAsync(SmlConnection sml, ParticipantIdentifier participantId, bool create, bool isAlone, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(participantId);
         var id = participantId.UriEncoded;
@@ -143,7 +143,9 @@ public sealed partial class SmlRegistrationHook(SmlConnector connector, ILogger<
 
             // without an answer the SML may have done it, or may still do it. A creation is taken back; a deletion is not:
             // that could register a participant that was never there, and the call can go on without the SML
-            var hint = ex.Kind == SmlErrorKind.Communication && !(create && await TryTakeBackAsync(UndoAsync, id))
+            var hint = ex.Kind == SmlErrorKind.Communication && isAlone
+                ? ". It is not known whether the SML did it. Check the DNS later, or compare the service groups with the SML"
+                : ex.Kind == SmlErrorKind.Communication && !(create && await TryTakeBackAsync(UndoAsync, id))
                 ? $". It is not known whether the SML did it; if it did, repeat the call with '{(create ? "create" : "delete")}-in-sml=false'"
                 : string.Empty;
             throw new RegistrationHookException(reason + " - " + ex.Message + hint, ex);
@@ -185,10 +187,13 @@ public sealed partial class SmlRegistrationHook(SmlConnector connector, ILogger<
     private sealed class Registration(SmlRegistrationHook hook, SmlConnection sml, IDisposable slot) : IRegistration
     {
         public Task<Func<Task>> CreateServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
-            => hook.CallAsync(sml, participantId, true, cancellationToken);
+            => hook.CallAsync(sml, participantId, true, false, cancellationToken);
 
         public Task<Func<Task>> DeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default)
-            => hook.CallAsync(sml, participantId, false, cancellationToken);
+            => hook.CallAsync(sml, participantId, false, false, cancellationToken);
+
+        public Task SetRegistrationAsync(ParticipantIdentifier participantId, bool register, CancellationToken cancellationToken = default)
+            => hook.CallAsync(sml, participantId, register, true, cancellationToken);
 
         public void Dispose() => slot.Dispose();
     }

@@ -26,6 +26,13 @@ public sealed class SmpLogLevels : IPostConfigureOptions<LoggerFilterOptions>, I
     /// <inheritdoc/>
     public string Name => Options.DefaultName;
 
+    /// <summary>Whether it can be the name of loggers: the rules of .NET fail for all loggers with a second <c>*</c>.</summary>
+    public static bool IsValidCategory(string category)
+    {
+        ArgumentNullException.ThrowIfNull(category);
+        return category.Length <= 255 && category.Count(c => c == '*') <= 1 && !category.Any(c => char.IsWhiteSpace(c) || char.IsControl(c));
+    }
+
     /// <summary>Uses other levels from now on.</summary>
     public void Set(IReadOnlyDictionary<string, string> levels)
     {
@@ -33,7 +40,7 @@ public sealed class SmpLogLevels : IPostConfigureOptions<LoggerFilterOptions>, I
         lock (_lock)
         {
             // one of a later version is left out
-            var parsed = levels.Where(l => Enum.TryParse<LogLevel>(l.Value, out _)).ToDictionary(l => l.Key, l => Enum.Parse<LogLevel>(l.Value), StringComparer.OrdinalIgnoreCase);
+            var parsed = levels.Where(l => IsValidCategory(l.Key) && Enum.TryParse<LogLevel>(l.Value, out _)).ToDictionary(l => l.Key, l => Enum.Parse<LogLevel>(l.Value), StringComparer.OrdinalIgnoreCase);
             if (parsed.Count == Levels.Count && parsed.All(l => Levels.TryGetValue(l.Key, out var level) && level == l.Value))
             {
                 return;
@@ -53,15 +60,20 @@ public sealed class SmpLogLevels : IPostConfigureOptions<LoggerFilterOptions>, I
     {
         ArgumentNullException.ThrowIfNull(options);
         Configured = [.. options.Rules];
+
+        // .NET takes any rule of a provider before those for all, so each provider with own rules gets the level too
+        string?[] providers = [null, .. options.Rules.Where(r => r.ProviderName is not null && r.Filter is null).Select(r => r.ProviderName).Distinct(StringComparer.Ordinal)];
         foreach (var (category, level) in Levels)
         {
-            // those for one provider alone would win else
-            foreach (var rule in options.Rules.Where(r => string.Equals(r.CategoryName ?? string.Empty, category, StringComparison.OrdinalIgnoreCase)).ToList())
+            foreach (var rule in options.Rules.Where(r => r.Filter is null && string.Equals(r.CategoryName ?? string.Empty, category, StringComparison.OrdinalIgnoreCase)).ToList())
             {
                 options.Rules.Remove(rule);
             }
 
-            options.Rules.Add(new LoggerFilterRule(null, category.Length == 0 ? null : category, level, null));
+            foreach (var provider in providers)
+            {
+                options.Rules.Add(new LoggerFilterRule(provider, category.Length == 0 ? null : category, level, null));
+            }
         }
     }
 

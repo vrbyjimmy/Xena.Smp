@@ -584,9 +584,7 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            await (register
-                ? registration.CreateServiceGroupAsync(participantId, CancellationToken.None)
-                : registration.DeleteServiceGroupAsync(participantId, CancellationToken.None));
+            await registration.SetRegistrationAsync(participantId, register, CancellationToken.None);
         }
         catch (Exception ex)
         {

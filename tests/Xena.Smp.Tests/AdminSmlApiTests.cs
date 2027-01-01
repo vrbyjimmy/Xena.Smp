@@ -312,6 +312,12 @@ public sealed class AdminSmlApiTests : PeppolNetworkTestBase
         Assert.IsEmpty(Network.Participants);
         Assert.Contains("was not present in the SML", await RefusalAsync(user, HttpMethod.Delete, path));
 
+        // without an answer nothing is taken back: it may have been registered before
+        Network.LoseNextAnswer = true;
+        Assert.Contains("Check the DNS later", await RefusalAsync(user, HttpMethod.Post, path));
+        Assert.IsTrue(Network.Participants.ContainsKey(Id));
+        await user.CallAsync(HttpMethod.Delete, path, expected: HttpStatusCode.NoContent);
+
         // the service group stays, whatever the SML says
         Assert.IsTrue(await Host.Get<ServiceGroupManager>().ContainsAsync(Participant));
         await user.RefusedAsync(HttpStatusCode.NotFound, "NotFound", HttpMethod.Post, "/api/service-group/sml?id=iso6523-actorid-upis%3A%3A9915%3Anone");
@@ -320,8 +326,8 @@ public sealed class AdminSmlApiTests : PeppolNetworkTestBase
         await using (var db = await Db.OpenAsync())
         {
             var actions = await db.AuditItems.AsNoTracking().Where(a => a.Action!.Contains("-sml")).Select(a => a.Success).ToListAsync();
-            Assert.HasCount(5, actions);
-            Assert.AreEqual(2, actions.Count(a => a));
+            Assert.HasCount(7, actions);
+            Assert.AreEqual(3, actions.Count(a => a));
         }
 
         var settings = await Host.Get<SettingsManager>().GetAsync();

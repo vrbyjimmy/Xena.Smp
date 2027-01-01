@@ -28,9 +28,11 @@ public sealed partial class SmpErrorMailer(SmpErrorLog errors, IOptions<SmpServe
     private const int MaxMessages = 20;
     private static readonly TimeSpan Silence = TimeSpan.FromHours(1);
 
+    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(5);
+
     private readonly TimeProvider _time = time;
     private readonly SmpServerOptions _options = options.Value;
-    private readonly Dictionary<(string Category, int EventId), (DateTimeOffset Sent, int Left)> _sent = [];
+    private readonly Dictionary<(string Category, int EventId, string Place), (DateTimeOffset Sent, int Left)> _sent = [];
     private readonly ConcurrentDictionary<string, SmpFailedMail> _failed = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _lock = new(1, 1);
 
@@ -51,7 +53,7 @@ public sealed partial class SmpErrorMailer(SmpErrorLog errors, IOptions<SmpServe
             var now = _time.GetUtcNow();
             var body = new StringBuilder();
             var count = 0;
-            foreach (var group in errors.Take().GroupBy(e => (e.Category, e.EventId)))
+            foreach (var group in errors.Take().GroupBy(e => (e.Category, e.EventId, e.Place)))
             {
                 var isKnown = _sent.TryGetValue(group.Key, out var last);
                 if (isKnown && now - last.Sent < Silence)
@@ -63,6 +65,17 @@ public sealed partial class SmpErrorMailer(SmpErrorLog errors, IOptions<SmpServe
                 count += group.Count();
                 Append(body, [.. group], last.Left);
                 _sent[group.Key] = (now, 0);
+            }
+
+            // what was held back and did not come again
+            foreach (var (key, last) in _sent.Where(s => now - s.Value.Sent >= Silence).ToList())
+            {
+                _sent.Remove(key);
+                if (last.Left > 0)
+                {
+                    count += last.Left;
+                    body.Append(CultureInfo.InvariantCulture, $"{key.Category}, {last.Left} times since the last e-mail{(key.Place.Length > 0 ? ": " + key.Place : string.Empty)}\r\n\r\n");
+                }
             }
 
             if (count > 0)
@@ -90,7 +103,7 @@ public sealed partial class SmpErrorMailer(SmpErrorLog errors, IOptions<SmpServe
         // taken out first, so that it is not sent twice
         if (!_failed.TryRemove(id, out var mail))
         {
-            throw new SmpNotFoundException($"There is no failed e-mail '{id}' on this server");
+            throw NoMail(id);
         }
 
         try
@@ -106,6 +119,27 @@ public sealed partial class SmpErrorMailer(SmpErrorLog errors, IOptions<SmpServe
 
     /// <summary>Forgets a failed e-mail.</summary>
     public bool Forget(string id) => _failed.TryRemove(id, out _);
+
+    /// <summary>There is no failed e-mail of the ID.</summary>
+    public static SmpNotFoundException NoMail(string id) => new($"There is no failed e-mail '{id}' on the server {Environment.MachineName} that answered. Each server keeps its own; load the page again");
+
+    /// <inheritdoc/>
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await base.StopAsync(cancellationToken);
+
+        // what was logged last may tell why the server stops
+        using var limited = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limited.CancelAfter(StopTimeout);
+        try
+        {
+            await SendErrorsAsync(limited.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // the mail server is too slow
+        }
+    }
 
     /// <inheritdoc/>
     public override void Dispose()
@@ -145,7 +179,7 @@ public sealed partial class SmpErrorMailer(SmpErrorLog errors, IOptions<SmpServe
         {
             await SendOrThrowAsync(subject, body, cancellationToken);
         }
-        catch (SmpServiceUnavailableException ex)
+        catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
         {
             // no error: that would be sent by e-mail again
             LogNotSent(ex.Message);
@@ -182,7 +216,7 @@ public sealed partial class SmpErrorMailer(SmpErrorLog errors, IOptions<SmpServe
             await client.SendAsync(message, cancellationToken);
             await client.DisconnectAsync(true, cancellationToken);
         }
-        catch (Exception ex) when (ex is CommandException or ProtocolException or AuthenticationException or SslHandshakeException or SocketException or IOException or TimeoutException or NotSupportedException
+        catch (Exception ex) when (ex is CommandException or ProtocolException or AuthenticationException or ServiceNotAuthenticatedException or SslHandshakeException or SocketException or IOException or TimeoutException or NotSupportedException
             || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             throw new SmpServiceUnavailableException($"The e-mail could not be sent by '{mail.Host}': {ex.Message}");

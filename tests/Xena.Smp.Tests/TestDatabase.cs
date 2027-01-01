@@ -188,6 +188,8 @@ internal sealed class TestHook : IRegistrationHook, IRegistration
 
     public Task<Func<Task>> DeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default) => CallAsync("delete", participantId);
 
+    public Task SetRegistrationAsync(ParticipantIdentifier participantId, bool register, CancellationToken cancellationToken = default) => CallAsync(register ? "register" : "unregister", participantId);
+
     private async Task<Func<Task>> CallAsync(string call, ParticipantIdentifier participantId)
     {
         Calls.Add(call + " " + participantId);
