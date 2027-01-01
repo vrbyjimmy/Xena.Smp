@@ -210,10 +210,14 @@ public sealed class ServiceInformationManagerTests : DatabaseTestBase
         await db.SaveChangesAsync();
         Db.Clock.Advance();
 
+        // one of owners too: it locks the same rows
+        var ownerChange = ServiceGroups.ChangeOwnerAsync("nobody", "other", null);
         var change = ServiceInformation.UpdateAllEndpointUrlsAsync(null, "http://old", "http://new");
         await Task.Delay(300);
         Assert.IsFalse(change.IsCompleted);
+        Assert.IsFalse(ownerChange.IsCompleted);
         await transaction.CommitAsync();
+        Assert.AreEqual(0, await ownerChange);
 
         Assert.AreEqual(1, await change);
         Assert.AreEqual(Db.Clock.Now, await GetLastModifiedAsync(P1));

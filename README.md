@@ -122,7 +122,7 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:Sml:Parallelism` | 4 | How many participants a node registers, removes or migrates at a time; the others wait, after a minute they are answered 503. Each keeps a database connection during the call, a migration up to two: over all nodes stay well below `default_pool_size` of PgBouncer. |
 | `Smp:Sml:SyncPageDelay`, `SyncRetentionDays`, `RepairChunkSize` | 0, 30, 100 | The comparison with the SML: the pause between two pages, how long its reports are kept (0 = for ever), and how many participants a repair sends in one call. |
 | `Smp:Directory:RequestTimeout`, `Parallelism` | 30 s, 4 | The time limit of a call to the Peppol Directory, and how many a node sends at a time. |
-| `Smp:Jobs:ExportRetentionDays` | 30 | After how many days the file of an export is deleted from the list of jobs, when the next export is made. |
+| `Smp:Jobs:ExportRetentionDays`, `ImportRetentionDays` | 30, 365 | After how many days the file of an export or the report of an import is deleted from the list of jobs, when the next one starts; 0 = never. |
 | `Smp:DnsCheck:Servers`, `Parallelism` | empty, 8 | The DNS servers (IP addresses; empty: those of the system) of the DNS check, and how many lookups run at a time. |
 | `Smp:Settings:*` | | The values of the runtime settings until they are saved for the first time: `SmlEnabled` (`false`), `SmlInfoId`, `SmlRequired`, `DirectoryIntegrationEnabled` (`true`), `DirectoryIntegrationAutoUpdate` (`true`), `DirectoryHostName` (`https://directory.peppol.eu`), `RestWritableApiDisabled` (`false`). |
 | `Smp:OpenTelemetry:Enabled` | `false` | Send traces, metrics and logs to an OpenTelemetry collector, see [OpenTelemetry](#opentelemetry). |

@@ -44,7 +44,8 @@ function request(): Record<string, unknown> {
   const only = m.serviceGroupId ? { serviceGroupID: m.serviceGroupId } : {}
   switch (kind.value) {
     case 'owner':
-      return { oldOwnerID: old, newOwnerID: m.value, serviceGroupIDs: m.selected }
+      // all of them: also those it has got meanwhile
+      return { oldOwnerID: old, newOwnerID: m.value, ...(isAll.value ? {} : { serviceGroupIDs: m.selected }) }
     case 'certificate':
       return { oldCertificate: old, newCertificate: m.value }
     case 'servicevalidity':
@@ -67,7 +68,8 @@ function request(): Record<string, unknown> {
 async function save() {
   const body = request()
   const v = detail.value!.value
-  const what = isOwner ? plural(model.value.selected.length, 'service group')
+  const what = isOwner && isAll.value ? 'All service groups of ' + v.name
+    : isOwner ? plural(model.value.selected.length, 'service group')
     : model.value.serviceGroupId ? 'The endpoints of ' + model.value.serviceGroupId
     : `${plural(v.endpointCount ?? 0, 'endpoint')} of ${plural(v.serviceGroupCount, 'service group')}`
   if (!(await ask({ title: 'Change all of them?', text: what, action: 'Change', isDangerous: true }))) {
@@ -101,11 +103,11 @@ async function save() {
       <template v-if="kind.value === 'servicevalidity'">
         <FieldRow v-slot="{ field }" label="Valid from">
           <select v-bind="field" v-model="model.changeFrom"><option v-for="a in actions" :key="a.value" :value="a.value">{{ a.title }}</option></select>
-          <input v-if="model.changeFrom === 'set'" v-model="model.from" type="date" class="short" aria-label="First day" />
+          <input v-if="model.changeFrom === 'set'" v-model="model.from" type="date" class="short" aria-label="New start" />
         </FieldRow>
-        <FieldRow v-slot="{ field }" label="Valid to">
+        <FieldRow v-slot="{ field }" label="Valid to" help="They end at the start of this day.">
           <select v-bind="field" v-model="model.changeTo"><option v-for="a in actions" :key="a.value" :value="a.value">{{ a.title }}</option></select>
-          <input v-if="model.changeTo === 'set'" v-model="model.to" type="date" class="short" aria-label="Last day" />
+          <input v-if="model.changeTo === 'set'" v-model="model.to" type="date" class="short" aria-label="New end" />
         </FieldRow>
       </template>
       <FieldRow v-else-if="kind.value === 'certificate'" v-slot="{ field }" label="New certificate" required help="In PEM format. It is changed in all endpoints and Access Points.">

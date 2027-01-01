@@ -14,7 +14,7 @@ using Xena.Smp.Server.Rest;
 namespace Xena.Smp.Server.Administration;
 
 /// <summary>A value that a bulk change can replace.</summary>
-/// <param name="Key">What finds it again: the value itself, or the SHA-256 hash of a certificate.</param>
+/// <param name="Key">What finds it again: the value itself, or the SHA-256 hash of a certificate; empty when there is none, which can not be changed.</param>
 /// <param name="Name">The value as it is shown.</param>
 /// <param name="Certificate">The facts of a certificate.</param>
 /// <param name="ServiceGroupCount">How many service groups have it.</param>
@@ -59,6 +59,11 @@ internal static class SmpBulkChangeEndpoints
                         new BulkChangeValueResponse(key, (await users.GetNamesAsync([key], cancellationToken)).GetValueOrDefault(key, key), null, ids.Count, null), key, ids);
             }
 
+            if (key.Length == 0)
+            {
+                throw NotUsed();
+            }
+
             var (text, usage) = (await GetUsageAsync(kind, information, cancellationToken)).FirstOrDefault(u => GetKey(kind, u.Key) == key);
             return usage is null ? throw NotUsed() : new BulkChangeDetailResponse(ToResponse(kind, text, usage), text, [.. usage.ServiceGroupIds.Order(StringComparer.Ordinal)]);
         });
@@ -77,7 +82,7 @@ internal static class SmpBulkChangeEndpoints
 
     private static SmpNotFoundException NotUsed() => new("Nothing has this value any more");
 
-    private static string GetKey(string kind, string value) => kind == "certificate" ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))) : value;
+    private static string GetKey(string kind, string value) => kind == "certificate" && value.Length > 0 ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))) : value;
 
     private static BulkChangeValueResponse ToResponse(string kind, string value, EndpointUsageInfo usage)
     {

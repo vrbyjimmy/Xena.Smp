@@ -26,19 +26,28 @@
     <WebApplicationSource Include="ClientApp/src/**;ClientApp/public/**;ClientApp/index.html;ClientApp/package.json;ClientApp/package-lock.json;ClientApp/tsconfig.json;ClientApp/vite.config.ts" Exclude="ClientApp/src/**/*.test.ts" />
   </ItemGroup>
   <Target Name="CheckNode" Condition="'$(SkipWebApplication)' != 'true' and !Exists('ClientApp/node_modules')">
-    <Exec Command="npm --version" WorkingDirectory="ClientApp" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreStandardErrorWarningFormat="true">
-      <Output TaskParameter="ExitCode" PropertyName="NpmExitCode" />
+    <Exec Command="npm --version &amp;&amp; node --version" WorkingDirectory="ClientApp" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ExitCode" PropertyName="NodeExitCode" />
+      <Output TaskParameter="ConsoleOutput" PropertyName="NodeVersion" />
     </Exec>
-    <Error Condition="'$(NpmExitCode)' != '0'" Text="The web application of the administration needs Node.js 22.12 or later with npm. -p:SkipWebApplication=true builds the server without it." />
+    <PropertyGroup>
+      <NodeVersion>$([System.Text.RegularExpressions.Regex]::Match('$(NodeVersion)', '(?&lt;=;v)[0-9]+[.][0-9]+[.][0-9]+').Value)</NodeVersion>
+    </PropertyGroup>
+    <Error Condition="'$(NodeExitCode)' != '0' or '$(NodeVersion)' == '' or $([MSBuild]::VersionLessThan('$(NodeVersion)', '22.12'))" Text="The web application of the administration needs Node.js 22.12 or later with npm. -p:SkipWebApplication=true builds the server without it." />
   </Target>
   <Target Name="RestoreWebApplication" DependsOnTargets="CheckNode" Condition="'$(SkipWebApplication)' != 'true'" Inputs="ClientApp/package-lock.json" Outputs="ClientApp/node_modules/.package-lock.json">
     <Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="ClientApp" />
     <Touch Files="ClientApp/node_modules/.package-lock.json" />
   </Target>
-  <Target Name="BuildWebApplication" BeforeTargets="BeforeBuild" DependsOnTargets="RestoreWebApplication" Condition="'$(SkipWebApplication)' != 'true'" Inputs="@(WebApplicationSource)" Outputs="wwwroot/admin/index.html">
+  <!-- a file that is gone has no time: the list of them is an input too -->
+  <Target Name="ListWebApplicationSources" Condition="'$(SkipWebApplication)' != 'true'">
+    <WriteLinesToFile File="$(BaseIntermediateOutputPath)web-application-sources.txt" Lines="@(WebApplicationSource)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+  <Target Name="BuildWebApplication" BeforeTargets="BeforeBuild" DependsOnTargets="RestoreWebApplication;ListWebApplicationSources" Condition="'$(SkipWebApplication)' != 'true'" Inputs="@(WebApplicationSource);$(BaseIntermediateOutputPath)web-application-sources.txt" Outputs="wwwroot/admin/index.html">
     <Exec Command="npm run build" WorkingDirectory="ClientApp" />
   </Target>
   <Target Name="PublishWebApplication" AfterTargets="Publish" Condition="'$(SkipWebApplication)' != 'true'">
+    <Error Condition="!Exists('wwwroot/admin/index.html')" Text="The web application of the administration is not built: build the server without -p:SkipWebApplication=true. With this property it is published without it." />
     <ItemGroup>
       <WebApplicationFile Include="wwwroot/admin/**" />
     </ItemGroup>

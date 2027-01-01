@@ -21,6 +21,9 @@ public sealed partial class SmpAdminApiMiddleware(RequestDelegate next, ILogger<
     // more than any call needs
     private const long MaxRequestBodySize = 1024 * 1024;
 
+    // but the service groups of a bulk change are named one by one
+    private const long MaxBulkChangeBodySize = 32 * 1024 * 1024;
+
     /// <summary>Answers a call.</summary>
     public async Task InvokeAsync(HttpContext context)
     {
@@ -32,7 +35,7 @@ public sealed partial class SmpAdminApiMiddleware(RequestDelegate next, ILogger<
         });
         if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodySize)
         {
-            bodySize.MaxRequestBodySize = MaxRequestBodySize;
+            bodySize.MaxRequestBodySize = context.Request.Path.Value?.Contains("/bulk-changes/", StringComparison.Ordinal) == true ? MaxBulkChangeBodySize : MaxRequestBodySize;
         }
 
         try

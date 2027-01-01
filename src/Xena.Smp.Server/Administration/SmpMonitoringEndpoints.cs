@@ -95,13 +95,8 @@ internal static class SmpMonitoringEndpoints
         });
         api.MapGet("/jobs/{id}", async (string id, LongRunningJobManager jobs, UserDirectory directory, CancellationToken cancellationToken) =>
         {
-            var job = await jobs.GetAsync(id, cancellationToken) ?? throw NoJob(id);
-            if (job.JobType == SmpExchangeApi.ExportJobType && job.Success)
-            {
-                // the file is not for reading
-                job = job with { ResultType = LongRunningJobManager.ResultText, Result = SmpExportFile.Describe(job.Result) };
-            }
-
+            // the file of an export is long and not for reading
+            var job = await jobs.GetAsync(id, cancellationToken, withoutResultOf: SmpExchangeApi.ExportJobType) ?? throw NoJob(id);
             return ToResponse(job, await directory.GetNamesAsync([job.UserId], cancellationToken));
         });
         api.MapDelete("/jobs/{id}", async (string id, LongRunningJobManager jobs, CancellationToken cancellationToken) =>

@@ -94,7 +94,7 @@ internal static class SmpExchangeEndpoints
         });
         administrators.MapGet("/import/{id}", async (string id, LongRunningJobManager jobs, CancellationToken cancellationToken) =>
             await jobs.GetAsync(id, cancellationToken) is { JobType: SmpExchangeApi.ImportJobType } job
-                ? SmpExchangeApi.ReadImportReport(job.Result)
+                ? SmpExchangeApi.ReadImportReport(job)
                 : throw SmpMonitoringEndpoints.NoJob(id));
     }
 

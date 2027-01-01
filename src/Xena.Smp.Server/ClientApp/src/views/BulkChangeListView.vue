@@ -22,7 +22,7 @@ const { isRunning } = useRunning('bulkChange', () => list.value?.load())
         <thead><tr><th>{{ kind.column }}</th><th v-if="kind.value === 'certificate'">Valid to</th><th>Service groups</th><th v-if="kind.value !== 'owner'">Endpoints</th></tr></thead>
         <tbody>
           <tr v-for="v in items" :key="v.key">
-            <td :data-label="kind.column"><RouterLink v-if="v.key" :to="{ name: 'bulk-change', query: { kind: kind.value, key: v.key } }">{{ v.name }}</RouterLink><template v-else>none</template></td>
+            <td :data-label="kind.column"><RouterLink v-if="v.key && (kind.value !== 'certificate' || v.certificate?.isValid)" :to="{ name: 'bulk-change', query: { kind: kind.value, key: v.key } }">{{ v.name }}</RouterLink><template v-else>{{ v.key ? v.name : 'none' }}</template></td>
             <td v-if="kind.value === 'certificate'" data-label="Valid to">
               {{ formatTime(v.certificate?.notAfter) }}
               <span v-if="v.certificate && getValidity(v.certificate.notBefore, v.certificate.notAfter) !== 'valid'" class="badge warning">not valid now</span>

@@ -1,6 +1,5 @@
 // Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
-using System.Globalization;
 using System.IO.Compression;
 using System.Xml.Linq;
 
@@ -30,10 +29,4 @@ internal static class SmpExportFile
 
     public static Stream Open(string result)
         => new GZipStream(new MemoryStream(Convert.FromBase64String(XElement.Parse(result).Value)), CompressionMode.Decompress);
-
-    public static string Describe(string result)
-    {
-        var root = XElement.Parse(result);
-        return string.Create(CultureInfo.InvariantCulture, $"Service groups: {root.Attribute(ServiceGroups)?.Value}{Environment.NewLine}Business cards: {root.Attribute(BusinessCards)?.Value}");
-    }
 }

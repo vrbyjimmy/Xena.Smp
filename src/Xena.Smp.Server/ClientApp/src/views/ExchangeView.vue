@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from 'vue'
-import { call, download, getAll, type FormOptions, type Owner, type StartedJob } from '../api'
+import { call, download, get, getAll, type FormOptions, type Job, type Owner, type StartedJob } from '../api'
 import FieldRow from '../components/FieldRow.vue'
 import ImportReportCard from '../components/ImportReportCard.vue'
 import PageHeader from '../components/PageHeader.vue'
@@ -22,8 +22,9 @@ const isBusy = ref(false)
 /** The import of this page; its report is shown when it has ended. */
 let startedId: string | undefined
 const reportId = ref<string>()
-/** The export of this page has ended. */
-const isExported = ref(false)
+/** The export of this page, and its job when it has ended. */
+let exportId: string | undefined
+const exported = shallowRef<Job>()
 const options = shallowRef<FormOptions>()
 useExtra(async () => {
   options.value = await loadFormOptions()
@@ -33,8 +34,10 @@ useExtra(async () => {
 const { isRunning, started: importStarted } = useRunning('import', () => {
   reportId.value = startedId
 }, 2000, isAdministrator.value)
-const { isRunning: isExporting, started: exportStarted } = useRunning('export', () => {
-  isExported.value = true
+const { isRunning: isExporting, started: exportStarted } = useRunning('export', async () => {
+  if (exportId) {
+    await attempt(async () => (exported.value = await get<Job>('/jobs/' + exportId)))
+  }
 }, 2000, isAdministrator.value)
 
 async function run(work: () => Promise<unknown>): Promise<boolean> {
@@ -54,8 +57,8 @@ const exportFile = () =>
       return
     }
 
-    isExported.value = false
-    await call<StartedJob>('POST', '/exports', undefined, { what: what.value, ownerId: what.value === 'owner' ? ownerId.value : null, includeBusinessCards: withBusinessCards.value })
+    exportId = exported.value = undefined
+    exportId = (await call<StartedJob>('POST', '/exports', undefined, { what: what.value, ownerId: what.value === 'owner' ? ownerId.value : null, includeBusinessCards: withBusinessCards.value })).jobId
     await exportStarted()
   })
 
@@ -74,7 +77,7 @@ async function importFile(isDryRun: boolean) {
     return
   }
 
-  reportId.value = undefined
+  startedId = reportId.value = undefined
   await run(async () => {
     startedId = (await call<StartedJob>('POST', '/import', { ownerId: defaultOwnerId.value, 'overwrite-existing': isOverwriting.value, 'dry-run': isDryRun }, file.value)).jobId
     await importStarted()
@@ -101,7 +104,8 @@ async function importFile(isDryRun: boolean) {
     </FieldRow>
     <FieldRow v-slot="{ field }" label="Business cards"><label class="check"><input v-bind="field" v-model="withBusinessCards" type="checkbox" /> Include the business cards</label></FieldRow>
     <p v-if="isExporting" class="message" role="status">An export is running.</p>
-    <p v-else-if="isExported" class="message success" role="status">The export has ended. <RouterLink :to="{ name: 'exports' }">Open the files</RouterLink></p>
+    <p v-else-if="exported && !exported.success" class="message error" role="alert">The export has failed: {{ exported.result }}</p>
+    <p v-else-if="exported" class="message success" role="status">The export has ended. <RouterLink :to="{ name: 'exports' }">Open the files</RouterLink></p>
   </form>
   <form v-if="isAdministrator" class="card" aria-labelledby="import-title" @submit.prevent="importFile(false)">
     <div class="card-header">

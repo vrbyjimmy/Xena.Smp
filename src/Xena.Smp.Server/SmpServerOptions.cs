@@ -318,6 +318,9 @@ public sealed class SmpJobOptions
 {
     /// <summary>For how many days the files of exports are kept; zero = for ever (<c>smp.export.retention.days</c>).</summary>
     public int ExportRetentionDays { get; set; } = 30;
+
+    /// <summary>For how many days the reports of imports, and of checks of a file, are kept; zero = for ever.</summary>
+    public int ImportRetentionDays { get; set; } = 365;
 }
 
 /// <summary>The Peppol Directory. Its address, and whether it is used, are runtime settings.</summary>

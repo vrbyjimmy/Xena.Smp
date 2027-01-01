@@ -195,7 +195,10 @@ public sealed partial class SmpExchangeApi(
                 var document = await CreateExportCoreAsync(includeBusinessCards, selected, ct);
                 var count = document.Root!.Elements(SmpExchangeXml.ElementServiceGroup).Count();
                 var cards = document.Root.Elements(SmpExchangeXml.ElementBusinessCard).Count();
-                return new SmpJobOutcome(true, LongRunningJobManager.ResultXml, SmpExportFile.Create(document, count, cards).ToString(SaveOptions.DisableFormatting));
+                return new SmpJobOutcome(true, LongRunningJobManager.ResultXml, SmpExportFile.Create(document, count, cards).ToString(SaveOptions.DisableFormatting))
+                {
+                    Summary = string.Create(CultureInfo.InvariantCulture, $"{count} service groups, {cards} business cards"),
+                };
             }),
             userId,
             cancellationToken);
@@ -299,7 +302,7 @@ public sealed partial class SmpExchangeApi(
         ArgumentNullException.ThrowIfNull(body);
         var (root, defaultOwner) = await CheckImportAsync(defaultOwnerId, body);
         return await jobs.StartAsync(
-            new SmpJob(ImportJobType, dryRun ? "Check a file of service groups" : "Import service groups", SmpClusterLock.ServiceGroupImport, ImportBusy, 0, async ct =>
+            new SmpJob(ImportJobType, dryRun ? "Check a file of service groups" : "Import service groups", SmpClusterLock.ServiceGroupImport, ImportBusy, options.Value.Jobs.ImportRetentionDays, async ct =>
             {
                 var started = serviceGroupApi.TimeZone.Convert(time.GetUtcNow());
                 var watch = Stopwatch.StartNew();
@@ -322,9 +325,13 @@ public sealed partial class SmpExchangeApi(
     }
 
     /// <summary>The report of an import of <see cref="StartImportAsync"/> in the JSON of the REST API.</summary>
-    public static JsonObject ReadImportReport(string xml)
+    public static JsonObject ReadImportReport(SmpJobResult job)
     {
-        var root = XElement.Parse(xml);
+        ArgumentNullException.ThrowIfNull(job);
+
+        // it ended without a report
+        var root = job.ResultType == LongRunningJobManager.ResultXml ? XElement.Parse(job.Result)
+            : new XElement("importresult", new XElement("action", new XAttribute("datetime", job.End), new XAttribute("level", "error"), new XElement("message", job.Result)));
         var settings = root.Element("settings");
         return new JsonObject
         {
@@ -560,7 +567,7 @@ public sealed partial class SmpExchangeApi(
                     await serviceGroups.CreateCompleteAsync(sg, imported.ServiceInformation, imported.Redirects, card, true, ct);
                 }
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
+            catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
             {
                 report.Error(id, (overwritten ? "Error overwriting the Service Group, it stays as it was: " : "Error creating the new Service Group: ") + Reason(ex), "create-servicegroup");
                 continue;
@@ -596,7 +603,7 @@ public sealed partial class SmpExchangeApi(
                 await businessCards.CreateOrUpdateAsync(card, true, ct);
                 ReportCard(id);
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
+            catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
             {
                 report.Error(id, "Failed to create Business Card: " + Reason(ex), "create-business-card");
             }

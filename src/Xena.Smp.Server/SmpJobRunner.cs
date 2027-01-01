@@ -16,6 +16,9 @@ namespace Xena.Smp.Server;
 /// <param name="Result">The result.</param>
 public sealed record SmpJobOutcome(bool Success, string ResultType, string Result)
 {
+    /// <summary>A few words for the description of the job, so that the lists tell them too.</summary>
+    public string? Summary { get; init; }
+
     /// <summary>A text for people.</summary>
     public static SmpJobOutcome Text(bool success, string text) => new(success, LongRunningJobManager.ResultText, text);
 }
@@ -92,7 +95,7 @@ public sealed partial class SmpJobRunner(
             });
         }
 
-        await jobs.AddAsync(new SmpJobResult(id, job.JobType, job.Description, start, time.GetUtcNow(), outcome.Success, userId, outcome.ResultType, outcome.Result), CancellationToken.None);
+        await jobs.AddAsync(new SmpJobResult(id, job.JobType, outcome.Summary is null ? job.Description : $"{job.Description}: {outcome.Summary}", start, time.GetUtcNow(), outcome.Success, userId, outcome.ResultType, outcome.Result), CancellationToken.None);
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The job {JobType} {Id} failed")]

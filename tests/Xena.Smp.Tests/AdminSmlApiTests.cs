@@ -10,6 +10,7 @@ using Xena.Smp.Data.Managers;
 using Xena.Smp.Data.Security;
 using Xena.Smp.Domain;
 using Xena.Smp.Identifiers;
+using Xena.Smp.Server;
 using Xena.Smp.Server.Rest;
 using Xena.Smp.Sml;
 
@@ -344,7 +345,8 @@ public sealed class AdminSmlApiTests : PeppolNetworkTestBase
             file = await AssertExportAsync(admin, $"/api/exports/{id}/file", count);
             var job = await admin.GetAsync("/api/jobs/" + id);
             Assert.IsTrue((bool)job["success"]!);
-            StringAssert.Contains((string)job["result"]!, "Service groups: " + count);
+            StringAssert.Contains((string)job["description"]!, count + " service groups");
+            Assert.AreEqual(string.Empty, (string?)job["result"]);
         }
 
         Assert.AreEqual(4, (int)(await admin.GetAsync("/api/exports"))["totalCount"]!);
@@ -381,6 +383,35 @@ public sealed class AdminSmlApiTests : PeppolNetworkTestBase
         await ImportAsync(admin, $"ownerId={AdminId}&dry-run=true", $"<smp-data version=\"1.0\"><!--{new string('x', 3 * 1024 * 1024)}--></smp-data>");
     }
 
+    /// <summary>A server that stops ends the import at once: the other service groups are no failures of their own.</summary>
+    [TestMethod]
+    public async Task Import_StopsWithTheServer()
+    {
+        var serviceGroups = Host.Get<ServiceGroupManager>();
+        await serviceGroups.CreateAsync(UserId, Participant, null, null, false);
+        await serviceGroups.CreateAsync(UserId, new ParticipantIdentifier(Participant.Scheme, "9915:second"), null, null, false);
+        var admin = await LogInAsync(AdminName);
+        string id;
+        string file;
+        using (var response = await (await LogInAsync(UserName)).SendAsync(HttpMethod.Get, "/api/export/own"))
+        {
+            file = await response.Content.ReadAsStringAsync();
+        }
+
+        await using (var db = await Host.Get<IDbContextFactory<SmpDbContext>>().CreateDbContextAsync())
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            await db.Database.ExecuteSqlRawAsync("SELECT 1 FROM smp_service_group FOR UPDATE");
+            id = (string)(await admin.CallAsync(HttpMethod.Post, $"/api/import?ownerId={AdminId}&overwrite-existing=true", file, HttpStatusCode.Accepted))["jobId"]!;
+            await Task.Delay(300);
+            await Host.Get<SmpBackgroundWork>().StopAsync(new CancellationToken(true));
+        }
+
+        var errors = (await admin.GetAsync("/api/import/" + id))["actions"]!.AsArray().Where(a => (string?)a!["level"] == "error").ToList();
+        Assert.HasCount(1, errors);
+        StringAssert.Contains((string?)errors[0]!["message"], "the server stops");
+    }
+
     /// <summary>The files of old exports are deleted when another one starts; other jobs stay.</summary>
     [TestMethod]
     public async Task Export_DeletesOldFiles()
@@ -396,6 +427,11 @@ public sealed class AdminSmlApiTests : PeppolNetworkTestBase
         await WaitAsync(admin, "export");
         Assert.IsNull(await jobs.GetAsync("old"));
         Assert.IsNotNull(await jobs.GetAsync("other"));
+
+        // an import that ended without a report tells why
+        var report = await admin.GetAsync("/api/import/other");
+        Assert.AreEqual("x", (string?)report["actions"]![0]!["message"]);
+        Assert.AreEqual("error", (string?)report["actions"]![0]!["level"]);
     }
 
     /// <summary>The lock is of the cluster: a second export waits for its turn.</summary>
@@ -482,6 +518,10 @@ public sealed class AdminSmlApiTests : PeppolNetworkTestBase
         Assert.AreEqual(AdminId, changed.OwnerId);
         StringAssert.Contains(changed.Extensions.ToJsonString(), "urn:x");
         Assert.AreEqual(UserId, (await serviceGroups.GetAsync(second))!.OwnerId);
+
+        // many names are more than other calls may have
+        await admin.CallAsync(HttpMethod.Post, "/api/bulk-changes/owner", new { oldOwnerID = UserId, newOwnerID = AdminId, serviceGroupIDs = Enumerable.Range(0, 60_000).Select(i => $"{Participant.Scheme}::9915:{i}") }, HttpStatusCode.Accepted);
+        await WaitAsync(admin, "bulkChange");
         Assert.AreEqual(1, await serviceGroups.ChangeOwnerAsync(UserId, AdminId, null));
         Assert.AreEqual(3, await serviceGroups.GetCountOfOwnerAsync(AdminId));
     }

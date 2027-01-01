@@ -304,6 +304,9 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
         {
             db.Database.SetCommandTimeout(0);
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+            // as every change of many service groups: two of them would lock the rows in different orders
+            await services.LockSharedEndpointDataAsync(db, cancellationToken);
             var query = db.ServiceGroups.Where(g => g.Ownerships.Any(o => o.UserName == oldOwnerId));
             if (ids is not null)
             {

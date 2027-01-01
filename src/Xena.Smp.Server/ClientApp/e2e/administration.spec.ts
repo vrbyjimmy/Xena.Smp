@@ -210,6 +210,16 @@ test('all service groups are exported in the background', async ({ page }) => {
   await expectFits(page)
 })
 
+test('a failed export is no success', async ({ page }) => {
+  await logIn(page)
+  await page.route('**/api/exports', (route) => route.fulfill({ status: 202, json: { jobId: 'x' } }))
+  await page.route('**/api/jobs/x', (route) => route.fulfill({ json: { id: 'x', success: false, result: 'The disk is full' } }))
+  await open(page, '/exchange', 'Export and import')
+  await page.getByRole('combobox', { name: 'Service groups' }).selectOption('all')
+  await page.getByRole('button', { name: 'Create the file' }).click()
+  await expect(page.getByText('The export has failed: The disk is full')).toBeVisible()
+})
+
 test('values are replaced everywhere by bulk changes', async ({ page }) => {
   await logIn(page)
   const key = newId()
@@ -237,6 +247,16 @@ test('values are replaced everywhere by bulk changes', async ({ page }) => {
   }).toPass()
   await open(page, '/jobs?type=bulk-change-url', 'Jobs')
   await expect(page.getByRole('link', { name: 'Bulk change of the endpoint URL' }).first()).toBeVisible()
+  // only of this service group, as the other tests have endpoints of the same document type
+  await change('servicevalidity', 'Invoice-2::Invoice', async () => {
+    await page.getByLabel('Service group', { exact: true }).selectOption(id)
+    await page.getByLabel('Valid to', { exact: true }).selectOption('set')
+    await page.getByLabel('New end').fill('2035-03-31')
+    await expect(page.getByText('They end at the start of this day.')).toBeVisible()
+  })
+  await expect(async () => {
+    expect(JSON.stringify(await api(page, 'GET', '/service-group?id=' + encodeURIComponent(id)))).toContain('2035-03-3')
+  }).toPass()
   await open(page, '/bulk-changes?kind=servicevalidity', 'Bulk changes')
   await page.locator('tbody a').first().click()
   await page.getByLabel('Valid to', { exact: true }).selectOption('set')
