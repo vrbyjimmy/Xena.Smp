@@ -206,3 +206,6 @@ dialog::backdrop { background: rgb(0 0 0 / 45%); }
   .list td.commands { text-align: left; white-space: normal; }
   .list td.commands > * + * { margin-left: 1rem; }
 }
+
+summary { cursor: pointer; }
+summary h2 { display: inline; }

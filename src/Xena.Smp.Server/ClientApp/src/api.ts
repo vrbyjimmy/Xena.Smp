@@ -151,6 +151,8 @@ export interface Application {
   showExtensions: boolean
   systemMessageMarkdown: boolean
   isHrEDelivery: boolean
+  showSessions: boolean
+  networkTools: boolean
 }
 
 export interface SystemMessage {
@@ -568,6 +570,96 @@ export interface IdentifierName {
   processIds: string[]
 }
 
+/** A login of the administration that has not ended. */
+export interface Login {
+  id: string
+  userId: string
+  userName: string
+  login: string
+  lastAccess: string
+  address: string | null
+  userAgent: string | null
+  isCurrent: boolean
+}
+
+export type LogLevel = 'trace' | 'debug' | 'information' | 'warning' | 'error' | 'critical' | 'none'
+
+export interface LogLevelRule {
+  /** The start of the names of the loggers; empty = all others. */
+  category: string
+  provider: string | null
+  level: LogLevel
+  configured: LogLevel | null
+  isSet: boolean
+}
+
+export interface CallStatistics {
+  method: string
+  target: string
+  status: string
+  count: number
+  averageMilliseconds: number
+  maxMilliseconds: number
+}
+
+export interface Statistics {
+  node: string
+  since: string
+  requests: CallStatistics[]
+  calls: CallStatistics[]
+  cacheInvalidations: number
+  tasks: { name: string; intervalSeconds: number; lastRun: string | null; error: string | null }[]
+}
+
+export interface DatabaseInformation {
+  version: string
+  size: number
+  connectionCount: number
+  maxConnections: number | null
+  migrations: { id: string; kind: 'structure' | 'data'; time: string | null; success: boolean; error: string | null }[]
+}
+
+export interface FailedMail {
+  id: string
+  time: string
+  subject: string
+  body: string
+  error: string
+}
+
+export interface MailState {
+  node: string
+  isConfigured: boolean
+  host: string | null
+  from: string | null
+  to: string | null
+  failed: FailedMail[]
+}
+
+export interface SystemInformationSection {
+  title: string
+  values: { name: string; value: string | null; isSecret: boolean }[]
+}
+
+export type HttpToolKind = 'sml' | 'directory' | 'otherSmp'
+
+export interface HttpToolAnswer {
+  node: string
+  milliseconds: number
+  error: string | null
+  status: number | null
+  httpVersion: string | null
+  headers: { name: string; value: string }[]
+  body: string | null
+  isCut: boolean
+}
+
+export interface PortToolAnswer {
+  node: string
+  addresses: string[]
+  ports: { port: number; isOpen: boolean; milliseconds: number; error: string | null }[]
+}
+
 export interface ListRows {
   '/service-groups': ServiceGroupSummary
   '/endpoints': ServiceInformation
@@ -585,5 +677,7 @@ export interface ListRows {
   [path: `/bulk-changes/${string}`]: BulkChangeValue
   '/users': User
   '/user-groups': UserGroup
+  '/roles': Role
+  '/logins': Login
   '/api-tokens': ApiToken
 }
