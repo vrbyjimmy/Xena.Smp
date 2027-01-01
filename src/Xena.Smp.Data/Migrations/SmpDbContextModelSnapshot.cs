@@ -16,7 +16,7 @@ partial class SmpDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261231230447_InitialCreate";
+    public override string LastMigrationId => "20270101085709_LoginsAndLogLevels";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -80,6 +80,52 @@ partial class SmpDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("ux_smp_access_point_name");
 
                 b.ToTable("smp_access_point");
+            });
+
+        modelBuilder.Entity("Xena.Smp.Data.Entities.AdminSessionRow", b =>
+            {
+                b.Property<string>("Id")
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("id");
+
+                b.Property<string>("Address")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .HasColumnName("address");
+
+                b.Property<DateTime>("LastAccessDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("lastaccess_dt");
+
+                b.Property<DateTime>("LoginDateTime")
+                    .HasColumnType("timestamp without time zone")
+                    .HasColumnName("login_dt");
+
+                b.Property<string>("Stamp")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)")
+                    .HasColumnName("stamp");
+
+                b.Property<string>("UserAgent")
+                    .HasMaxLength(255)
+                    .HasColumnType("character varying(255)")
+                    .HasColumnName("useragent");
+
+                b.Property<string>("UserId")
+                    .IsRequired()
+                    .HasMaxLength(45)
+                    .HasColumnType("character varying(45)")
+                    .HasColumnName("userid");
+
+                b.HasKey("Id")
+                    .HasName("smp_admin_session_pkey");
+
+                b.HasIndex("UserId")
+                    .HasDatabaseName("ix_smp_admin_session_userid");
+
+                b.ToTable("smp_admin_session");
             });
 
         modelBuilder.Entity("Xena.Smp.Data.Entities.AuditRow", b =>
@@ -301,6 +347,25 @@ partial class SmpDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("ix_smp_endpoint_process");
 
                 b.ToTable("smp_endpoint");
+            });
+
+        modelBuilder.Entity("Xena.Smp.Data.Entities.LogLevelRow", b =>
+            {
+                b.Property<string>("Category")
+                    .HasMaxLength(255)
+                    .HasColumnType("character varying(255)")
+                    .HasColumnName("category");
+
+                b.Property<string>("Level")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("character varying(20)")
+                    .HasColumnName("level");
+
+                b.HasKey("Category")
+                    .HasName("smp_log_level_pkey");
+
+                b.ToTable("smp_log_level");
             });
 
         modelBuilder.Entity("Xena.Smp.Data.Entities.LongRunningJobRow", b =>

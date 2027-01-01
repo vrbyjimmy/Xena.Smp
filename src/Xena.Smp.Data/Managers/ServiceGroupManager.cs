@@ -555,6 +555,51 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
     public Task DeleteAsync(ParticipantIdentifier participantId, bool deleteInSml = false, CancellationToken cancellationToken = default)
         => DeleteAsync(participantId, deleteInSml, true, cancellationToken);
 
+    /// <summary>
+    /// Registers the participant of an existing service group in the SML, or removes it from it; the service group stays
+    /// as it is (<c>ACTION_REGISTER_TO_SML</c> and <c>ACTION_UNREGISTER_FROM_SML</c> of phoss-SMP).
+    /// </summary>
+    /// <param name="participantId">The participant.</param>
+    /// <param name="register">Whether it is registered, or removed.</param>
+    /// <param name="cancellationToken">Cancels until the SML is called.</param>
+    /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
+    /// <exception cref="SmpPreconditionFailedException">The SML is disabled.</exception>
+    /// <exception cref="SmpSmlException">The SML refused, or is not configured.</exception>
+    public async Task SetSmlRegistrationAsync(ParticipantIdentifier participantId, bool register, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(participantId);
+        var action = register ? "register-in-sml" : "unregister-from-sml";
+        try
+        {
+            using var registration = await services.RegistrationHook.PrepareAsync(cancellationToken)
+                ?? throw new SmpPreconditionFailedException("SML Connection is not enabled hence no participant can be registered or unregistered");
+            await using var db = await services.CreateContextAsync(cancellationToken);
+
+            // the lock only: no row of the service group changes
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await LockForSmlAsync(db, participantId, cancellationToken);
+            if (!await db.ServiceGroups.Of(participantId).AnyAsync(cancellationToken))
+            {
+                throw NotFound(participantId);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            await registration.SetRegistrationAsync(participantId, register, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            await services.Auditor.AuditAsync(AuditActionType.Modify, false, AuditObjectTypes.ServiceGroup, action, participantId.UriEncoded);
+            if (ex is RegistrationHookException)
+            {
+                throw new SmpSmlException($"Failed to {(register ? "register" : "unregister")} '{participantId.UriEncoded}' in SML - {ex.Message}", ex);
+            }
+
+            throw;
+        }
+
+        await services.Auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.ServiceGroup, action, participantId.UriEncoded);
+    }
+
     /// <summary>The service group of the participant, or <c>null</c>.</summary>
     public async Task<SmpServiceGroup?> GetAsync(ParticipantIdentifier? participantId, CancellationToken cancellationToken = default)
     {

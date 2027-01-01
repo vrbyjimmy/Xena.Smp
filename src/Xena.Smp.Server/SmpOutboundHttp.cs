@@ -10,6 +10,27 @@ using Microsoft.Extensions.Options;
 
 namespace Xena.Smp.Server;
 
+/// <summary>As which server another one is called.</summary>
+public enum SmpHttpProbeKind
+{
+    /// <summary>As the SML: with the certificate of the SMP and its truststore.</summary>
+    Sml,
+
+    /// <summary>As the Peppol Directory.</summary>
+    Directory,
+
+    /// <summary>As another SMP: without a certificate, and only at public addresses unless the option allows others.</summary>
+    OtherSmp,
+}
+
+/// <summary>An answer of another server.</summary>
+/// <param name="Status">The status.</param>
+/// <param name="HttpVersion">The version of HTTP.</param>
+/// <param name="Headers">The headers.</param>
+/// <param name="Body">The start of the body.</param>
+/// <param name="IsCut">Whether the body is longer.</param>
+public sealed record SmpHttpProbe(int Status, string HttpVersion, IReadOnlyList<KeyValuePair<string, string>> Headers, byte[] Body, bool IsCut);
+
 /// <summary>
 /// The HTTP connections to the SML and to the Peppol Directory. Over HTTPS the SMP identifies itself with the
 /// certificate that signs its responses, sent with its issuers; for the Directory it can have another one.
@@ -31,6 +52,9 @@ public sealed class SmpOutboundHttp : IDisposable
             "::/3", "4000::/2", "8000::/1", "2001::/32", "2001:db8::/32", "2002::/16",
         }.Select(IPNetwork.Parse),
     ];
+
+    // where clouds tell the secrets of a machine to everything that runs on it
+    private static readonly IPNetwork[] MachineNetworks = [IPNetwork.Parse("169.254.0.0/16"), IPNetwork.Parse("fe80::/10"), IPNetwork.Parse("fd00:ec2::/32")];
 
     private readonly SmpSigningKey _signingKey;
     private readonly SmpCertificateStores? _stores;
@@ -235,6 +259,67 @@ public sealed class SmpOutboundHttp : IDisposable
 
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         return await SendAsync(_clients.Remote, request, _options.Rest.RemoteQueryTimeout, cancellationToken);
+    }
+
+    /// <summary>
+    /// Reads the start of an answer as an administrator asks for it, with the certificates of the calls to the SML or the
+    /// Peppol Directory, or as other SMPs are called.
+    /// </summary>
+    /// <exception cref="HttpRequestException">The server can not be reached.</exception>
+    /// <exception cref="TimeoutException">It took too long.</exception>
+    public async Task<SmpHttpProbe> ProbeAsync(Uri url, SmpHttpProbeKind kind, int maxLength, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+        var clients = _clients;
+        if (kind == SmpHttpProbeKind.OtherSmp)
+        {
+            if (_stores is not null && !_options.Rest.RemoteQueryPrivateNetworks)
+            {
+                await CheckProxyTargetAsync(url, cancellationToken);
+            }
+        }
+        else if (url.Scheme == Uri.UriSchemeHttps && GetError(clients, kind == SmpHttpProbeKind.Directory) is { } error)
+        {
+            throw new HttpRequestException(error);
+        }
+
+        var client = kind switch { SmpHttpProbeKind.Sml => clients.Sml, SmpHttpProbeKind.Directory => clients.Directory, _ => clients.Remote };
+        using var limited = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limited.CancelAfter(timeout);
+        try
+        {
+            if (kind != SmpHttpProbeKind.OtherSmp && await IsOfMachineAsync(url, limited.Token))
+            {
+                throw new HttpRequestException($"'{url.Host}' is an address of this machine's network alone");
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limited.Token);
+            await using var stream = await response.Content.ReadAsStreamAsync(limited.Token);
+            var buffer = new byte[maxLength + 1];
+            var length = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, limited.Token);
+            return new SmpHttpProbe(
+                (int)response.StatusCode, response.Version.ToString(), [.. response.Headers.Concat(response.Content.Headers).SelectMany(h => h.Value.Select(v => KeyValuePair.Create(h.Key, v)))],
+                buffer[..Math.Min(length, maxLength)], length > maxLength);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"No answer of '{url.Host}' within {timeout.TotalSeconds:0.#} seconds", ex);
+        }
+    }
+
+    private static async Task<bool> IsOfMachineAsync(Uri url, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await Dns.GetHostAddressesAsync(url.IdnHost.Trim('[', ']'), cancellationToken))
+                .Select(a => a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).Any(a => MachineNetworks.Any(n => n.Contains(a)));
+        }
+        catch (Exception ex) when (ex is SocketException or ArgumentException)
+        {
+            // the call itself tells it
+            return false;
+        }
     }
 
     private string? GetError(Clients clients, bool isDirectory)

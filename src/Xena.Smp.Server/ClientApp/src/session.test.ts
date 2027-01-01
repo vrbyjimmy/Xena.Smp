@@ -46,3 +46,11 @@ test('the login is kept while the user does something, but not by each key', asy
   await vi.runAllTimersAsync()
   expect(fetchMock.mock.calls.length).toBe(before + 1)
 })
+
+test('an answer on its way does not close the help that was opened meanwhile', async () => {
+  fetchMock.mockResolvedValueOnce(respond(200, { twoFactorRequired: false, user: { ...user, helpExpanded: false } }))
+  const answer = loadSession()
+  session.user!.helpExpanded = true
+  await answer
+  expect(session.user?.helpExpanded).toBe(true)
+})

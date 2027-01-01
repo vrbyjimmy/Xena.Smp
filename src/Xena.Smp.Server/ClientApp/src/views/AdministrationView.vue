@@ -9,6 +9,8 @@ interface Entry {
   title: string
   text: string
   isForAdministrators?: boolean
+  /** Switched off by the configuration. */
+  isOff?: () => boolean
 }
 
 const groups: { title: string; entries: Entry[] }[] = [
@@ -36,6 +38,8 @@ const groups: { title: string; entries: Entry[] }[] = [
     entries: [
       { route: 'users', title: 'Users', text: 'Who may log in, and with which rights.', isForAdministrators: true },
       { route: 'user-groups', title: 'User groups', text: 'The groups that give their roles to their users.', isForAdministrators: true },
+      { route: 'roles', title: 'Roles', text: 'What the roles allow, and which user groups have them.', isForAdministrators: true },
+      { route: 'logins', title: 'Logins', text: 'Who is logged in now, and from where.', isForAdministrators: true, isOff: () => !application.showSessions },
       { route: 'api-tokens', title: 'API tokens', text: 'The tokens of all users for the REST API.', isForAdministrators: true },
       { route: 'audit', title: 'Audit trail', text: 'Who changed what, and when.', isForAdministrators: true },
     ],
@@ -51,9 +55,27 @@ const groups: { title: string; entries: Entry[] }[] = [
       { route: 'jobs', title: 'Jobs', text: 'The results of what ran in the background.', isForAdministrators: true },
     ],
   },
+  {
+    title: 'Server',
+    entries: [
+      { route: 'statistics', title: 'Statistics', text: 'How many requests this server has answered, and how fast.', isForAdministrators: true },
+      { route: 'log-levels', title: 'Log levels', text: 'How much the servers write to their logs.', isForAdministrators: true },
+      { route: 'mails', title: 'E-mails', text: 'The errors that are sent by e-mail.', isForAdministrators: true },
+      { route: 'database', title: 'Database', text: 'Its version, its size and its migrations.', isForAdministrators: true },
+      { route: 'system-information', title: 'System information', text: 'The process, the machine, the libraries and the environment.', isForAdministrators: true },
+      { route: 'tools', title: 'Tools', text: 'Base64, and what this server can reach.', isForAdministrators: true },
+    ],
+  },
+  {
+    title: 'For reference',
+    entries: [
+      { route: 'rest-api', title: 'REST API', text: 'The calls for programs.' },
+      { route: 'reference-data', title: 'Countries, currencies, languages and time zones', text: 'Their codes and names.' },
+    ],
+  },
 ]
 const visible = computed(() =>
-  groups.map((g) => ({ ...g, entries: g.entries.filter((e) => !e.isForAdministrators || session.user?.isAdministrator) })).filter((g) => g.entries.length > 0),
+  groups.map((g) => ({ ...g, entries: g.entries.filter((e) => (!e.isForAdministrators || session.user?.isAdministrator) && !e.isOff?.()) })).filter((g) => g.entries.length > 0),
 )
 </script>
 

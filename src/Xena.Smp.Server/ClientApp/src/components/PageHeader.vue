@@ -1,5 +1,7 @@
 <script setup lang="ts">
 // The bar at the top of every page: what it is and everything that can be done; in a form the last one is to save.
+import PageHelp from './PageHelp.vue'
+
 defineProps<{ title: string; subtitle?: string | null }>()
 </script>
 
@@ -11,4 +13,5 @@ defineProps<{ title: string; subtitle?: string | null }>()
     </div>
     <div class="commands"><slot /></div>
   </header>
+  <PageHelp />
 </template>

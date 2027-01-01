@@ -1,0 +1,1 @@
+Jobs are what runs in the background: imports, exports, bulk changes, SML comparisons and repairs, and the sending of all business cards. The list has those that run now, on any server, and the results of those that have ended. To delete a result changes nothing else.

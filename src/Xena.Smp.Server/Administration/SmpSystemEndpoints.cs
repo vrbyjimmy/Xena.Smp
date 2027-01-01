@@ -72,6 +72,10 @@ internal static class SmpSystemEndpoints
         });
     }
 
+    /// <summary>Whether the value is not to be shown.</summary>
+    internal static bool IsSecret(string key, string? value) => Array.Exists(SecretParts, s => key.Contains(s, StringComparison.OrdinalIgnoreCase))
+        || (Uri.TryCreate(value, UriKind.Absolute, out var url) && url.UserInfo.Length > 0);
+
     internal static ConfigurationResponse ReadConfiguration(IConfiguration configuration)
     {
         var providers = (configuration as IConfigurationRoot)?.Providers.Reverse().ToList() ?? [];
@@ -83,8 +87,7 @@ internal static class SmpSystemEndpoints
         {
             var source = providers.Find(p => p.TryGet(key, out _));
             var value = configuration[key];
-            var isSecret = Array.Exists(SecretParts, s => key.Contains(s, StringComparison.OrdinalIgnoreCase))
-                || (Uri.TryCreate(value, UriKind.Absolute, out var url) && url.UserInfo.Length > 0);
+            var isSecret = IsSecret(key, value);
             return new ConfigurationValueResponse(key, isSecret ? null : value, isSecret && !string.IsNullOrEmpty(value), source?.ToString());
         });
         return new ConfigurationResponse([.. providers.Select(p => new ConfigurationSourceResponse(p.ToString() ?? p.GetType().Name, keys.Count(k => p.TryGet(k, out _))))], values);

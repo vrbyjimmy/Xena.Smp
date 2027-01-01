@@ -40,6 +40,12 @@ public interface IRegistration : IDisposable
 
     /// <summary>Unregisters the participant. Returns what takes that back after the database failed; it must not need the database.</summary>
     Task<Func<Task>> DeleteServiceGroupAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Registers or unregisters the participant of a service group that exists and stays. Nothing is taken back, not even
+    /// without an answer: the participant may have been registered before.
+    /// </summary>
+    Task SetRegistrationAsync(ParticipantIdentifier participantId, bool register, CancellationToken cancellationToken = default);
 }
 
 /// <summary>A registration hook that does nothing (SML integration off).</summary>

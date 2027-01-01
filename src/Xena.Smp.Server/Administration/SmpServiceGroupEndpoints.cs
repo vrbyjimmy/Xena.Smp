@@ -127,6 +127,19 @@ internal static class SmpServiceGroupEndpoints
             await manager.DeleteAsync(forms.ParseParticipant(id), deleteInSml, cancellationToken);
             return TypedResults.NoContent();
         });
+
+        // only the registration in the SML; the service group stays as it is
+        api.MapPost("/service-group/sml", async (string id, SmpFormReader forms, ServiceGroupManager manager, CancellationToken cancellationToken) =>
+        {
+            await manager.SetSmlRegistrationAsync(forms.ParseParticipant(id), true, cancellationToken);
+            return TypedResults.NoContent();
+        });
+
+        api.MapDelete("/service-group/sml", async (string id, SmpFormReader forms, ServiceGroupManager manager, CancellationToken cancellationToken) =>
+        {
+            await manager.SetSmlRegistrationAsync(forms.ParseParticipant(id), false, cancellationToken);
+            return TypedResults.NoContent();
+        });
     }
 
     public static SmpNotFoundException NotFound(ParticipantIdentifier id) => new($"The service group '{id.UriEncoded}' does not exist");

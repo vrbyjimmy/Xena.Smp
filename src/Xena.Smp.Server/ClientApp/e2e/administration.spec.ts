@@ -24,7 +24,7 @@ test('every page of the administration opens and fits the screen', async ({ page
   await logIn(page)
   await open(page, '/administration', 'Administration')
   const links = page.locator('main .links a')
-  await expect(links).toHaveCount(19)
+  await expect(links).toHaveCount(29)
   const titles = await links.locator('strong').allTextContents()
   for (const title of titles) {
     await links.filter({ has: page.locator('strong').getByText(title, { exact: true }) }).click()
@@ -143,7 +143,7 @@ test('a user gets a group, a password and an API token, and sees less than an ad
   await fillLogin(other, name, 'Other-Pass2')
   await expect(other.getByRole('heading', { name: 'Overview' })).toBeVisible()
   await other.goto(page.url().split('#')[0] + '#/administration')
-  await expect(other.locator('main .links a strong')).toHaveText(['Participant migrations', 'Export and import', 'Transport profiles', 'Names of identifiers', 'SMLs', 'Settings'])
+  await expect(other.locator('main .links a strong')).toHaveText(['Participant migrations', 'Export and import', 'Transport profiles', 'Names of identifiers', 'SMLs', 'Settings', 'REST API', 'Countries, currencies, languages and time zones'])
   await other.goto(page.url().split('#')[0] + '#/smls/edit?id=peppolprod')
   await expect(other.getByLabel('Name *')).toBeDisabled()
   await expect(other.getByRole('button', { name: 'Save' })).toHaveCount(0)
@@ -399,6 +399,24 @@ test('a participant is given away, and the DNS is asked', async ({ page }) => {
   await open(page, '/service-groups/edit?id=' + encodeURIComponent(id), 'Service group')
   await page.getByRole('button', { name: 'Check the DNS' }).click()
   await expect(page.getByText('The DNS names the SMP https://other.example.org')).toBeVisible()
+
+  // what the DNS knows can be removed from the SML, and the other way round
+  const changes: string[] = []
+  await page.route('**/api/service-group/sml?**', (route) => {
+    changes.push(route.request().method())
+    return route.fulfill({ status: 204 })
+  })
+  await page.getByRole('button', { name: 'Remove from the SML' }).click()
+  await confirm(page, 'Remove')
+  await expect(page.getByText('The participant was removed from the SML.')).toBeVisible()
+  await page.unroute('**/api/dns-check')
+  await page.route('**/api/dns-check', (route) => answer(route, [{ serviceGroupId: id, state: 'notRegistered', dnsName: 'x', smpUrl: null, error: null }]))
+  await page.getByRole('button', { name: 'Check the DNS' }).click()
+  await page.getByRole('button', { name: 'Register in the SML' }).click()
+  await confirm(page, 'Register')
+  await expect(page.getByText('The participant was registered in the SML.')).toBeVisible()
+  await expectFits(page)
+  expect(changes).toEqual(['DELETE', 'POST'])
 })
 
 test('the state of a migration is no hidden filter of the other direction', async ({ page }) => {

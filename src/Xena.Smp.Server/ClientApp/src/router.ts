@@ -39,6 +39,16 @@ import SmlView from './views/SmlView.vue'
 import SystemMessageView from './views/SystemMessageView.vue'
 import TransportProfileListView from './views/TransportProfileListView.vue'
 import TransportProfileView from './views/TransportProfileView.vue'
+import LoginListView from './views/LoginListView.vue'
+import RoleListView from './views/RoleListView.vue'
+import LogLevelView from './views/LogLevelView.vue'
+import StatisticsView from './views/StatisticsView.vue'
+import MailView from './views/MailView.vue'
+import DatabaseView from './views/DatabaseView.vue'
+import SystemInformationView from './views/SystemInformationView.vue'
+import ToolsView from './views/ToolsView.vue'
+import RestApiView from './views/RestApiView.vue'
+import ReferenceDataView from './views/ReferenceDataView.vue'
 import UserGroupListView from './views/UserGroupListView.vue'
 import UserGroupView from './views/UserGroupView.vue'
 import UserListView from './views/UserListView.vue'
@@ -105,6 +115,16 @@ export const routes: RouteRecordRaw[] = [
   { path: '/certificates', name: 'certificates', component: CertificatesView, meta: { title: 'Certificates', menu: 'administration' } },
   { path: '/configuration', name: 'configuration', component: ConfigurationView, meta: { title: 'Configuration', menu: 'administration' } },
   { path: '/identifier-names', name: 'identifier-names', component: IdentifierNameListView, meta: { title: 'Names of identifiers', menu: 'administration', isList: true } },
+  { path: '/logins', name: 'logins', component: LoginListView, meta: { title: 'Logins', menu: 'administration', isList: true } },
+  { path: '/roles', name: 'roles', component: RoleListView, meta: { title: 'Roles', menu: 'administration', isList: true } },
+  { path: '/log-levels', name: 'log-levels', component: LogLevelView, meta: { title: 'Log levels', menu: 'administration' } },
+  { path: '/statistics', name: 'statistics', component: StatisticsView, meta: { title: 'Statistics', menu: 'administration' } },
+  { path: '/mails', name: 'mails', component: MailView, meta: { title: 'E-mails', menu: 'administration' } },
+  { path: '/database', name: 'database', component: DatabaseView, meta: { title: 'Database', menu: 'administration' } },
+  { path: '/system-information', name: 'system-information', component: SystemInformationView, meta: { title: 'System information', menu: 'administration' } },
+  { path: '/tools', name: 'tools', component: ToolsView, meta: { title: 'Tools', menu: 'administration' } },
+  { path: '/rest-api', name: 'rest-api', component: RestApiView, meta: { title: 'REST API', menu: 'administration' } },
+  { path: '/reference-data', name: 'reference-data', component: ReferenceDataView, meta: { title: 'Countries, currencies, languages and time zones', menu: 'administration' } },
   { path: '/account', name: 'account', component: AccountView, meta: { title: 'My account', menu: 'account' } },
   { path: '/:path(.*)*', redirect: '/' },
 ]

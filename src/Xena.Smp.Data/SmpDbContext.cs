@@ -87,6 +87,12 @@ public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options, SmpTime
     /// <summary>Settings of users (<c>smp_secusersetting</c>).</summary>
     public DbSet<UserSettingRow> UserSettings => Set<UserSettingRow>();
 
+    /// <summary>The logins of the administration.</summary>
+    public DbSet<AdminSessionRow> AdminSessions => Set<AdminSessionRow>();
+
+    /// <summary>The log levels set while the servers run.</summary>
+    public DbSet<LogLevelRow> LogLevels => Set<LogLevelRow>();
+
     /// <summary>
     /// The ASP.NET Core Data Protection keys (<c>smp_data_protection_key</c>), shared by all nodes so that cookies and
     /// two-factor logins made by one node are valid on every other node.
@@ -428,6 +434,28 @@ public sealed class SmpDbContext(DbContextOptions<SmpDbContext> options, SmpTime
             e.Property(x => x.Value).HasColumnName("settingvalue");
             e.Property(x => x.LastModificationDateTime).HasColumnName("lastmoddt");
             e.Property(x => x.LastModificationUserId).HasColumnName("lastmoduserid").HasMaxLength(45);
+        });
+
+        builder.Entity<AdminSessionRow>(e =>
+        {
+            e.ToTable("smp_admin_session");
+            e.HasKey(x => x.Id).HasName("smp_admin_session_pkey");
+            e.Property(x => x.Id).HasColumnName("id").HasMaxLength(45);
+            e.Property(x => x.UserId).HasColumnName("userid").HasMaxLength(45);
+            e.Property(x => x.Stamp).HasColumnName("stamp").HasMaxLength(100);
+            e.Property(x => x.LoginDateTime).HasColumnName("login_dt");
+            e.Property(x => x.LastAccessDateTime).HasColumnName("lastaccess_dt");
+            e.Property(x => x.Address).HasColumnName("address").HasMaxLength(64);
+            e.Property(x => x.UserAgent).HasColumnName("useragent").HasMaxLength(255);
+            e.HasIndex(x => x.UserId).HasDatabaseName("ix_smp_admin_session_userid");
+        });
+
+        builder.Entity<LogLevelRow>(e =>
+        {
+            e.ToTable("smp_log_level");
+            e.HasKey(x => x.Category).HasName("smp_log_level_pkey");
+            e.Property(x => x.Category).HasColumnName("category").HasMaxLength(255);
+            e.Property(x => x.Level).HasColumnName("level").HasMaxLength(20);
         });
 
         builder.Entity<TomcatSessionRow>(e =>

@@ -54,6 +54,9 @@ public static class SmpDataServiceCollectionExtensions
         services.TryAddSingleton<UserDirectory>();
         services.TryAddSingleton<AuditTrailReader>();
         services.TryAddSingleton<SystemMessageManager>();
+        services.TryAddSingleton<AdminSessionManager>();
+        services.TryAddSingleton<LogLevelManager>();
+        services.TryAddSingleton<UserSettingsManager>();
         services.TryAddSingleton<SmpDatabaseInitializer>();
         return services;
     }

@@ -16,6 +16,8 @@ export const application = reactive<Application>({
   showExtensions: false,
   systemMessageMarkdown: true,
   isHrEDelivery: false,
+  showSessions: true,
+  networkTools: true,
 })
 
 export async function loadApplication(): Promise<void> {

@@ -64,5 +64,11 @@ async function save() {
         <label class="check"><input v-bind="field" v-model="model.directoryIntegrationRequired" type="checkbox" /> Warn when the Directory is not used</label>
       </FieldRow>
     </section>
+    <section class="card">
+      <h2>Pages</h2>
+      <FieldRow v-slot="{ field }" label="Help" name="extendedHelpEnabled">
+        <label class="check"><input v-bind="field" v-model="model.extendedHelpEnabled" type="checkbox" /> Open the help of the pages for users who have not opened or closed it yet</label>
+      </FieldRow>
+    </section>
   </FormPage>
 </template>

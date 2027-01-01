@@ -25,7 +25,7 @@ useExtra(async () => (options.value = await loadFormOptions()))
         <thead><tr><th>Participant ID</th><th>Business card</th><th>Owner</th><th>Endpoints</th><th>Further data</th></tr></thead>
         <tbody>
           <tr v-for="g in items" :key="g.participant.id">
-            <td data-label="Participant ID"><RouterLink :to="serviceGroupLink(g.participant.id)">{{ g.participant.id }}</RouterLink><DnsResult class="line" :check="results.get(g.participant.id)" /></td>
+            <td data-label="Participant ID"><RouterLink :to="serviceGroupLink(g.participant.id)">{{ g.participant.id }}</RouterLink><DnsResult class="line" changeable :check="results.get(g.participant.id)" /></td>
             <td data-label="Business card">
               <RouterLink v-if="g.businessCardName !== null" :to="businessCardLink(g.participant.id)">{{ g.businessCardName || 'without a name' }}</RouterLink>
               <template v-else>–</template>
