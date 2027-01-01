@@ -3,6 +3,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL
 // was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -27,13 +28,14 @@ public sealed partial class SmpManagementApiMiddleware(
     SmpBulkChangeApi bulkChanges,
     SmpExchangeApi exchange,
     SmpMigrationApi migrations,
+    SmpRemoteQueryApi remote,
     IOptions<SmpServerOptions> options,
     ILogger<SmpManagementApiMiddleware> logger)
 {
     /// <summary>The first segments of the management paths: never a service group.</summary>
     private static readonly IReadOnlySet<string> ManagementSegments = new HashSet<string>(StringComparer.Ordinal)
     {
-        "list", "servicegroupids", "businesscard", "endpoints", "accesspoint", "exchange", "migration",
+        "list", "servicegroupids", "businesscard", "endpoints", "accesspoint", "exchange", "migration", "smpquery", "businesscardquery",
     };
 
     private readonly SmpServerOptions _options = options.Value;
@@ -66,7 +68,7 @@ public sealed partial class SmpManagementApiMiddleware(
             
             // the path of an inbound migration has the migration key, which may still be valid
             var path = segments![0] == "migration" ? route.Template : SmpPublicApiMiddleware.LogEscape(context.Request.Path.Value);
-            LogFailed(context.Request.Method, path, status, SmpPublicApiMiddleware.LogEscape(ex.Message));
+            LogFailed(context.Request.Method, path, status, SmpPublicApiMiddleware.LogEscape(ex.Message), _options.Rest.LogExceptions ? ex : null);
             if (context.Response.HasStarted)
             {
                 throw;
@@ -113,6 +115,14 @@ public sealed partial class SmpManagementApiMiddleware(
                     await serviceGroups.PushBusinessCardAsync(s[1], u, c.RequestAborted);
                     SmpRestIo.WriteStatus(c, StatusCodes.Status200OK);
                 });
+            case "smpquery" when get && s.Count == 2:
+                return Remote("getRemoteDocTypes", "/smpquery/{ServiceGroupId}", c => remote.GetDocumentTypesAsync(
+                    s[1], SmpRestIo.GetBoolParameter(c, "businessCard", false), SmpRestIo.GetBoolParameter(c, "xmlSchemaValidation", true), c.RequestAborted));
+            case "smpquery" when get && s.Count == 3:
+                return Remote("getRemoteServiceInformation", "/smpquery/{ServiceGroupId}/{DocumentTypeId}", c => remote.GetServiceMetadataAsync(
+                    s[1], s[2], SmpRestIo.GetBoolParameter(c, "xmlSchemaValidation", true), SmpRestIo.GetBoolParameter(c, "verifySignature", true), c.RequestAborted));
+            case "businesscardquery" when get && s.Count == 2:
+                return Remote("getRemoteBusinessCard", "/businesscardquery/{ServiceGroupId}", c => remote.GetBusinessCardAsync(s[1], c.RequestAborted));
             case "migration" when MatchMigration(get, put, s) is { } migrationRoute:
                 return migrationRoute;
             case "endpoints" when post && s.Count == 3 && SmpBulkChangeApi.Kinds.Contains(s[1]) && s[2] == "bulk-change":
@@ -308,11 +318,17 @@ public sealed partial class SmpManagementApiMiddleware(
             await handler(c, user);
         });
 
+    private static Route Remote(string name, string template, Func<HttpContext, Task<JsonObject>> handler) => new(name, template, false, true, async c =>
+    {
+        var json = await handler(c);
+        await SmpRestIo.WriteJsonAsync(c, json, cacheControl: "public, max-age=3600");
+    });
+
     private Route Public(string name, string template, Func<HttpContext, SmpApiUser?, Task> handler)
         => new(name, template, false, true, async c => await handler(c, await authenticator.TryAuthenticateAsync(c)));
 
     [LoggerMessage(Level = LogLevel.Information, Message = "[REST API] {Method} {Path} answered {Status}: {Reason}")]
-    private partial void LogFailed(string method, string path, int status, string reason);
+    private partial void LogFailed(string method, string path, int status, string reason, Exception? exception);
 
     private sealed record Route(string Name, string Template, bool IsWrite, bool IsPublic, Func<HttpContext, Task> Handler);
 }

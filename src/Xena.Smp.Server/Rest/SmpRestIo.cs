@@ -129,18 +129,23 @@ public static class SmpRestIo
         => WriteBytesAsync(context, Encoding.UTF8.GetBytes(text), "text/plain; charset=UTF-8", status);
 
     /// <summary>Answers with JSON.</summary>
-    public static Task WriteJsonAsync(HttpContext context, JsonNode json, int status = StatusCodes.Status200OK)
+    public static Task WriteJsonAsync(HttpContext context, JsonNode json, int status = StatusCodes.Status200OK, string? cacheControl = null)
     {
         ArgumentNullException.ThrowIfNull(json);
-        return WriteBytesAsync(context, Encoding.UTF8.GetBytes(json.ToJsonString(new JsonSerializerOptions { WriteIndented = true })), JsonContentType, status);
+        return WriteBytesAsync(context, Encoding.UTF8.GetBytes(json.ToJsonString(new JsonSerializerOptions { WriteIndented = true })), JsonContentType, status, cacheControl);
     }
 
     /// <summary>Answers with bytes of a content type.</summary>
-    public static async Task WriteBytesAsync(HttpContext context, byte[] bytes, string contentType, int status = StatusCodes.Status200OK)
+    public static async Task WriteBytesAsync(HttpContext context, byte[] bytes, string contentType, int status = StatusCodes.Status200OK, string? cacheControl = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(bytes);
         WriteStatus(context, status);
+        if (cacheControl is not null)
+        {
+            context.Response.Headers.CacheControl = cacheControl;
+        }
+
         context.Response.ContentType = contentType;
         context.Response.ContentLength = bytes.Length;
         await context.Response.Body.WriteAsync(bytes, context.RequestAborted);

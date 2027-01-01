@@ -101,7 +101,7 @@ public sealed partial class SmpLoginService(
         }
 
         var roleIds = await CheckAllowedAsync(user);
-        if (await users.GetTwoFactorEnabledAsync(user))
+        if (options.Value.Administration.TwoFactorEnabled && await users.GetTwoFactorEnabledAsync(user))
         {
             // failed logins stay counted until the code is right too: else who knows the password could try codes for ever
             await context.SignOutAsync(IdentityConstants.ApplicationScheme);

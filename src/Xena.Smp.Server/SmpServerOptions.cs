@@ -104,6 +104,15 @@ public sealed class SmpServerOptions
     /// <summary>Whether <c>/smp-status/</c> tells the configuration (<c>smp.status.enabled</c>).</summary>
     public bool StatusEnabled { get; set; }
 
+    /// <summary>Whether <c>/smp-status/</c> tells the validity of the signing certificate (<c>smp.status.show.certificate.dates</c>).</summary>
+    public bool StatusShowCertificateDates { get; set; } = true;
+
+    /// <summary>The extension of the Croatian eDelivery.</summary>
+    public SmpHrEDeliveryOptions HrEDelivery { get; set; } = new();
+
+    /// <summary>The name, the logo, the public page and the imprint.</summary>
+    public SmpAppearanceOptions Appearance { get; set; } = new();
+
     /// <summary>How long the checks of <c>/smp-ready</c> may take (<c>smp.ready.timeout</c>); zero = no limit.</summary>
     public TimeSpan ReadyTimeout { get; set; } = TimeSpan.FromSeconds(2);
 
@@ -149,7 +158,62 @@ public sealed class SmpServerOptions
     public SmpTimeZone GetTimeZone() => SmpTimeZone.Of(TimeZone);
 
     /// <summary>The XML options.</summary>
-    public SmpXmlOptions GetXmlOptions() => new() { Bdxr2CertificateMimeCode = Bdxr2CertificateMimeCode, Bdxr2CertificateTypeCode = Bdxr2CertificateTypeCode, TimeZone = GetTimeZone() };
+    public SmpXmlOptions GetXmlOptions() => new() { Bdxr2CertificateMimeCode = Bdxr2CertificateMimeCode, Bdxr2CertificateTypeCode = Bdxr2CertificateTypeCode, TimeZone = GetTimeZone(), HrAccessPointOib = HrEDelivery.Enabled ? HrEDelivery.AccessPointOib : null };
+}
+
+/// <summary>
+/// The extension of the Croatian eDelivery: the OASIS BDXR SMP 1 service metadata tells the OIB numbers of the
+/// participant (its custom property <c>hr.oib</c>, or the value of its identifier <c>9934:…</c>) and of the Access Point.
+/// </summary>
+public sealed class SmpHrEDeliveryOptions
+{
+    /// <summary>Whether it is used (<c>smp.hredelivery.extension</c>).</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>The OIB number of the Access Point, 11 digits (<c>smp.hredelivery.accesspointoib</c>).</summary>
+    public string? AccessPointOib { get; set; }
+}
+
+/// <summary>How the SMP shows itself to people.</summary>
+public sealed class SmpAppearanceOptions
+{
+    /// <summary>The name of the application on all pages and in the status.</summary>
+    public string ApplicationName { get; set; } = "Xena.Smp";
+
+    /// <summary>Whether all pages say that this is a test system (<c>webapp.testversion</c>).</summary>
+    public bool TestVersion { get; set; }
+
+    /// <summary>The name of the Peppol Directory (<c>webapp.directory.name</c>).</summary>
+    public string DirectoryName { get; set; } = "Peppol Directory";
+
+    /// <summary>The path of an image file to show as the logo (<c>webapp.logo.internalurl</c>, <c>webapp.logo.inline</c>).</summary>
+    public string? LogoPath { get; set; }
+
+    /// <summary>The https URL of an image to show as the logo, when there is no <see cref="LogoPath"/> (<c>webapp.logo.externalurl</c>).</summary>
+    public string? LogoUrl { get; set; }
+
+    /// <summary>Whether the public page tells the name and version of the application (<c>webapp.public.showappname</c>).</summary>
+    public bool ShowApplicationName { get; set; } = true;
+
+    /// <summary>Whether the public page links to the source code (<c>webapp.public.showsource</c>).</summary>
+    public bool ShowSource { get; set; } = true;
+
+    /// <summary>Whether the public page tells the authors (<c>webapp.public.showauthor</c>).</summary>
+    public bool ShowAuthor { get; set; } = true;
+
+    /// <summary>The text of the imprint at the end of all pages; empty = none (<c>webapp.imprint.text</c>).</summary>
+    public string? ImprintText { get; set; }
+
+    /// <summary>The http or https URL or <c>mailto:</c> address it leads to (<c>webapp.imprint.href</c>).</summary>
+    public string? ImprintUrl { get; set; }
+
+    /// <summary>Whether it opens in a new tab (<c>webapp.imprint.target</c>).</summary>
+    public bool ImprintInNewTab { get; set; }
+
+    /// <summary>Whether the addresses can be used.</summary>
+    public bool IsValid => !string.IsNullOrWhiteSpace(ApplicationName) && !string.IsNullOrWhiteSpace(DirectoryName)
+        && (string.IsNullOrWhiteSpace(LogoUrl) || (Uri.TryCreate(LogoUrl, UriKind.Absolute, out var logo) && logo.Scheme == Uri.UriSchemeHttps))
+        && (string.IsNullOrWhiteSpace(ImprintUrl) || (Uri.TryCreate(ImprintUrl, UriKind.Absolute, out var imprint) && imprint.Scheme is "http" or "https" or "mailto"));
 }
 
 /// <summary>
@@ -285,6 +349,24 @@ public sealed class SmpRestOptions
 
     /// <summary>Whether a DELETE of something that does not exist answers 204 instead of 404 (<c>smp.rest.delete.notfound.ok</c>).</summary>
     public bool DeleteNotFoundOk { get; set; }
+
+    /// <summary>Whether the log has the whole exception of a request that failed, with its stack trace (<c>smp.rest.log.exceptions</c>).</summary>
+    public bool LogExceptions { get; set; }
+
+    /// <summary>
+    /// Whether everybody may ask this SMP to look up participants of other SMPs: <c>/smpquery/…</c> and
+    /// <c>/businesscardquery/…</c> (<c>smp.rest.remote.queryapi.disabled</c> is its opposite).
+    /// </summary>
+    public bool RemoteQueryEnabled { get; set; }
+
+    /// <summary>How long one call of another SMP may take.</summary>
+    public TimeSpan RemoteQueryTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Whether the other SMPs may have addresses of private networks. Off, nobody can use the lookup to reach the
+    /// servers beside this one.
+    /// </summary>
+    public bool RemoteQueryPrivateNetworks { get; set; }
 
     /// <summary>The largest body of a write request, in bytes.</summary>
     public long MaxRequestBodySize { get; set; } = 10 * 1024 * 1024;
@@ -438,4 +520,38 @@ public sealed class SmpAdministrationOptions
 
     /// <summary>The name of this SMP in authenticator apps (<c>smp.totp.issuer</c> of phoss-SMP).</summary>
     public string TwoFactorIssuer { get; set; } = "Xena.Smp";
+
+    /// <summary>
+    /// Whether the two-factor login can be used (<c>smp.totp.enabled</c>). Off, no login asks for a code, not even of
+    /// users who have set it up.
+    /// </summary>
+    public bool TwoFactorEnabled { get; set; } = true;
+
+    /// <summary>Whether the list of the service groups shows their extensions (<c>webapp.servicegroups.extensions.show</c>).</summary>
+    public bool ShowExtensions { get; set; }
+
+    /// <summary>Whether the system message may have Markdown: paragraphs, lists, links and emphasis (<c>webapp.systemmsg.usemarkdown</c>).</summary>
+    public bool SystemMessageMarkdown { get; set; } = true;
+
+    /// <summary>Whether administrators see the logins and may end them (<c>webapp.page.admin.monitoring.sessions.disabled</c> is its opposite).</summary>
+    public bool ShowSessions { get; set; } = true;
+
+    /// <summary>Whether administrators see the environment variables of the server (<c>webapp.page.admin.sysinfo.envvars.disabled</c> is its opposite).</summary>
+    public bool ShowEnvironmentVariables { get; set; } = true;
+
+    /// <summary>The Content Security Policy of the pages.</summary>
+    public SmpContentSecurityOptions ContentSecurity { get; set; } = new();
+}
+
+/// <summary>The Content Security Policy of the pages.</summary>
+public sealed class SmpContentSecurityOptions
+{
+    /// <summary>Whether the pages have one (<c>csp.enabled</c>).</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Whether browsers only report what it forbids (<c>csp.reporting.only</c>).</summary>
+    public bool ReportOnly { get; set; }
+
+    /// <summary>Whether browsers report to <c>/smp-cspreporting</c>, which writes the reports to the log (<c>csp.reporting.enabled</c>).</summary>
+    public bool ReportingEnabled { get; set; }
 }

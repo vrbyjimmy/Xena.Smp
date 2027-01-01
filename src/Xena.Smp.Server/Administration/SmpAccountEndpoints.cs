@@ -54,6 +54,11 @@ internal static class SmpAccountEndpoints
         // a new secret takes the place of the old one at once, as phoss-SMP: until it is confirmed there is no two-factor login
         account.MapPost("/two-factor", async (ConfirmPasswordRequest request, HttpContext context, SmpLoginService logins, UserManager<SmpUser> users, IOptions<SmpServerOptions> options) =>
         {
+            if (!options.Value.Administration.TwoFactorEnabled)
+            {
+                throw new SmpAdminException(StatusCodes.Status409Conflict, "TwoFactorNotUsed", "The two-factor login is switched off in the configuration (Smp:Administration:TwoFactorEnabled)");
+            }
+
             var user = await logins.ConfirmPasswordAsync(context, request.CurrentPassword);
             SmpAdminException.ThrowIfFailed(await users.ResetAuthenticatorKeyAsync(user));
             await logins.RenewAsync(context, user);

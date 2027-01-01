@@ -3,6 +3,7 @@
 
 using System.Net;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
@@ -17,11 +18,25 @@ public sealed class SmpOutboundHttp : IDisposable
 {
     private const long MaxResponseSize = 256L * 1024 * 1024;
 
+    private const long MaxRemoteResponseSize = 16L * 1024 * 1024;
+
+    private static readonly IPNetwork[] SpecialNetworks =
+    [
+        .. new[]
+        {
+            "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15",
+            "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/3",
+
+            // all of IPv6 but 2000::/3, and in it the ranges that hold IPv4 addresses, and the documentation
+            "::/3", "4000::/2", "8000::/1", "2001::/32", "2001:db8::/32", "2002::/16",
+        }.Select(IPNetwork.Parse),
+    ];
+
     private readonly SmpSigningKey _signingKey;
     private readonly SmpCertificateStores? _stores;
     private readonly SmpServerOptions _options = new();
 
-    // the SML, and the Directory
+    // the SML, the Directory, and other SMPs
     private volatile HttpClient[] _clients;
 
     /// <summary>Uses the certificate of the SMP.</summary>
@@ -49,7 +64,7 @@ public sealed class SmpOutboundHttp : IDisposable
         ArgumentNullException.ThrowIfNull(signingKey);
         _signingKey = signingKey;
         var client = CreateClient(handler);
-        _clients = [client, client];
+        _clients = [client, client, client];
     }
 
     /// <summary>The handler with the certificate of the SMP. The proxy is that of the system (<c>HTTPS_PROXY</c>, <c>NO_PROXY</c>).</summary>
@@ -115,7 +130,72 @@ public sealed class SmpOutboundHttp : IDisposable
         [
             CreateClient(CreateHandler(own, _stores.Truststore.Certificates, proxy, _options.Sml.ConnectTimeout)),
             CreateClient(CreateHandler(directory, _stores.DirectoryTruststore.Path is null ? _stores.Truststore.Certificates : _stores.DirectoryTruststore.Certificates, proxy, _options.Directory.ConnectTimeout)),
+            CreateRemoteClient(proxy),
         ];
+    }
+
+    /// <summary>
+    /// For other SMPs, which have public certificates like any web site. Their addresses come from the DNS and from
+    /// their answers: without the option only public ones are called.
+    /// </summary>
+    private HttpClient CreateRemoteClient(IWebProxy? proxy)
+    {
+        var handler = CreateHandler(null, [], proxy, TimeSpan.FromSeconds(15));
+        if (_options.HrEDelivery.Enabled)
+        {
+            // as phoss-SMP: the certificates of the Croatian SMPs do not have the names of the hosts
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, errors) => (errors & ~SslPolicyErrors.RemoteCertificateNameMismatch) == SslPolicyErrors.None;
+        }
+
+        if (!_options.Rest.RemoteQueryPrivateNetworks)
+        {
+            handler.ConnectCallback = ConnectToPublicAddressAsync;
+        }
+
+        return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = MaxRemoteResponseSize };
+    }
+
+    private static async ValueTask<Stream> ConnectToPublicAddressAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    {
+        var target = context.DnsEndPoint;
+        var addresses = await Dns.GetHostAddressesAsync(target.Host, cancellationToken);
+
+        // the host of a proxy is configured, not found
+        var isProxy = context.InitialRequestMessage.RequestUri is { } url && !string.Equals(url.IdnHost.Trim('[', ']'), target.Host.Trim('[', ']'), StringComparison.OrdinalIgnoreCase);
+        var allowed = isProxy ? addresses : [.. addresses.Where(IsPublic)];
+        if (allowed.Length == 0)
+        {
+            throw new HttpRequestException($"'{target.Host}' has no public address (Smp:Rest:RemoteQueryPrivateNetworks)");
+        }
+
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(allowed, target.Port, cancellationToken);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Whether an address is one of the internet: not of this machine, a private network or a special range.</summary>
+    public static bool IsPublic(IPAddress address)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        var ip = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+        return !SpecialNetworks.Any(n => n.Contains(ip));
+    }
+
+    /// <summary>Reads an address of another SMP.</summary>
+    /// <exception cref="HttpRequestException">The server can not be reached.</exception>
+    /// <exception cref="TimeoutException">It took too long.</exception>
+    public async Task<(int Status, byte[] Body)> GetRemoteAsync(Uri url, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        return await SendAsync(_clients[2], request, _options.Rest.RemoteQueryTimeout, cancellationToken);
     }
 
     private string? GetError(bool isDirectory)
@@ -139,6 +219,11 @@ public sealed class SmpOutboundHttp : IDisposable
             throw new HttpRequestException(error);
         }
 
+        return await SendAsync(_clients[isDirectory ? 1 : 0], request, timeout, cancellationToken);
+    }
+
+    private static async Task<(int Status, byte[] Body)> SendAsync(HttpClient client, HttpRequestMessage request, TimeSpan timeout, CancellationToken cancellationToken)
+    {
         using var limited = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         if (timeout > TimeSpan.Zero)
         {
@@ -147,7 +232,7 @@ public sealed class SmpOutboundHttp : IDisposable
 
         try
         {
-            using var response = await _clients[isDirectory ? 1 : 0].SendAsync(request, limited.Token);
+            using var response = await client.SendAsync(request, limited.Token);
             return ((int)response.StatusCode, await response.Content.ReadAsByteArrayAsync(limited.Token));
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
