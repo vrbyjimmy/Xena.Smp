@@ -43,7 +43,7 @@ internal static class SmpAccountEndpoints
         account.MapPut("/password", async (ChangePasswordRequest request, HttpContext context, SmpLoginService logins, UserManager<SmpUser> users) =>
         {
             var user = await logins.ConfirmPasswordAsync(context, request.CurrentPassword);
-            SmpAdminException.ThrowIfFailed(await users.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword));
+            SmpAdminException.ThrowIfFailed(await users.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword), "newPassword");
             await logins.RenewAsync(context, user);
             return TypedResults.NoContent();
         }).LimitAttempts();

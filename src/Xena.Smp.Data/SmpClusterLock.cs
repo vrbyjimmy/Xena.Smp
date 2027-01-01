@@ -104,6 +104,22 @@ public sealed class SmpClusterLock : IAsyncDisposable
             : await db.Database.SqlQuery<bool>($"""SELECT pg_try_advisory_xact_lock({key}) AS "Value" """).SingleAsync(cancellationToken);
     }
 
+    /// <summary>Which of the locks a node of the cluster holds now.</summary>
+    public static async Task<IReadOnlySet<long>> GetHeldAsync(IDbContextFactory<SmpDbContext> contextFactory, IReadOnlyCollection<long> keys, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(contextFactory);
+        ArgumentNullException.ThrowIfNull(keys);
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // the view shows a key of 64 bits in two halves
+        var held = await db.Database.SqlQuery<long>(
+            $"""
+             SELECT (classid::bigint << 32) | objid::bigint AS "Value" FROM pg_locks
+             WHERE locktype = 'advisory' AND objsubid = 1 AND granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+             """).ToListAsync(cancellationToken);
+        return held.Intersect(keys).ToHashSet();
+    }
+
     /// <summary>Waits for the lock.</summary>
     public static async Task<SmpClusterLock> AcquireAsync(IDbContextFactory<SmpDbContext> contextFactory, long key, CancellationToken cancellationToken = default)
     {

@@ -19,6 +19,17 @@ using Xena.Smp.Sml;
 
 namespace Xena.Smp.Server.Rest;
 
+/// <summary>What was done after the SML has assigned a participant to this SMP.</summary>
+/// <param name="ServiceGroupCreated">Whether its service group was created.</param>
+/// <param name="ServiceGroupReady">Whether there is a service group: created now, or there before.</param>
+/// <param name="MigrationCreated">Whether the migration was recorded.</param>
+/// <param name="OutboundMigrationFinalized">Whether the migration away from this SMP was ended; <c>null</c> when there was none.</param>
+public sealed record SmpInboundMigrationResult(bool ServiceGroupCreated, bool ServiceGroupReady, bool MigrationCreated, bool? OutboundMigrationFinalized)
+{
+    /// <summary>Whether all was done.</summary>
+    public bool Success => ServiceGroupReady && MigrationCreated && OutboundMigrationFinalized != false;
+}
+
 /// <summary>
 /// The migration of participants between SMPs (<c>/migration/outbound/…</c> and <c>/migration/inbound…</c> of
 /// phoss-SMP). The SMP that gives a participant away gets a migration key from the SML, hands it over, and removes the
@@ -79,19 +90,31 @@ public sealed partial class SmpMigrationApi(
     /// </summary>
     public async Task<XDocument> StartOutboundAsync(string pathServiceGroupId, bool renew, SmpApiUser user, CancellationToken cancellationToken)
     {
+        var participantId = serviceGroupApi.ParseServiceGroupId(pathServiceGroupId);
+        return new XDocument(new XElement(
+            "migrationOutboundResponse",
+            new XAttribute("success", "true"),
+            new XElement(ElementParticipantId, participantId.UriEncoded),
+            new XElement(ElementMigrationKey, await StartOutboundAsync(participantId, renew, user, cancellationToken))));
+    }
+
+    /// <summary>Starts to give a participant away and returns the migration key.</summary>
+    /// <inheritdoc cref="StartOutboundAsync(string, bool, SmpApiUser, CancellationToken)"/>
+    public async Task<string> StartOutboundAsync(ParticipantIdentifier participantId, bool renew, SmpApiUser user, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(participantId);
         using var slot = await connector.EnterAsync(cancellationToken);
         var sml = await connector.ConnectAsync(MigratePurpose, cancellationToken);
-        var participantId = serviceGroupApi.ParseServiceGroupId(pathServiceGroupId);
         await using var clusterLock = await LockAsync(participantId, cancellationToken);
         if (!await VerifyOwnerOrAdministratorAsync(participantId, user, cancellationToken))
         {
-            throw new SmpBadRequestException($"The Service Group '{pathServiceGroupId}' does not exist");
+            throw new SmpBadRequestException($"The Service Group '{participantId.UriEncoded}' does not exist");
         }
 
         if (!renew && await migrations.ContainsOutboundInProgressAsync(participantId, cancellationToken))
         {
             throw new SmpBadRequestException(
-                $"The outbound Participant Migration of the Service Group '{pathServiceGroupId}' is already in progress. Use the query parameter '{ParamRenew}=true' to create a new migration key and invalidate the existing one.");
+                $"The outbound Participant Migration of the Service Group '{participantId.UriEncoded}' is already in progress. Use the query parameter '{ParamRenew}=true' to create a new migration key and invalidate the existing one.");
         }
 
         // from here on nothing may be cancelled: the SML and the database have to agree
@@ -103,27 +126,27 @@ public sealed partial class SmpMigrationApi(
         }
         catch (SmlException ex)
         {
-            throw new SmpSmlException($"Failed to call prepareToMigrate on SML for Service Group '{pathServiceGroupId}' - {ex.Message}", ex);
+            throw new SmpSmlException($"Failed to call prepareToMigrate on SML for Service Group '{participantId.UriEncoded}' - {ex.Message}", ex);
         }
 
         await migrations.ReplaceOutboundAsync(participantId, key, CancellationToken.None);
         LogDone("Started the outbound", participantId.UriEncoded);
-        return new XDocument(new XElement(
-            "migrationOutboundResponse",
-            new XAttribute("success", "true"),
-            new XElement(ElementParticipantId, participantId.UriEncoded),
-            new XElement(ElementMigrationKey, key)));
+        return key;
     }
 
     /// <summary>Takes a migration in progress back (<c>PUT /migration/outbound/cancel/{sg}</c>), in the SML too.</summary>
-    public async Task CancelOutboundAsync(string pathServiceGroupId, SmpApiUser user, CancellationToken cancellationToken)
+    public Task CancelOutboundAsync(string pathServiceGroupId, SmpApiUser user, CancellationToken cancellationToken)
+        => CancelOutboundAsync(serviceGroupApi.ParseServiceGroupId(pathServiceGroupId), user, cancellationToken);
+
+    /// <inheritdoc cref="CancelOutboundAsync(string, SmpApiUser, CancellationToken)"/>
+    public async Task CancelOutboundAsync(ParticipantIdentifier participantId, SmpApiUser user, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(participantId);
         using var slot = await connector.EnterAsync(cancellationToken);
         var sml = await connector.ConnectAsync("no participant migration can be cancelled", cancellationToken);
-        var participantId = serviceGroupApi.ParseServiceGroupId(pathServiceGroupId);
         await using var clusterLock = await LockAsync(participantId, cancellationToken);
         await VerifyOwnerOrAdministratorAsync(participantId, user, cancellationToken);
-        var migration = await GetInProgressAsync(participantId, pathServiceGroupId, cancellationToken);
+        var migration = await GetInProgressAsync(participantId, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
@@ -132,13 +155,13 @@ public sealed partial class SmpMigrationApi(
         catch (SmlException ex) when (ex.IsCancelMigrationUnsupported)
         {
             throw new SmpSmlException(
-                $"Failed to call cancelMigration on SML for Service Group '{pathServiceGroupId}'. The SML does not support cancelling a prepared participant migration. This requires DomiSML 5.1 or later."
-                + $" The Participant Migration stays in progress. To invalidate the migration key handed over to the target SMP, call 'PUT /migration/outbound/start/{pathServiceGroupId}?{ParamRenew}=true' instead.",
+                $"Failed to call cancelMigration on SML for Service Group '{participantId.UriEncoded}'. The SML does not support cancelling a prepared participant migration. This requires DomiSML 5.1 or later."
+                + $" The Participant Migration stays in progress. To invalidate the migration key handed over to the target SMP, call 'PUT /migration/outbound/start/{participantId.UriEncoded}?{ParamRenew}=true' instead.",
                 ex);
         }
         catch (SmlException ex)
         {
-            throw new SmpSmlException($"Failed to call cancelMigration on SML for Service Group '{pathServiceGroupId}' - {ex.Message}", ex);
+            throw new SmpSmlException($"Failed to call cancelMigration on SML for Service Group '{participantId.UriEncoded}' - {ex.Message}", ex);
         }
 
         await migrations.SetStateAsync(migration.Id, ParticipantMigrationState.Cancelled, CancellationToken.None);
@@ -149,14 +172,18 @@ public sealed partial class SmpMigrationApi(
     /// Ends a migration after the other SMP has taken the participant (<c>PUT /migration/outbound/finalize/{sg}</c>): the
     /// service group is deleted here, but not in the SML, where it is the other SMP's.
     /// </summary>
-    public async Task FinalizeOutboundAsync(string pathServiceGroupId, SmpApiUser user, CancellationToken cancellationToken)
+    public Task FinalizeOutboundAsync(string pathServiceGroupId, SmpApiUser user, CancellationToken cancellationToken)
+        => FinalizeOutboundAsync(serviceGroupApi.ParseServiceGroupId(pathServiceGroupId), user, cancellationToken);
+
+    /// <inheritdoc cref="FinalizeOutboundAsync(string, SmpApiUser, CancellationToken)"/>
+    public async Task FinalizeOutboundAsync(ParticipantIdentifier participantId, SmpApiUser user, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(participantId);
         ArgumentNullException.ThrowIfNull(user);
-        var participantId = serviceGroupApi.ParseServiceGroupId(pathServiceGroupId);
         using var slot = await connector.EnterAsync(cancellationToken);
         await using var clusterLock = await LockAsync(participantId, cancellationToken);
         await VerifyOwnerOrAdministratorAsync(participantId, user, cancellationToken);
-        await GetInProgressAsync(participantId, pathServiceGroupId, cancellationToken);
+        await GetInProgressAsync(participantId, cancellationToken);
         using var ownerGuard = user.IsAdministrator ? null : SmpOwnerGuard.Require(user.Id);
 
         // the record of the migration goes with the service group, in one transaction
@@ -184,10 +211,23 @@ public sealed partial class SmpMigrationApi(
     /// </summary>
     public async Task<XDocument> MigrateInboundAsync(string serviceGroupId, string migrationKey, SmpApiUser user, CancellationToken cancellationToken)
     {
+        var result = await MigrateInboundAsync(serviceGroupApi.ParseServiceGroupId(serviceGroupId), migrationKey, user, cancellationToken);
+        return new XDocument(new XElement(
+            "migrationInboundResponse",
+            new XAttribute("success", result.Success),
+            new XAttribute("serviceGroupCreated", result.ServiceGroupCreated),
+            new XAttribute("migrationCreated", result.MigrationCreated),
+            result.OutboundMigrationFinalized is { } finalized ? new XAttribute("outboundMigrationFinalized", finalized) : null));
+    }
+
+    /// <summary>Takes a participant over and returns which steps were done.</summary>
+    /// <inheritdoc cref="MigrateInboundAsync(string, string, SmpApiUser, CancellationToken)"/>
+    public async Task<SmpInboundMigrationResult> MigrateInboundAsync(ParticipantIdentifier participantId, string migrationKey, SmpApiUser user, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(participantId);
         ArgumentNullException.ThrowIfNull(user);
         using var slot = await connector.EnterAsync(cancellationToken);
         var sml = await connector.ConnectAsync(MigratePurpose, cancellationToken);
-        var participantId = serviceGroupApi.ParseServiceGroupId(serviceGroupId);
         await using var clusterLock = await LockAsync(participantId, cancellationToken);
 
         // a participant can also be migrated from this SMP to this SMP: the service group stays, the outbound migration ends
@@ -195,7 +235,7 @@ public sealed partial class SmpMigrationApi(
         if (await serviceGroups.ContainsAsync(participantId, cancellationToken))
         {
             outbound = await migrations.GetOutboundInProgressAsync(participantId, cancellationToken)
-                ?? throw new SmpBadRequestException($"The Service Group '{serviceGroupId}' already exists.");
+                ?? throw new SmpBadRequestException($"The Service Group '{participantId.UriEncoded}' already exists.");
             await VerifyOwnerOrAdministratorAsync(participantId, user, cancellationToken);
         }
 
@@ -221,12 +261,7 @@ public sealed partial class SmpMigrationApi(
         var outboundFinalized = outbound is null
             || await TryAsync("finalize the outbound migration", participantId, () => migrations.SetStateAsync(outbound.Id, ParticipantMigrationState.Migrated, CancellationToken.None));
         LogDone("Performed the inbound", participantId.UriEncoded);
-        return new XDocument(new XElement(
-            "migrationInboundResponse",
-            new XAttribute("success", serviceGroupReady && migrationCreated && outboundFinalized),
-            new XAttribute("serviceGroupCreated", serviceGroupReady && outbound is null),
-            new XAttribute("migrationCreated", migrationCreated),
-            outbound is null ? null : new XAttribute("outboundMigrationFinalized", outboundFinalized)));
+        return new SmpInboundMigrationResult(serviceGroupReady && outbound is null, serviceGroupReady, migrationCreated, outbound is null ? null : outboundFinalized);
     }
 
     private async Task<bool> TryAsync(string step, ParticipantIdentifier participantId, Func<Task> work)
@@ -257,9 +292,9 @@ public sealed partial class SmpMigrationApi(
             : throw new SmpUnauthorizedException($"User '{user.UserName}' does not own '{serviceGroup.Id}'");
     }
 
-    private async Task<SmpParticipantMigration> GetInProgressAsync(ParticipantIdentifier participantId, string serviceGroupId, CancellationToken cancellationToken)
+    private async Task<SmpParticipantMigration> GetInProgressAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken)
         => await migrations.GetOutboundInProgressAsync(participantId, cancellationToken)
-            ?? throw new SmpBadRequestException($"Failed to resolve outbound Participant Migration for Service Group ID '{serviceGroupId}'");
+            ?? throw new SmpBadRequestException($"Failed to resolve outbound Participant Migration for Service Group ID '{participantId.UriEncoded}'");
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Done} migration of the participant '{Participant}'")]
     private partial void LogDone(string done, string participant);

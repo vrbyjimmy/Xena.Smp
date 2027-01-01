@@ -2,7 +2,7 @@ import { computed, inject, onBeforeUnmount, onMounted, provide, reactive, ref, w
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { ApiError, type ApiErrorItem } from './api'
 import { session } from './session'
-import { ask, messageOf } from './ui'
+import { ask, attempt, messageOf } from './ui'
 
 export interface FormErrors {
   items: ApiErrorItem[]
@@ -84,6 +84,16 @@ export function reloadAfterLogin(hasFailed: () => boolean, load: () => unknown):
       void load()
     }
   })
+}
+
+/** Loads what a page needs beside its records, again after a login when it failed. */
+export function useExtra(load: () => Promise<unknown>): void {
+  let hasFailed = false
+  const run = async () => {
+    hasFailed = !(await attempt(load))
+  }
+  onMounted(run)
+  reloadAfterLogin(() => hasFailed, run)
 }
 
 /** Asks before the page with changes is left. */

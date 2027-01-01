@@ -6,7 +6,7 @@
 
 An SMP tells the senders of an eDelivery network where a participant receives documents: which document types and processes it supports, the URL of its access point and the certificate to encrypt for.
 
-> **The port is in progress.** The storage, the public and the writing REST API, import and export, the multi-node cache, the SML, the Peppol Directory and the logins of the administration are done. The web application of the administration is not there yet, see [Status](#status). Do not run it as an SMP yet.
+> **The port is in progress.** The storage, the public and the writing REST API, import and export, the multi-node cache, the SML, the Peppol Directory and the administration with its web application are done. Taking over a phoss-SMP database and a Docker image are not there yet, see [Status](#status). Do not run it as an SMP yet.
 
 ---
 
@@ -16,7 +16,7 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 *   **Access Points as records of their own.** An endpoint can reference an Access Point instead of keeping a URL and a certificate itself. A new certificate or URL is then changed once and holds for every participant. This extension comes from the [fork of phoss-SMP](https://github.com/vrbyjimmy/phoss-smp).
 *   **ASP.NET Core Identity** for the users of the administration, with two-factor authentication (TOTP), and tokens for the REST API. They are stored in the tables and formats of phoss-SMP: its users keep their passwords, API tokens, two-factor logins and recovery codes.
 *   **Several nodes**: any number of servers on one database, with a distributed cache on [FusionCache](https://github.com/ZiggyCreatures/FusionCache) and [Garnet](https://github.com/microsoft/garnet).
-*   **Administration in Vue 3 and TypeScript** (planned), served by the same application as the public API: one process, one image.
+*   **Administration in Vue 3 and TypeScript**, served by the same application as the public API: one process, one image.
 
 ## Status
 
@@ -28,11 +28,11 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | Public REST API: Peppol SMP 1, OASIS BDXR SMP 1.0 and 2.0, signed responses, HTTP caching | done |
 | Multi-node operation with a distributed cache (FusionCache, Garnet), Data Protection keys in PostgreSQL | done |
 | Writing REST API, Access Point REST API, bulk changes, import and export, status and readiness | done |
-| SML: registration of participants and of the SMP, change of the certificate, comparison and repair, DNS check; Peppol Directory; participant migration between SMPs | done; what has no REST call comes with the administration |
+| SML: registration of participants and of the SMP, change of the certificate, comparison and repair, DNS check; Peppol Directory; participant migration between SMPs | done |
 | Users, roles, user groups, API tokens and two-factor logins (ASP.NET Core Identity on the tables of phoss-SMP) | done |
-| [API of the administration](#the-api-of-the-administration): logins with TOTP, users, user groups, API tokens, settings, audit trail, system message, long-running jobs, service groups, endpoints, redirects, business cards, Access Points, transport profiles | done |
-| [Web application of the administration](#the-web-application-of-the-administration) (Vue 3, TypeScript): login, service groups, endpoints with Access Points, redirects, business cards, own account | done |
-| The other pages of the web application: users, settings, Access Points, transport profiles, SML, migrations, import and export, audit trail; Docker image | planned |
+| [API of the administration](#the-api-of-the-administration): logins with TOTP, users, user groups, API tokens, settings, audit trail, system message, long-running jobs, service groups, endpoints, redirects, business cards, Access Points, transport profiles, SML, migrations, import and export | done |
+| [Web application of the administration](#the-web-application-of-the-administration) (Vue 3, TypeScript): service groups, endpoints, redirects, business cards, Access Points, transport profiles, SML, participant migrations, import and export, settings, users, user groups, API tokens, audit trail, jobs, own account | done |
+| Docker image | planned |
 | The same database structure as phoss-SMP with the Access Points of the fork | done |
 | Taking over a phoss-SMP database | [planned](docs/port-plan.md#1-the-same-database-structure) |
 | Cache as in the fork of phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | [planned](docs/port-plan.md#2-the-cache-as-in-the-fork) |
@@ -234,7 +234,7 @@ npm run build
 
 *   All of it comes from the server itself, and the content security policy allows nothing else. The QR code of the two-factor login is drawn in the browser.
 *   When a login ends, the page stays below the login form, with everything that was entered.
-*   A record that someone else has changed meanwhile is not overwritten: the page says so and can load it again.
+*   A record that someone else has changed meanwhile (all but transport profiles and the system message, where the last change counts) is not overwritten: the page says so and can load it again.
 *   The days of the validity of an endpoint are in UTC, and it ends at the start of its last day, as in phoss-SMP. A time set by the REST API stays as long as its day is not changed.
 
 ### The API of the administration
@@ -253,7 +253,14 @@ The web application uses a JSON API below `/api`, in the same process as the pub
 | `GET`, `POST /api/transport-profiles`, `PUT`, `DELETE /api/transport-profile?id=`, `GET /api/form-options`, `/api/owners`, `/api/overview` | users with the role "Config" |
 | `GET /api/access-points`, `GET /api/access-points/{id}`; `POST`, `PUT`, `DELETE` | users with the role "Config"; administrators |
 | `/api/users`, `/api/user-groups`, `/api/roles`, `/api/api-tokens` | administrators |
-| `GET /api/audit`, `GET /api/jobs`, `GET`, `DELETE /api/jobs/{id}` | administrators |
+| `GET /api/access-points/{id}/endpoint-count`; `POST /api/access-points/{id}/use-for-matching-endpoints` | users with the role "Config"; administrators |
+| `GET /api/smls`, `/api/smls/{id}`; `POST`, `PUT`, `DELETE` | users with the role "Config"; administrators |
+| `GET`, `POST`, `PUT`, `DELETE /api/sml/registration`, `GET /api/sml/participant-count`, `POST /api/sml/certificate` | administrators |
+| `GET`, `POST /api/sml/comparisons`, `GET /api/sml/comparisons/{id}`, `.../participants`, `.../report`, `POST .../repair` (in the background; the result is a job) | administrators |
+| `GET /api/migrations`, `POST /api/migrations/outbound`, `/inbound`, `/{id}/renew`, `/{id}/cancel`, `/{id}/finalize`, `DELETE /api/migrations/{id}` (the record alone) | users with the role "Config", for their own participants; administrators |
+| `POST /api/dns-check` (at most 100 service groups) | users with the role "Config" |
+| `GET /api/export/own`, `/api/export/service-group?id=`; `/api/export/all`, `/owner`, `/outbound-migrations`, `POST /api/import` | users with the role "Config", a service group by its owner; administrators |
+| `GET /api/audit`, `GET /api/jobs`, `/api/jobs/running`, `GET`, `DELETE /api/jobs/{id}` | administrators |
 
 *   **Logins.** Users with the role "Config" may log in; the user groups "Administrators" and "Config user" give it. With two-factor authentication the password is followed by the code of the authenticator app or by a recovery code. The login is a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) that is valid on every node. Each call reads the user again, so a new password, a disabled user or a lost role counts at once on all nodes. A logout ends the logins of the user in all browsers. Only `GET /api/session` extends a login: the web application calls it while it is used, but not at the same time as a change of the password or the two-factor login.
 *   **Guessing.** After 5 wrong passwords or codes a user is locked out for 5 minutes. A client address is limited too, per node; behind a reverse proxy its address comes from `X-Forwarded-For` (or `Forwarded`), which is believed only from the same machine and from `Smp:TrustedProxies`. The proxy must set or append this header itself, as it does with the protocol: what a client wrote alone must not reach the server. If the proxy is not listed, all users share its limit.

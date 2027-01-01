@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ref, shallowRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { call, get, getAll, type CustomProperty, type FormOptions, type IdentifierInput, type Owner, type ServiceGroup } from '../api'
+import { call, download, get, getAll, type CustomProperty, type FormOptions, type IdentifierInput, type Owner, type ServiceGroup } from '../api'
+import DnsResult from '../components/DnsResult.vue'
 import FieldRow from '../components/FieldRow.vue'
 import FormPage from '../components/FormPage.vue'
 import IdentifierFields from '../components/IdentifierFields.vue'
 import RedirectTable from '../components/RedirectTable.vue'
 import ServiceInformationCard from '../components/ServiceInformationCard.vue'
+import { useDnsCheck } from '../dns'
 import { useModel } from '../form'
 import { businessCardLink, publicUrl, serviceGroupLink } from '../links'
 import { loadFormOptions } from '../options'
@@ -30,6 +32,7 @@ const { model, isChanged, set } = useModel<Model>({ participant: { scheme: null,
 const options = ref<FormOptions>()
 const owners = ref<Owner[]>([])
 const current = shallowRef<ServiceGroup>()
+const { results, isChecking, check } = useDnsCheck()
 
 function show(group: ServiceGroup) {
   current.value = group
@@ -101,9 +104,12 @@ function ruleOf(name: string) {
     <template #commands>
       <template v-if="!isNew">
         <a class="button" :href="publicUrl(id)" target="_blank" rel="noopener">Public data</a>
+        <button v-if="options?.smlEnabled" type="button" :disabled="isChecking" @click="check([id])">Check the DNS</button>
+        <button v-if="session.user?.isAdministrator || current?.ownerId === session.user?.id" type="button" @click="attempt(() => download('/export/service-group', { id, 'include-business-cards': true }))">Export</button>
         <button type="button" class="danger" @click="remove">Delete</button>
       </template>
     </template>
+    <p v-if="results.has(id)" class="message"><DnsResult :check="results.get(id)" /></p>
     <section class="card">
       <IdentifierFields v-if="isNew && options" v-model="model.participant" label="Participant ID" name="participant" :options="options.participant" placeholder="9915:test" />
       <FieldRow v-slot="{ field }" label="Owner" name="ownerId" required help="The owner can change the service group by the REST API.">

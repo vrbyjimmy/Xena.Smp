@@ -53,14 +53,21 @@ public sealed class LongRunningJobManager(SmpManagerServices services)
         return (await db.LongRunningJobs.AsNoTracking().Where(x => x.JobType == jobType).OrderByDescending(x => x.StartDateTime).ThenBy(x => x.Id).ToListAsync(cancellationToken)).ConvertAll(ToDomain);
     }
 
-    /// <summary>A page of the results of all types, the newest first, without the results themselves: these can be long.</summary>
-    public async Task<PagedResult<SmpJobResult>> GetPageAsync(PagingSpec paging, CancellationToken cancellationToken = default)
+    /// <summary>A page of the results of the types (<c>null</c> = all), the newest first, without the results themselves: these can be long.</summary>
+    public async Task<PagedResult<SmpJobResult>> GetPageAsync(PagingSpec paging, IReadOnlyCollection<string>? jobTypes = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(paging);
         await using var db = await services.CreateContextAsync(cancellationToken);
-        var count = await db.LongRunningJobs.LongCountAsync(cancellationToken);
+        var query = db.LongRunningJobs.AsNoTracking();
+        if (jobTypes is not null)
+        {
+            var types = jobTypes.ToArray();
+            query = query.Where(x => types.Contains(x.JobType));
+        }
+
+        var count = await query.LongCountAsync(cancellationToken);
         var rows = paging.IsEmptyPage ? []
-            : await db.LongRunningJobs.AsNoTracking().OrderByDescending(x => x.StartDateTime).ThenBy(x => x.Id).Skip(paging.Skip).Take(paging.Take)
+            : await query.OrderByDescending(x => x.StartDateTime).ThenBy(x => x.Id).Skip(paging.Skip).Take(paging.Take)
                 // the texts in the XML have "&lt;" for "<": this is the start of the element
                 .Select(x => new { x.Id, x.StartDateTime, x.JobType, Head = x.JobData.IndexOf(ResultStart) > 0 ? x.JobData.Substring(0, x.JobData.IndexOf(ResultStart)) : x.JobData })
                 .ToListAsync(cancellationToken);

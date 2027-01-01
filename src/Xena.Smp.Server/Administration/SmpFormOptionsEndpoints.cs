@@ -19,7 +19,7 @@ public sealed record SchemeOptions(string? Default, bool IsMandatory);
 /// <summary>A custom property with a meaning known to the server.</summary>
 public sealed record PredefinedCustomPropertyResponse(string Name, string DisplayName, string ValueRule);
 
-/// <summary>What the forms need to know of the configuration and the settings.</summary>
+/// <summary>What the forms need to know of the configuration and the settings. <c>SmlMissing</c>, <c>DirectoryMissing</c>: it is not used, although the settings say that it is needed.</summary>
 public sealed record FormOptionsResponse(
     string IdentifierType,
     string RestType,
@@ -29,6 +29,8 @@ public sealed record FormOptionsResponse(
     bool SmlEnabled,
     bool DirectoryEnabled,
     bool DirectoryAutoUpdate,
+    bool SmlMissing,
+    bool DirectoryMissing,
     IReadOnlyList<PredefinedCustomPropertyResponse> PredefinedCustomProperties);
 
 /// <summary>A user who can own a service group.</summary>
@@ -55,6 +57,8 @@ internal static class SmpFormOptionsEndpoints
                 settings.SmlEnabled,
                 settings.DirectoryIntegrationEnabled,
                 settings.DirectoryIntegrationAutoUpdate,
+                settings is { SmlRequired: true, SmlEnabled: false },
+                settings is { DirectoryIntegrationRequired: true, DirectoryIntegrationEnabled: false },
                 [.. SgPredefinedCustomProperty.All.Select(p => new PredefinedCustomPropertyResponse(p.Name, p.DisplayName, p.ValueRule))]);
         });
 

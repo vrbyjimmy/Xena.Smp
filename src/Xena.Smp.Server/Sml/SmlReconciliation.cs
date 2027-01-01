@@ -103,7 +103,7 @@ public sealed partial class SmlReconciliation(
                 LogCompared(result.SmlParticipantCount, result.LocalParticipantCount, missing.Count, orphans.Count);
                 await auditor.AuditAsync(
                     AuditActionType.Execute, true, "smp-sml-sync", sml.SmpId, sml.Client.Sml.Id, result.SmlParticipantCount, result.LocalParticipantCount, missing.Count, orphans.Count);
-                return (LongRunningJobManager.ResultXml, summary.ToString(SaveOptions.DisableFormatting));
+                return (true, LongRunningJobManager.ResultXml, summary.ToString(SaveOptions.DisableFormatting));
             }
             catch (SmlException ex)
             {
@@ -220,8 +220,10 @@ public sealed partial class SmlReconciliation(
                 throw new JobStoppedException(log.ToString(), ex);
             }
 
-            await FinishAsync(true);
-            return (LongRunningJobManager.ResultText, log.ToString());
+            // the list of the jobs must not call it done when the SML refused some of them
+            var isComplete = log.FailedCount == 0;
+            await FinishAsync(isComplete);
+            return (isComplete, LongRunningJobManager.ResultText, log.ToString());
 
             Task FinishAsync(bool success)
             {
@@ -359,14 +361,14 @@ public sealed partial class SmlReconciliation(
         return id;
     }
 
-    /// <summary>Runs a job and stores its result, that of a failure too.</summary>
-    private async Task<SmpJobResult> RunAsync(string id, string jobType, string description, string userId, Func<DateTimeOffset, Task<(string Type, string Result)>> work)
+    /// <summary>Runs a job and stores its result, that of a failure too. Without success something of it was not done.</summary>
+    private async Task<SmpJobResult> RunAsync(string id, string jobType, string description, string userId, Func<DateTimeOffset, Task<(bool Success, string Type, string Result)>> work)
     {
         var start = time.GetUtcNow();
         try
         {
-            var (type, result) = await SmpTelemetry.TraceAsync("smp." + jobType, () => work(start));
-            var job = new SmpJobResult(id, jobType, description, start, time.GetUtcNow(), true, userId, type, result);
+            var (success, type, result) = await SmpTelemetry.TraceAsync("smp." + jobType, () => work(start));
+            var job = new SmpJobResult(id, jobType, description, start, time.GetUtcNow(), success, userId, type, result);
             await jobs.AddAsync(job, CancellationToken.None);
             return job;
         }

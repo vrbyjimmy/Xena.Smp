@@ -70,6 +70,9 @@ public static class SmpAdministration
                 SmpRedirectEndpoints.Map(users);
                 SmpBusinessCardEndpoints.Map(users);
                 SmpSharedDataEndpoints.Map(users, administrators);
+                SmpSmlEndpoints.Map(users, administrators);
+                SmpMigrationEndpoints.Map(users);
+                SmpExchangeEndpoints.Map(users, administrators);
                 SmpUserEndpoints.Map(administrators);
                 SmpMonitoringEndpoints.Map(administrators);
             });

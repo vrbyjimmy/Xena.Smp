@@ -12,7 +12,7 @@ using Xena.Smp.Paging;
 namespace Xena.Smp.Data.Managers;
 
 /// <summary>Reads and changes the known SMLs.</summary>
-public sealed class SmlInfoManager(SmpManagerServices services)
+public sealed class SmlInfoManager(SmpManagerServices services, SettingsManager settings)
 {
     /// <summary>Creates an SML with a new ID.</summary>
     public async Task<SmlInfo> CreateAsync(SmlInfo info, CancellationToken cancellationToken = default)
@@ -26,12 +26,55 @@ public sealed class SmlInfoManager(SmpManagerServices services)
         return created;
     }
 
+    /// <summary>The version of an SML, which changes with every value of it.</summary>
+    public static string GetVersion(SmlInfo info)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+        return SmpRecordVersion.Of([], info.DisplayName, info.DnsZone, info.ManagementServiceUrl, info.UrlSuffixManageSmp, info.UrlSuffixManageParticipant, info.ClientCertificateRequired ? "1" : "0");
+    }
+
     /// <summary>Changes an SML. Returns whether it is there.</summary>
     public async Task<bool> UpdateAsync(SmlInfo info, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(info);
-        await using var db = await services.CreateContextAsync(cancellationToken);
-        var found = await db.SmlInfos.Where(x => x.Id == info.Id).ExecuteUpdateAsync(
+        bool found;
+        await using (var db = await services.CreateContextAsync(cancellationToken))
+        {
+            found = await UpdateAsync(db, info, cancellationToken);
+        }
+
+        await AuditUpdatedAsync(info, found);
+        return found;
+    }
+
+    /// <summary>As <see cref="UpdateAsync(SmlInfo, CancellationToken)"/>, if the SML still has the version.</summary>
+    /// <exception cref="SmpOutdatedException">It was changed since.</exception>
+    public async Task<bool> UpdateVersionAsync(SmlInfo info, string version, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+        bool found;
+        await using (var db = await services.CreateContextAsync(cancellationToken))
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            var rows = await db.SmlInfos.FromSql($"SELECT * FROM smp_sml_info WHERE id = {info.Id} FOR UPDATE").AsNoTracking().ToListAsync(cancellationToken);
+            if (rows.Count > 0)
+            {
+                SmpRecordVersion.Check(GetVersion(ToDomain(rows[0])), version);
+            }
+
+            found = await UpdateAsync(db, info, cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
+        }
+
+        await AuditUpdatedAsync(info, found);
+        return found;
+    }
+
+    private Task AuditUpdatedAsync(SmlInfo info, bool found) => services.Auditor.AuditAsync(AuditActionType.Modify, found, AuditObjectTypes.SmlInfo, ["set-all", .. Details(info)]);
+
+    private static async Task<bool> UpdateAsync(SmpDbContext db, SmlInfo info, CancellationToken cancellationToken)
+    {
+        return await db.SmlInfos.Where(x => x.Id == info.Id).ExecuteUpdateAsync(
             s => s.SetProperty(x => x.DisplayName, info.DisplayName)
                 .SetProperty(x => x.DnsZone, info.DnsZone)
                 .SetProperty(x => x.ServiceUrl, info.ManagementServiceUrl)
@@ -39,22 +82,32 @@ public sealed class SmlInfoManager(SmpManagerServices services)
                 .SetProperty(x => x.ManageParticipant, info.UrlSuffixManageParticipant)
                 .SetProperty(x => x.ClientCertificateRequired, info.ClientCertificateRequired),
             cancellationToken) > 0;
-        await services.Auditor.AuditAsync(AuditActionType.Modify, found, AuditObjectTypes.SmlInfo, ["set-all", .. Details(info)]);
-        return found;
     }
 
     /// <summary>Deletes an SML. Returns whether it was there.</summary>
     /// <exception cref="SmpConflictException">It is the one selected in the settings.</exception>
     public async Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default)
     {
-        await using var db = await services.CreateContextAsync(cancellationToken);
-        if (await db.Settings.AnyAsync(x => x.Id == SmpSettings.Keys.SmlInfoId && x.Value == id, cancellationToken))
+        bool isSelected;
+        var deleted = false;
+        await using (var db = await services.CreateContextAsync(cancellationToken))
+        await using (var transaction = await db.Database.BeginTransactionAsync(cancellationToken))
+        {
+            // also the one of the configuration, as long as nothing else is stored
+            isSelected = (await settings.GetLockedAsync(db, cancellationToken)).SmlInfoId == id;
+            if (!isSelected)
+            {
+                deleted = await db.SmlInfos.Where(x => x.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
+                await transaction.CommitAsync(CancellationToken.None);
+            }
+        }
+
+        if (isSelected)
         {
             await services.Auditor.AuditAsync(AuditActionType.Delete, false, AuditObjectTypes.SmlInfo, id, "in-use");
             throw new SmpConflictException("The SML is selected in the settings and can not be deleted");
         }
 
-        var deleted = await db.SmlInfos.Where(x => x.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
         await services.Auditor.AuditAsync(AuditActionType.Delete, deleted, AuditObjectTypes.SmlInfo, id);
         return deleted;
     }

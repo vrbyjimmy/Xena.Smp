@@ -70,12 +70,7 @@ public sealed class ParticipantMigrationManager(SmpManagerServices services)
         ParticipantMigrationDirection direction, ParticipantMigrationState? state, string? ownerId, CancellationToken cancellationToken = default)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
-        var query = Filter(db.ParticipantMigrations.AsNoTracking(), direction, state);
-        if (ownerId is not null)
-        {
-            query = query.Where(x => db.Ownerships.Any(o => o.UserName == ownerId && o.ParticipantScheme + SmpIdentifierHelper.UrlSchemeValueSeparator + o.ParticipantValue == x.ParticipantId));
-        }
-
+        var query = OfOwner(db, Filter(db.ParticipantMigrations.AsNoTracking(), direction, state), ownerId);
         return (await query.OrderBy(x => x.ParticipantId).ThenBy(x => x.InitiationDateTime).ThenBy(x => x.Id).ToListAsync(cancellationToken)).ConvertAll(ToDomain);
     }
 
@@ -119,17 +114,18 @@ public sealed class ParticipantMigrationManager(SmpManagerServices services)
 
     /// <summary>
     /// One page of the migrations of a direction, and of a state when one is given, whose participant or migration key
-    /// contains the search text (ignoring case).
+    /// contains the search text (ignoring case). With an owner only those of the service groups of the owner.
     /// </summary>
     public async Task<PagedResult<SmpParticipantMigration>> GetPageAsync(
         ParticipantMigrationDirection direction,
         ParticipantMigrationState? state,
         PagingSpec paging,
         string? searchText = null,
+        string? ownerId = null,
         CancellationToken cancellationToken = default)
     {
         await using var db = await services.CreateContextAsync(cancellationToken);
-        var query = Filter(db.ParticipantMigrations.AsNoTracking(), direction, state);
+        var query = OfOwner(db, Filter(db.ParticipantMigrations.AsNoTracking(), direction, state), ownerId);
         if (QueryHelper.ContainsPattern(searchText) is { } pattern)
         {
             query = query.Where(x => EF.Functions.ILike(x.ParticipantId, pattern, QueryHelper.Escape) || EF.Functions.ILike(x.MigrationKey, pattern, QueryHelper.Escape));
@@ -206,6 +202,11 @@ public sealed class ParticipantMigrationManager(SmpManagerServices services)
 
         return query;
     }
+
+    private static IQueryable<ParticipantMigrationRow> OfOwner(SmpDbContext db, IQueryable<ParticipantMigrationRow> query, string? ownerId)
+        => ownerId is null
+            ? query
+            : query.Where(x => db.Ownerships.Any(o => o.UserName == ownerId && o.ParticipantScheme + SmpIdentifierHelper.UrlSchemeValueSeparator + o.ParticipantValue == x.ParticipantId));
 
     private static SmpParticipantMigration ToDomain(ParticipantMigrationRow row) => new(
         row.Id,
