@@ -161,6 +161,19 @@ public class RemoteQueryTests : DatabaseTestBase
     }
 
     [TestMethod]
+    public async Task DocumentTypeOfACaseInsensitiveScheme_IsFound()
+    {
+        await using var host = await StartAsync("bdxr", settings: ("Smp:IdentifierType", "bdxr1"));
+        await PublicApiTests.CreateParticipantAsync(host);
+
+        // the other SMP writes it as it was registered
+        _other.Redirect = url => url[..(url.LastIndexOf('/') + 1)] + DocumentType;
+        _other.Change = s => s.Replace(SmpXmlTests.Invoice.Value, "urn:Foo:Invoice-2::Invoice", StringComparison.Ordinal).Replace(SmpXmlTests.Invoice.Scheme, "bdx-docid-qns", StringComparison.Ordinal);
+        var id = Uri.EscapeDataString("bdx-docid-qns::urn:Foo:Invoice-2::Invoice");
+        await GetAsync(host, $"/smpquery/{Id}/{id}?verifySignature=false");
+    }
+
+    [TestMethod]
     public async Task ChangedOrInvalidAnswer_IsRefused()
     {
         await using var host = await StartAsync();

@@ -299,7 +299,8 @@ public sealed partial class SmpRemoteQueryApi(
             throw Failed(url, $"the answer is about the participant '{GetId(participant)}'");
         }
 
-        if (documentType is not null && GetId(document) != documentType.UriEncoded)
+        // some schemes are case insensitive: both are then written the same way
+        if (documentType is not null && (_identifiers.ParseDocumentTypeIdentifier(GetId(document))?.UriEncoded ?? GetId(document)) != documentType.UriEncoded)
         {
             throw Failed(url, $"the answer is about the document type '{GetId(document)}'");
         }
