@@ -184,7 +184,7 @@ public sealed class AdminApiTests : ManagementApiTestBase
         await admin.RefusedAsync(HttpStatusCode.Conflict, "OwnUser", HttpMethod.Put, $"/api/users/{AdminId}/password", new { password = NewPassword });
         await admin.RefusedAsync(HttpStatusCode.Conflict, "OwnUser", HttpMethod.Post, $"/api/users/{AdminId}/unlock");
         var token = $"/api/users/{AdminId}/api-tokens";
-        await admin.RefusedAsync(HttpStatusCode.BadRequest, "PasswordRequired", HttpMethod.Post, token, """{"description":null,"expirationDateTime":null}""");
+        await admin.RefusedAsync(HttpStatusCode.BadRequest, "InvalidRequest", HttpMethod.Post, token, """{"description":null,"expirationDateTime":null}""");
         await admin.RefusedAsync(HttpStatusCode.BadRequest, "PasswordMismatch", HttpMethod.Post, token, """{"description":null,"expirationDateTime":null,"currentPassword":"x"}""");
         await admin.CallAsync(HttpMethod.Post, token, new { description = "own", expirationDateTime = (string?)null, currentPassword = Password }, HttpStatusCode.Created);
         await admin.SetUpTwoFactorAsync();
@@ -294,7 +294,7 @@ public sealed class AdminApiTests : ManagementApiTestBase
     public async Task ApiToken_IsShownOnce_AndRevoked()
     {
         var admin = await AdminAsync();
-        var created = await admin.CallAsync(HttpMethod.Post, $"/api/users/{UserId}/api-tokens", new { description = "ERP", expirationDateTime = "2099-01-01T00:00:00+02:00" }, HttpStatusCode.Created);
+        var created = await admin.CallAsync(HttpMethod.Post, $"/api/users/{UserId}/api-tokens", new { description = "ERP", expirationDateTime = "2099-01-01T00:00:00+02:00", currentPassword = Password }, HttpStatusCode.Created);
         var secret = (string)created["secret"]!;
         var id = (string)created["token"]!["id"]!;
         await AssertStatusAsync(HttpStatusCode.OK, await SendAsync(HttpMethod.Put, Path(Participant), Bearer(secret), ServiceGroupXml(Participant)));
@@ -312,8 +312,8 @@ public sealed class AdminApiTests : ManagementApiTestBase
         await admin.RefusedAsync(HttpStatusCode.NotFound, "NotFound", HttpMethod.Delete, "/api/api-tokens/" + id);
         Assert.AreEqual(0, (int)(await admin.GetAsync("/api/api-tokens"))["totalCount"]!);
 
-        await admin.RefusedAsync(HttpStatusCode.BadRequest, "BadRequest", HttpMethod.Post, $"/api/users/{UserId}/api-tokens", new { description = "", expirationDateTime = "2020-01-01T00:00:00Z" });
-        await admin.RefusedAsync(HttpStatusCode.NotFound, "NotFound", HttpMethod.Post, "/api/users/nobody/api-tokens", """{"description":null,"expirationDateTime":null}""");
+        await admin.RefusedAsync(HttpStatusCode.BadRequest, "BadRequest", HttpMethod.Post, $"/api/users/{UserId}/api-tokens", new { description = "", expirationDateTime = "2020-01-01T00:00:00Z", currentPassword = Password });
+        await admin.RefusedAsync(HttpStatusCode.NotFound, "NotFound", HttpMethod.Post, "/api/users/nobody/api-tokens", new { description = (string?)null, expirationDateTime = (string?)null, currentPassword = Password });
     }
 
     // ---- settings, system message, audit, jobs

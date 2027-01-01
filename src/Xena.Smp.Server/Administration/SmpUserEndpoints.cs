@@ -46,8 +46,8 @@ public sealed record NewApiTokenRequest
     /// <summary>When it ends; <c>null</c> = never.</summary>
     public required DateTimeOffset? ExpirationDateTime { get; init; }
 
-    /// <summary>The password of the logged-in user, needed for an own token.</summary>
-    public string? CurrentPassword { get; init; }
+    /// <summary>The password of the logged-in user.</summary>
+    public required string CurrentPassword { get; init; }
 }
 
 /// <summary>An API token without its text.</summary>
@@ -124,13 +124,8 @@ internal static class SmpUserEndpoints
                 throw new SmpBadRequestException("The end of the API token must be in the future");
             }
 
-            // who only has the browser of an administrator must not get an access that outlasts the login
-            if (context.User.FindFirstValue(ClaimTypes.NameIdentifier) == id)
-            {
-                await logins.ConfirmPasswordAsync(context, request.CurrentPassword
-                    ?? throw new SmpAdminException(StatusCodes.Status400BadRequest, "PasswordRequired", "Your current password is needed for an API token of your own"));
-            }
-
+            // a token works without a password and a two-factor code, also after the logout: the browser alone is not enough to make one
+            await logins.ConfirmPasswordAsync(context, request.CurrentPassword);
             var (token, secret) = await tokens.CreateAsync(id, request.Description, request.ExpirationDateTime?.ToUniversalTime(), cancellationToken);
             return TypedResults.Json(
                 new NewApiTokenResponse(secret, (await CompleteAsync([token], directory, time, cancellationToken))[0]), statusCode: StatusCodes.Status201Created);
