@@ -558,7 +558,7 @@ public sealed class CacheTests
     {
         _garnet = new TestGarnet();
         var (a, _) = await StartNodeAsync(_garnet.Configuration);
-        var (reader, replica) = await StartNodeAsync(_garnet.Configuration, more: ReadOnly);
+        var (reader, replica) = await StartNodeAsync(_garnet.Configuration, "00:00:03", ReadOnly);
         await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
         await Task.Delay(TimeSpan.FromSeconds(1));
         Assert.Contains(OldUrl, await GetMetadataAsync(reader));
