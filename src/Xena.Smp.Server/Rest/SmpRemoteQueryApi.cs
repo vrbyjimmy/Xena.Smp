@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 using System.Diagnostics;
+using System.Formats.Asn1;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -35,6 +36,9 @@ public sealed partial class SmpRemoteQueryApi(
     IOptions<SmpServerOptions> options,
     ILogger<SmpRemoteQueryApi> logger)
 {
+    private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(10);
+
+    private readonly SemaphoreSlim _slots = new(options.Value.Rest.RemoteQueryParallelism);
     private readonly SmpServerOptions _options = options.Value;
     private readonly SmpRestType _type = options.Value.GetRestType();
     private readonly SmpIdentifierFactory _identifiers = SmpIdentifierFactory.Of(options.Value.GetIdentifierType());
@@ -58,7 +62,7 @@ public sealed partial class SmpRemoteQueryApi(
             }
 
             return json ?? throw NotFound(participantId, smp);
-        });
+        }, cancellationToken);
     }
 
     /// <summary>The endpoints (or the redirect) of a document type of a participant. One redirect to another SMP is followed.</summary>
@@ -93,6 +97,13 @@ public sealed partial class SmpRemoteQueryApi(
                 }
 
                 metadata = GetMetadata(target, href);
+
+                // the redirect names the document at the other SMP
+                CheckIdentifiers(metadata, participantId, null, href);
+            }
+            else
+            {
+                CheckIdentifiers(metadata, participantId, documentType, url);
             }
 
             try
@@ -110,7 +121,7 @@ public sealed partial class SmpRemoteQueryApi(
                 // the answer is wrong, not the request
                 throw Failed(url, ex.Message, ex);
             }
-        });
+        }, cancellationToken);
     }
 
     /// <summary>The business card of a participant.</summary>
@@ -118,7 +129,7 @@ public sealed partial class SmpRemoteQueryApi(
     public async Task<JsonObject> GetBusinessCardAsync(string serviceGroupId, CancellationToken cancellationToken)
     {
         var (participantId, smp) = await FindAsync("getRemoteBusinessCard", serviceGroupId, cancellationToken);
-        return await MeasureAsync(async () => await FindBusinessCardAsync(smp, participantId, cancellationToken) ?? throw NotFound(participantId, smp));
+        return await MeasureAsync(async () => await FindBusinessCardAsync(smp, participantId, cancellationToken) ?? throw NotFound(participantId, smp), cancellationToken);
     }
 
     private async Task<(ParticipantIdentifier ParticipantId, string Smp)> FindAsync(string action, string serviceGroupId, CancellationToken cancellationToken)
@@ -144,6 +155,23 @@ public sealed partial class SmpRemoteQueryApi(
         catch (IOException ex)
         {
             throw new SmpInternalErrorException($"The DNS can not be asked for '{name}': {ex.Message}", ex);
+        }
+    }
+
+    private async Task<JsonObject> MeasureAsync(Func<Task<JsonObject>> query, CancellationToken cancellationToken)
+    {
+        if (!await _slots.WaitAsync(MaxWait, cancellationToken))
+        {
+            throw new SmpServiceUnavailableException("Too many queries of other SMPs run at the moment. Try again later");
+        }
+
+        try
+        {
+            return await MeasureAsync(query);
+        }
+        finally
+        {
+            _slots.Release();
         }
     }
 
@@ -246,6 +274,39 @@ public sealed partial class SmpRemoteQueryApi(
         return metadata ?? throw Failed(url, $"the answer is a '{root.Name}' and no service metadata");
     }
 
+    // else signed metadata of someone else could be passed off as that of the participant
+    private void CheckIdentifiers(XElement metadata, ParticipantIdentifier participantId, DocumentTypeIdentifier? documentType, string url)
+    {
+        XElement? participant, document;
+        if (_type == SmpRestType.Bdxr2)
+        {
+            (participant, document) = (metadata.Element(SmpNamespaces.Bdxr2Basic + "ParticipantID"), metadata.Element(SmpNamespaces.Bdxr2Basic + "ID"));
+        }
+        else
+        {
+            var (ns, ids) = _type == SmpRestType.Peppol ? (SmpNamespaces.PeppolSmp, SmpNamespaces.PeppolIds) : (SmpNamespaces.Bdxr1, SmpNamespaces.Bdxr1);
+            if (metadata.Element(ns + "ServiceInformation") is not { } information)
+            {
+                // another redirect, which is told
+                return;
+            }
+
+            (participant, document) = (information.Element(ids + "ParticipantIdentifier"), information.Element(ids + "DocumentIdentifier"));
+        }
+
+        if (!string.Equals(GetId(participant), participantId.UriEncoded, StringComparison.OrdinalIgnoreCase))
+        {
+            throw Failed(url, $"the answer is about the participant '{GetId(participant)}'");
+        }
+
+        if (documentType is not null && GetId(document) != documentType.UriEncoded)
+        {
+            throw Failed(url, $"the answer is about the document type '{GetId(document)}'");
+        }
+
+        string GetId(XElement? id) => SmpIdentifierHelper.GetUriEncoded(id?.Attribute(_type == SmpRestType.Bdxr2 ? "schemeID" : "scheme")?.Value, id?.Value.Trim() ?? string.Empty);
+    }
+
     // OASIS BDXR SMP 2 has a redirect for each process: it is told, not followed
     private (string Href, Func<X509Certificate2, bool> IsSigner)? GetRedirect(XElement metadata)
     {
@@ -276,7 +337,26 @@ public sealed partial class SmpRemoteQueryApi(
             return false;
         }
 
-        static HashSet<string> Parts(X500DistinguishedName name) => [.. name.EnumerateRelativeDistinguishedNames().Where(p => !p.HasMultipleElements).Select(p => p.GetSingleElementType().Value + "=" + p.GetSingleElementValue())];
+        static HashSet<string> Parts(X500DistinguishedName name) => [.. name.EnumerateRelativeDistinguishedNames().Where(p => !p.HasMultipleElements).Select(p => p.GetSingleElementType().Value + "=" + Decode(p.GetSingleElementValue()))];
+
+        // Java writes the value of a type that it does not know as its bytes
+        static string? Decode(string? value)
+        {
+            if (value is not ['#', .. var hex] || hex.Length < 4 || hex.Length % 2 != 0 || !hex.All(char.IsAsciiHexDigit))
+            {
+                return value;
+            }
+
+            try
+            {
+                var bytes = Convert.FromHexString(hex);
+                return AsnDecoder.ReadCharacterString(bytes, AsnEncodingRules.BER, (UniversalTagNumber)bytes[0], out _);
+            }
+            catch (Exception ex) when (ex is AsnContentException or ArgumentException)
+            {
+                return value;
+            }
+        }
     }
 
     /// <summary>
@@ -298,20 +378,16 @@ public sealed partial class SmpRemoteQueryApi(
             throw Failed(url, "its signature can not be read: " + ex.Message, ex);
         }
 
-        if (stores.Truststore.Error is { } error)
+        var truststore = stores.Truststore;
+        if (truststore.Certificates.Count == 0)
         {
-            throw new SmpInternalErrorException($"'{stores.Truststore.Path}' can not be loaded: {error}");
-        }
-
-        if (stores.Truststore.Certificates.Count == 0)
-        {
-            return signer;
+            return truststore.Error is null ? signer : throw new SmpInternalErrorException($"'{truststore.Path}' can not be loaded: {truststore.Error}");
         }
 
         using var chain = new X509Chain();
         chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
         chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-        chain.ChainPolicy.CustomTrustStore.AddRange(stores.Truststore.Certificates.ToArray());
+        chain.ChainPolicy.CustomTrustStore.AddRange(truststore.Certificates.ToArray());
         chain.ChainPolicy.DisableCertificateDownloads = true;
         return chain.Build(signer) ? signer : throw Failed(url, $"the certificate of its signature, '{signer.Subject}', is not trusted: {string.Join(", ", chain.ChainStatus.Select(s => s.Status).Distinct())}");
     }

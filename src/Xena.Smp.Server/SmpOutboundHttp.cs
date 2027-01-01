@@ -18,7 +18,7 @@ public sealed class SmpOutboundHttp : IDisposable
 {
     private const long MaxResponseSize = 256L * 1024 * 1024;
 
-    private const long MaxRemoteResponseSize = 16L * 1024 * 1024;
+    private const long MaxRemoteResponseSize = 2L * 1024 * 1024;
 
     private static readonly IPNetwork[] SpecialNetworks =
     [
@@ -36,8 +36,7 @@ public sealed class SmpOutboundHttp : IDisposable
     private readonly SmpCertificateStores? _stores;
     private readonly SmpServerOptions _options = new();
 
-    // the SML, the Directory, and other SMPs
-    private volatile HttpClient[] _clients;
+    private volatile Clients _clients;
 
     /// <summary>Uses the certificate of the SMP.</summary>
     public SmpOutboundHttp(SmpSigningKey signingKey)
@@ -64,7 +63,7 @@ public sealed class SmpOutboundHttp : IDisposable
         ArgumentNullException.ThrowIfNull(signingKey);
         _signingKey = signingKey;
         var client = CreateClient(handler);
-        _clients = [client, client, client];
+        _clients = new Clients(client, client, client, null, null);
     }
 
     /// <summary>The handler with the certificate of the SMP. The proxy is that of the system (<c>HTTPS_PROXY</c>, <c>NO_PROXY</c>).</summary>
@@ -121,18 +120,23 @@ public sealed class SmpOutboundHttp : IDisposable
         return handler;
     }
 
-    private HttpClient[] CreateClients()
+    private Clients CreateClients()
     {
         var proxy = CreateProxy(_options.HttpProxy);
         var own = _signingKey.CreateClientCertificateContext();
         var directory = _stores!.DirectoryClientContext ?? own;
-        return
-        [
+        var directoryTruststore = _stores.DirectoryTruststore.Path is null ? _stores.Truststore : _stores.DirectoryTruststore;
+        return new Clients(
             CreateClient(CreateHandler(own, _stores.Truststore.Certificates, proxy, _options.Sml.ConnectTimeout)),
-            CreateClient(CreateHandler(directory, _stores.DirectoryTruststore.Path is null ? _stores.Truststore.Certificates : _stores.DirectoryTruststore.Certificates, proxy, _options.Directory.ConnectTimeout)),
+            CreateClient(CreateHandler(directory, directoryTruststore.Certificates, proxy, _options.Directory.ConnectTimeout)),
             CreateRemoteClient(proxy),
-        ];
+            GetError(_stores.Truststore),
+            GetError(_stores.DirectoryKeystore) ?? GetError(directoryTruststore));
     }
+
+    // never the authorities of the system or the other key instead of what is configured
+    private static string? GetError(SmpCertificateStore store)
+        => store.Error is not null && store.Certificates.Count == 0 ? $"'{store.Path}' can not be loaded: {store.Error}" : null;
 
     /// <summary>
     /// For other SMPs, which have public certificates like any web site. Their addresses come from the DNS and from
@@ -160,12 +164,13 @@ public sealed class SmpOutboundHttp : IDisposable
         var target = context.DnsEndPoint;
         var addresses = await Dns.GetHostAddressesAsync(target.Host, cancellationToken);
 
-        // the host of a proxy is configured, not found
-        var isProxy = context.InitialRequestMessage.RequestUri is { } url && !string.Equals(url.IdnHost.Trim('[', ']'), target.Host.Trim('[', ']'), StringComparison.OrdinalIgnoreCase);
+        // the host of a proxy is configured, not found. For HTTPS it gets a request of its own to open the tunnel.
+        var request = context.InitialRequestMessage;
+        var isProxy = request.Method == HttpMethod.Connect || request.RequestUri is { } url && !string.Equals(url.IdnHost.Trim('[', ']'), target.Host.Trim('[', ']'), StringComparison.OrdinalIgnoreCase);
         var allowed = isProxy ? addresses : [.. addresses.Where(IsPublic)];
         if (allowed.Length == 0)
         {
-            throw new HttpRequestException($"'{target.Host}' has no public address (Smp:Rest:RemoteQueryPrivateNetworks)");
+            throw NotPublic(target.Host);
         }
 
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
@@ -178,6 +183,34 @@ public sealed class SmpOutboundHttp : IDisposable
         {
             socket.Dispose();
             throw;
+        }
+    }
+
+    private static HttpRequestException NotPublic(string host) => new($"'{host}' has no public address (Smp:Rest:RemoteQueryPrivateNetworks)");
+
+    // a proxy makes the connection itself: what can be told here is checked before
+    private async Task CheckProxyTargetAsync(Uri url, CancellationToken cancellationToken)
+    {
+        var proxy = CreateProxy(_options.HttpProxy) ?? HttpClient.DefaultProxy;
+        if (proxy.IsBypassed(url) || proxy.GetProxy(url) is null)
+        {
+            return;
+        }
+
+        IPAddress[] addresses;
+        try
+        {
+            addresses = await Dns.GetHostAddressesAsync(url.IdnHost.Trim('[', ']'), cancellationToken);
+        }
+        catch (SocketException)
+        {
+            // perhaps only the proxy knows the hosts of the internet
+            return;
+        }
+
+        if (!addresses.All(IsPublic))
+        {
+            throw NotPublic(url.Host);
         }
     }
 
@@ -194,16 +227,19 @@ public sealed class SmpOutboundHttp : IDisposable
     /// <exception cref="TimeoutException">It took too long.</exception>
     public async Task<(int Status, byte[] Body)> GetRemoteAsync(Uri url, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(url);
+        if (_stores is not null && !_options.Rest.RemoteQueryPrivateNetworks)
+        {
+            await CheckProxyTargetAsync(url, cancellationToken);
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        return await SendAsync(_clients[2], request, _options.Rest.RemoteQueryTimeout, cancellationToken);
+        return await SendAsync(_clients.Remote, request, _options.Rest.RemoteQueryTimeout, cancellationToken);
     }
 
-    private string? GetError(bool isDirectory)
+    private string? GetError(Clients clients, bool isDirectory)
     {
-        // never the system's authorities or the other key instead of what is configured
-        var stores = _stores is null ? [] : !isDirectory ? new[] { _stores.Truststore }
-            : [_stores.DirectoryKeystore, _stores.DirectoryTruststore.Path is null ? _stores.Truststore : _stores.DirectoryTruststore];
-        return stores.FirstOrDefault(s => s.Error is not null) is { } broken ? $"'{broken.Path}' can not be loaded: {broken.Error}"
+        return (isDirectory ? clients.DirectoryError : clients.SmlError) is { } error ? error
             : _signingKey.Signer is null && !(isDirectory && _stores?.DirectoryKeystore.Path is not null) ? "The SMP has no certificate (Smp:Keystore:Path)"
             : null;
     }
@@ -214,12 +250,13 @@ public sealed class SmpOutboundHttp : IDisposable
     public async Task<(int Status, byte[] Body)> SendAsync(HttpRequestMessage request, TimeSpan timeout, CancellationToken cancellationToken, bool isDirectory = false)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.RequestUri?.Scheme == Uri.UriSchemeHttps && GetError(isDirectory) is { } error)
+        var clients = _clients;
+        if (request.RequestUri?.Scheme == Uri.UriSchemeHttps && GetError(clients, isDirectory) is { } error)
         {
             throw new HttpRequestException(error);
         }
 
-        return await SendAsync(_clients[isDirectory ? 1 : 0], request, timeout, cancellationToken);
+        return await SendAsync(isDirectory ? clients.Directory : clients.Sml, request, timeout, cancellationToken);
     }
 
     private static async Task<(int Status, byte[] Body)> SendAsync(HttpClient client, HttpRequestMessage request, TimeSpan timeout, CancellationToken cancellationToken)
@@ -244,9 +281,11 @@ public sealed class SmpOutboundHttp : IDisposable
     /// <inheritdoc/>
     public void Dispose()
     {
-        foreach (var client in _clients)
-        {
-            client.Dispose();
-        }
+        _clients.Sml.Dispose();
+        _clients.Directory.Dispose();
+        _clients.Remote.Dispose();
     }
+
+    // together with what was wrong when they were made
+    private sealed record Clients(HttpClient Sml, HttpClient Directory, HttpClient Remote, string? SmlError, string? DirectoryError);
 }

@@ -10,7 +10,7 @@ namespace Xena.Smp.Server;
 
 /// <summary>A keystore or truststore as it was loaded.</summary>
 /// <param name="Path">Its path, or <c>null</c> when none is configured.</param>
-/// <param name="Error">Why it can not be used.</param>
+/// <param name="Error">Why it could not be loaded. When it has certificates nevertheless, they are those of before, which stay in use.</param>
 /// <param name="Certificates">What it has; of a keystore the certificate of the key with its issuers.</param>
 public sealed record SmpCertificateStore(string? Path, string? Error, IReadOnlyList<X509Certificate2> Certificates)
 {
@@ -35,6 +35,8 @@ public sealed record SmpCertificateStore(string? Path, string? Error, IReadOnlyL
 /// </summary>
 public sealed partial class SmpCertificateStores
 {
+    private const string FormerIsUsed = "It could not be loaded again, the one before is still used: ";
+
     private readonly SmpSigningKey _signingKey;
     private readonly SmpServerOptions _options;
     private readonly ILogger<SmpCertificateStores> _logger;
@@ -84,13 +86,14 @@ public sealed partial class SmpCertificateStores
             catch (Exception ex) when (IsLoadFailure(ex))
             {
                 LogFailed(ex, _options.Keystore.Path);
-                error = "It could not be loaded again, the one before is still used: " + ex.Message;
+                error = FormerIsUsed + ex.Message;
             }
 
             Load(error);
-        }
 
-        Reloaded?.Invoke();
+            // within the lock, so that the last reload is also the last one that the listeners see
+            Reloaded?.Invoke();
+        }
     }
 
     /// <summary>Loads them again when one of the files has changed.</summary>
@@ -104,21 +107,22 @@ public sealed partial class SmpCertificateStores
 
     private void Load(string? keystoreError = null)
     {
-        Keystore = new SmpCertificateStore(NullIfEmpty(_options.Keystore.Path), keystoreError, Try(_options.Keystore.Path, () => _signingKey.Chain).Certificates);
-        Truststore = Load(_options.Truststore);
-        DirectoryTruststore = Load(_options.Directory.Truststore);
+        Keystore = new SmpCertificateStore(NullIfEmpty(_options.Keystore.Path), keystoreError, Try(_options.Keystore.Path, null, () => _signingKey.Chain).Certificates);
+        Truststore = Load(_options.Truststore, Truststore);
+        DirectoryTruststore = Load(_options.Directory.Truststore, DirectoryTruststore);
         var keystore = _options.Directory.Keystore;
-        SslStreamCertificateContext? context = null;
-        DirectoryKeystore = Try(keystore.Path, () =>
+        var context = DirectoryClientContext;
+        DirectoryKeystore = Try(keystore.Path, DirectoryKeystore, () =>
         {
             var certificate = SmpSigningKey.Load(keystore);
+            var chain = SmpCertificateStore.Sort(certificate, SmpSigningKey.LoadIssuers(keystore));
             context = SmpSigningKey.CreateClientCertificateContext(certificate, keystore);
-            return SmpCertificateStore.Sort(certificate, SmpSigningKey.LoadIssuers(keystore));
+            return chain;
         });
-        DirectoryClientContext = DirectoryKeystore.Error is null ? context : null;
+        DirectoryClientContext = context;
     }
 
-    private SmpCertificateStore Load(SmpTruststoreOptions truststore) => Try(truststore.Path, () =>
+    private SmpCertificateStore Load(SmpTruststoreOptions truststore, SmpCertificateStore? former) => Try(truststore.Path, former, () =>
     {
         var certificates = new X509Certificate2Collection();
         if (X509Certificate2.GetCertContentType(truststore.Path!) == X509ContentType.Pkcs12)
@@ -133,7 +137,7 @@ public sealed partial class SmpCertificateStores
         return certificates.Count == 0 ? throw new InvalidOperationException("It has no certificate") : [.. certificates.OrderBy(c => c.Subject, StringComparer.Ordinal)];
     });
 
-    private SmpCertificateStore Try(string? path, Func<IReadOnlyList<X509Certificate2>> load)
+    private SmpCertificateStore Try(string? path, SmpCertificateStore? former, Func<IReadOnlyList<X509Certificate2>> load)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -147,7 +151,7 @@ public sealed partial class SmpCertificateStores
         catch (Exception ex) when (IsLoadFailure(ex))
         {
             LogFailed(ex, path);
-            return new SmpCertificateStore(path, ex.Message, []);
+            return former is { Certificates.Count: > 0 } ? former with { Error = FormerIsUsed + ex.Message } : new SmpCertificateStore(path, ex.Message, []);
         }
     }
 
@@ -155,12 +159,9 @@ public sealed partial class SmpCertificateStores
 
     private static string? NullIfEmpty(string? path) => string.IsNullOrWhiteSpace(path) ? null : path;
 
-    // a file that is not there has the time of 1601
-    private string GetFiles() => string.Join('\n', new[]
-    {
+    private string GetFiles() => SmpFileState.Get(
         _options.Keystore.Path, _options.Keystore.PrivateKeyPath, _options.Truststore.Path,
-        _options.Directory.Keystore.Path, _options.Directory.Keystore.PrivateKeyPath, _options.Directory.Truststore.Path,
-    }.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => File.GetLastWriteTimeUtc(p!).Ticks));
+        _options.Directory.Keystore.Path, _options.Directory.Keystore.PrivateKeyPath, _options.Directory.Truststore.Path);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The keystore or truststore '{Path}' can not be loaded")]
     private partial void LogFailed(Exception exception, string? path);

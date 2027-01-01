@@ -53,12 +53,17 @@ public sealed partial class SmpIdentifierNames
     /// <summary>The processes by their identifiers.</summary>
     public IReadOnlyDictionary<string, SmpIdentifierName> Processes { get; private set; } = null!;
 
-    /// <summary>Loads them again. A file that can not be read is replaced by the built-in list.</summary>
+    /// <summary>The files that could not be read, with the reason.</summary>
+    public IReadOnlyList<(string Path, string Error)> Errors { get; private set; } = [];
+
+    /// <summary>Loads them again. When a file can not be read, the names of before stay, at the start the built-in ones.</summary>
     public void Reload()
     {
         _files = GetFiles();
-        DocumentTypes = Load(_options.DocumentTypesPath, "doctypeid-mapping.xml");
-        Processes = Load(_options.ProcessesPath, "processid-mapping.xml");
+        var errors = new List<(string Path, string Error)>();
+        DocumentTypes = Load(_options.DocumentTypesPath, "doctypeid-mapping.xml", DocumentTypes, errors);
+        Processes = Load(_options.ProcessesPath, "processid-mapping.xml", Processes, errors);
+        Errors = errors;
     }
 
     /// <summary>Loads them again when one of the files has changed.</summary>
@@ -70,7 +75,7 @@ public sealed partial class SmpIdentifierNames
         }
     }
 
-    private FrozenDictionary<string, SmpIdentifierName> Load(string? path, string builtIn)
+    private IReadOnlyDictionary<string, SmpIdentifierName> Load(string? path, string builtIn, IReadOnlyDictionary<string, SmpIdentifierName>? former, List<(string Path, string Error)> errors)
     {
         if (!string.IsNullOrWhiteSpace(path))
         {
@@ -82,6 +87,11 @@ public sealed partial class SmpIdentifierNames
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException or FormatException)
             {
                 LogFailed(ex, path);
+                errors.Add((path, ex.Message));
+                if (former is not null)
+                {
+                    return former;
+                }
             }
         }
 
@@ -111,9 +121,8 @@ public sealed partial class SmpIdentifierNames
         _ => SmpIdentifierState.Active,
     };
 
-    private string GetFiles() => string.Join(
-        '\n', new[] { _options.DocumentTypesPath, _options.ProcessesPath }.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => File.GetLastWriteTimeUtc(p!).Ticks));
+    private string GetFiles() => SmpFileState.Get(_options.DocumentTypesPath, _options.ProcessesPath);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "The file of the names of identifiers '{Path}' can not be read; the built-in list is used")]
+    [LoggerMessage(Level = LogLevel.Error, Message = "The file of the names of identifiers '{Path}' can not be read; the names of before are used")]
     private partial void LogFailed(Exception exception, string path);
 }

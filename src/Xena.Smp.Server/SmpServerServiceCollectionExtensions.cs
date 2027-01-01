@@ -212,6 +212,7 @@ public static class SmpServerServiceCollectionExtensions
             && options.Jobs.ExportRetentionDays is >= 0 and <= 36500
             && options.Jobs.ImportRetentionDays is >= 0 and <= 36500
             && options.Sml.RepairChunkSize is >= 1 and <= 10_000
+            && options.Rest.RemoteQueryParallelism is >= 1 and <= 1000
             && options.Sml.Parallelism is >= 1 and <= 1000
             && options.Directory.RequestTimeout >= TimeSpan.Zero && options.Directory.RequestTimeout <= limit
             && options.Directory.Parallelism is >= 1 and <= 1000

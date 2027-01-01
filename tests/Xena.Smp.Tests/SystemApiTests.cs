@@ -72,6 +72,14 @@ public sealed class SystemApiTests : ManagementApiTestBase
             await File.WriteAllTextAsync(path, "<root/>");
             await own.CallAsync(HttpMethod.Post, "/api/identifier-names/reload", new { }, HttpStatusCode.NoContent);
             Assert.IsEmpty((await own.GetAsync("/api/identifier-names/document-types")).AsArray());
+
+            // a broken file changes nothing, and is told
+            await File.WriteAllTextAsync(path, "<root><item id='a::b' name='Mine'/></root>");
+            await own.CallAsync(HttpMethod.Post, "/api/identifier-names/reload", new { }, HttpStatusCode.NoContent);
+            await File.WriteAllTextAsync(path, "<root>");
+            await own.CallAsync(HttpMethod.Post, "/api/identifier-names/reload", new { }, HttpStatusCode.NoContent);
+            Assert.HasCount(1, (await own.GetAsync("/api/identifier-names/document-types")).AsArray());
+            Assert.AreEqual(2, (await own.GetAsync("/api/problems")).AsArray().Count(p => (string?)p!["title"] == "The file of the names of identifiers can not be read"));
         }
         finally
         {

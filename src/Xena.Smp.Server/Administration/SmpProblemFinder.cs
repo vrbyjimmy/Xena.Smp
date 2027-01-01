@@ -47,6 +47,7 @@ public sealed class SmpProblemFinder(
     IOptions<SmpServerOptions> options,
     SmpCertificateStores stores,
     SmpSigningKey signingKey,
+    SmpIdentifierNames names,
     SmpPublicDataCache cache,
     SmlPublisherRegistration registration,
     ServiceInformationManager information,
@@ -105,6 +106,11 @@ public sealed class SmpProblemFinder(
             {
                 CheckValidity(certificate, $"A certificate of the {name}", certificate.Subject);
             }
+        }
+
+        foreach (var (path, error) in names.Errors)
+        {
+            Add(SmpProblemLevel.Warning, "The file of the names of identifiers can not be read", $"{path}: {error}");
         }
 
         if (stores.Keystore.Certificates is [{ } own, ..] && SmpCertificateAuthority.Find(own.IssuerName) is { } authority)

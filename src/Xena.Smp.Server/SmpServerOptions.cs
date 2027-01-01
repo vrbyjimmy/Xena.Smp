@@ -362,6 +362,9 @@ public sealed class SmpRestOptions
     /// <summary>How long one call of another SMP may take.</summary>
     public TimeSpan RemoteQueryTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>How many of these lookups a node does at a time; the others wait, after 10 seconds they are answered 503.</summary>
+    public int RemoteQueryParallelism { get; set; } = 16;
+
     /// <summary>
     /// Whether the other SMPs may have addresses of private networks. Off, nobody can use the lookup to reach the
     /// servers beside this one.

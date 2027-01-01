@@ -132,9 +132,32 @@ public class RemoteQueryTests : DatabaseTestBase
         Assert.AreEqual("https://ap.example.org/as4", (string?)metadata["serviceinfo"]!["processes"]![0]!["endpoints"]![0]!["endpointReference"]);
         Assert.Contains(target, _other.Calls);
 
+        // as Java writes a name with a type that it does not know
+        var hex = Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(TestKeys.Rsa.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false)));
+        await RedirectAsync(TestKeys.Rsa.Subject.Replace("CN=" + TestKeys.Rsa.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false), $"2.5.4.3=#0c{hex.Length / 2:x2}{hex}", StringComparison.Ordinal));
+        await GetAsync(host, $"/smpquery/{Id}/{Redirected}");
+
         await RedirectAsync("CN=Somebody else");
         await RefusedAsync(host, $"/smpquery/{Id}/{Redirected}", HttpStatusCode.InternalServerError, "not the one that the redirect names");
         await GetAsync(host, $"/smpquery/{Id}/{Redirected}?verifySignature=false");
+    }
+
+    [TestMethod]
+    [DataRow("peppol")]
+    [DataRow("bdxr")]
+    [DataRow("bdxr2")]
+    public async Task AnswerAboutSomethingElse_IsRefused(string restType)
+    {
+        await using var host = await StartAsync(restType);
+        await PublicApiTests.CreateParticipantAsync(host);
+        var other = new ParticipantIdentifier(Participant.Scheme, "9915:someone-else");
+        var sml = (await host.Get<SmlInfoManager>().GetAsync("peppoltest"))!;
+        _dns.Records[BdxlLookup.GetDnsName(other, sml.DnsZone)] = [new NaptrRecord(100, 10, "U", "Meta:SMP", "!.*!https://other.test/!")];
+        _other.Redirect = url => url.Replace("someone-else", "xml", StringComparison.Ordinal);
+        await RefusedAsync(host, $"/smpquery/{Uri.EscapeDataString(other.UriEncoded)}/{DocumentType}", HttpStatusCode.InternalServerError, "the answer is about the participant");
+
+        _other.Redirect = url => url.Replace(Redirected, DocumentType, StringComparison.Ordinal);
+        await RefusedAsync(host, $"/smpquery/{Id}/{Redirected}", HttpStatusCode.InternalServerError, "the answer is about the document type");
     }
 
     [TestMethod]
@@ -254,6 +277,8 @@ public class RemoteQueryTests : DatabaseTestBase
 
         public Func<string, string>? Change { get; set; }
 
+        public Func<string, string>? Redirect { get; set; }
+
         public List<string> Calls { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -265,7 +290,7 @@ public class RemoteQueryTests : DatabaseTestBase
                 throw new HttpRequestException("There is no network in the tests");
             }
 
-            using var answer = await Client.GetAsync(request.RequestUri.PathAndQuery, cancellationToken);
+            using var answer = await Client.GetAsync(Redirect is null ? request.RequestUri.PathAndQuery : Redirect(request.RequestUri.PathAndQuery), cancellationToken);
             var bytes = await answer.Content.ReadAsByteArrayAsync(cancellationToken);
             return new HttpResponseMessage(answer.StatusCode) { Content = new ByteArrayContent(Change is null ? bytes : System.Text.Encoding.UTF8.GetBytes(Change(System.Text.Encoding.UTF8.GetString(bytes)))) };
         }

@@ -1,4 +1,5 @@
 import { application } from './application'
+import { watchEffect } from 'vue'
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
 import AccessPointListView from './views/AccessPointListView.vue'
 import AccessPointView from './views/AccessPointView.vue'
@@ -115,6 +116,10 @@ export const router = createRouter({
   scrollBehavior: (to, from, saved) => saved ?? (to.name === from.name && to.meta.isList ? false : { top: 0 }),
 })
 
-router.afterEach((to) => {
-  document.title = `${to.meta.title} – ${application.name} administration`
+// the name is known only after the first page
+watchEffect(() => {
+  const { title } = router.currentRoute.value.meta
+  if (title) {
+    document.title = `${title} – ${application.name} administration`
+  }
 })

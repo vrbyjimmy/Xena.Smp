@@ -111,7 +111,6 @@ public sealed class OutboundTests
             await Assert.ThrowsExactlyAsync<HttpRequestException>(() => SendAsync(false));
 
             await File.WriteAllTextAsync(truststore, serverCertificate.ExportCertificatePem());
-            File.SetLastWriteTimeUtc(truststore, DateTime.UtcNow.AddMinutes(1));
             stores.ReloadIfChanged();
             await SendAsync(false);
             Assert.AreEqual(TestKeys.Rsa.Thumbprint, thumbprint);
@@ -128,19 +127,94 @@ public sealed class OutboundTests
             Assert.AreEqual(TestKeys.Ec.Thumbprint, key.Signer!.Certificate.Thumbprint);
             Assert.IsNotNull(stores.Keystore.Error);
 
-            // never the authorities of the system instead
-            var ex = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => SendAsync(false));
+            Assert.AreEqual(TestKeys.Ec.Thumbprint, stores.Keystore.Certificates[0].Thumbprint);
+
+            // the authorities of before stay, and at the start never those of the system instead
+            Assert.Contains("the one before is still used", stores.Truststore.Error!);
+            await SendAsync(false);
+            var atStart = new SmpCertificateStores(key, options, NullLogger<SmpCertificateStores>.Instance);
+            using var refusing = new SmpOutboundHttp(key, atStart, options);
+            var ex = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => SendByAsync(refusing, false));
             StringAssert.Contains(ex.Message, "can not be loaded");
 
-            Task SendAsync(bool isDirectory)
+            Task SendAsync(bool isDirectory) => SendByAsync(http, isDirectory);
+
+            Task SendByAsync(SmpOutboundHttp by, bool isDirectory)
             {
                 var message = new HttpRequestMessage(HttpMethod.Get, server.Urls.Single());
-                return http.SendAsync(message, TimeSpan.FromSeconds(10), CancellationToken.None, isDirectory);
+                return by.SendAsync(message, TimeSpan.FromSeconds(10), CancellationToken.None, isDirectory);
             }
         }
         finally
         {
             Array.ForEach(new[] { keystore, directoryKeystore, truststore }, File.Delete);
+        }
+    }
+
+    /// <summary>A mounted secret of Kubernetes: the file is a link to one in a folder that is a link too, and only that one is changed.</summary>
+    [TestMethod]
+    public void Truststore_OfAReplacedFolder_IsLoadedAgain()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // links need a right there, and Kubernetes mounts them on Linux
+            return;
+        }
+
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string InFolder(string name) => Path.Combine(folder, name);
+            foreach (var (name, certificate) in new[] { ("1", TestKeys.Rsa), ("2", TestKeys.Ec) })
+            {
+                Directory.CreateDirectory(InFolder(name));
+                File.WriteAllText(Path.Combine(folder, name, "ca.pem"), certificate.ExportCertificatePem());
+            }
+
+            Directory.CreateSymbolicLink(InFolder("data"), InFolder("1"));
+            File.CreateSymbolicLink(InFolder("ca.pem"), Path.Combine("data", "ca.pem"));
+            using var key = new SmpSigningKey(TestKeys.Rsa);
+            var stores = new SmpCertificateStores(key, Options.Create(new SmpServerOptions { Truststore = { Path = InFolder("ca.pem") } }), NullLogger<SmpCertificateStores>.Instance);
+            Assert.AreEqual(TestKeys.Rsa.Thumbprint, stores.Truststore.Certificates.Single().Thumbprint);
+
+            Directory.Delete(InFolder("data"));
+            Directory.CreateSymbolicLink(InFolder("data"), InFolder("2"));
+            stores.ReloadIfChanged();
+            Assert.AreEqual(TestKeys.Ec.Thumbprint, stores.Truststore.Certificates.Single().Thumbprint);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>A proxy may be in the private network, but must not be asked for what is there.</summary>
+    [TestMethod]
+    public async Task OtherSmp_ThroughAProxy_MustBePublic()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var options = Options.Create(new SmpServerOptions { HttpProxy = { Address = "http://" + listener.LocalEndpoint } });
+        using var key = new SmpSigningKey(TestKeys.Rsa);
+        using var http = new SmpOutboundHttp(key, new SmpCertificateStores(key, options, NullLogger<SmpCertificateStores>.Instance), options);
+        foreach (var url in new[] { "http://169.254.169.254/latest", "https://10.0.0.5/", "http://localhost/" })
+        {
+            var ex = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => http.GetRemoteAsync(new Uri(url), CancellationToken.None), url);
+            Assert.Contains("no public address", ex.Message);
+        }
+
+        Assert.IsFalse(listener.Pending());
+        foreach (var (url, request) in new[] { ("http://93.184.215.14/x", "GET http://93.184.215.14/x"), ("https://93.184.215.14/x", "CONNECT 93.184.215.14:443") })
+        {
+            using var enough = new CancellationTokenSource();
+            var call = http.GetRemoteAsync(new Uri(url), enough.Token);
+            using (var connection = await listener.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(10)))
+            {
+                using var reader = new StreamReader(connection.GetStream());
+                Assert.StartsWith(request, (await reader.ReadLineAsync())!);
+                await enough.CancelAsync();
+                await Assert.ThrowsAsync<OperationCanceledException>(() => call);
+            }
         }
     }
 

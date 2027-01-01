@@ -109,7 +109,7 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:Rest:BasicAuthEnabled` | `true` | Accept `Authorization: Basic` (user name and password) beside API tokens. |
 | `Smp:Rest:DeleteNotFoundOk` | `false` | Answer a DELETE of something that does not exist with 204 instead of 404. |
 | `Smp:Rest:LogExceptions` | `false` | Write the whole exception of a request that failed to the log, with its stack trace. |
-| `Smp:Rest:RemoteQueryEnabled`, `RemoteQueryTimeout`, `RemoteQueryPrivateNetworks` | `false`, 30 s, `false` | Let everybody [look up participants of other SMPs](#participants-of-other-smps), how long a call of the other SMP may take, and whether it may be in a private network. |
+| `Smp:Rest:RemoteQueryEnabled`, `RemoteQueryTimeout`, `RemoteQueryParallelism`, `RemoteQueryPrivateNetworks` | `false`, 30 s, 16, `false` | Let everybody [look up participants of other SMPs](#participants-of-other-smps), how long a call of the other SMP may take, how many lookups a node does at a time (the others wait, after 10 seconds they are answered 503), and whether it may be in a private network. |
 | `Smp:Rest:MaxRequestBodySize`, `MaxImportBodySize` | 10 MB, 512 MB | The largest request body of the API and of an import. |
 | `Smp:ReadOnly` | `false` | A node that only answers the public queries: no writing API, no import or export, no administration. It writes neither to the database nor to Garnet; see [Several nodes](#several-nodes). |
 | `Smp:TimeZone` | `UTC` | The time zone of the times in the database, and of dates and times without a zone in requests (`smp.timezone` of phoss-SMP), e.g. `Europe/Vienna`. Set it only for a database of phoss-SMP that had it, and never change it later. |
@@ -147,7 +147,7 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:OpenTelemetry:Endpoint` | `http://localhost:4317` | The address of the collector (OTLP over gRPC). |
 | `Smp:OpenTelemetry:MetricsInterval` | 30 s | How often the metrics are sent. |
 
-The files of the certificates and of the names can be replaced while the server runs: each node looks once a minute whether they have changed, and an administrator can load them at once (on the node that answers). A file that can not be read is a problem on the page "Tasks and problems", and the former one stays in use.
+The files of the certificates and of the names can be replaced while the server runs: each node looks once a minute whether they have changed, and an administrator can load them at once (on the node that answers). When a file can not be read then, the former certificates or names stay in use, and the page "Tasks and problems" tells it. At the start there are no former ones: then nothing is sent to the SML or the Peppol Directory over HTTPS without the configured truststore, and the built-in names are used.
 
 ### Docker
 
@@ -273,7 +273,7 @@ As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity 
 
 ### Participants of other SMPs
 
-With `Smp:Rest:RemoteQueryEnabled`, `/smpquery/` and `/businesscardquery/` answer as JSON what the SMP of any participant says about it. The server finds that SMP by the DNS of the configured SML, asks it, follows one redirect and checks the signature. It calls only `http` and `https` URLs at public addresses, so that nobody reaches the servers beside it by this way. As in phoss-SMP it is off (and answered 412), because everybody can make the server send requests by it.
+With `Smp:Rest:RemoteQueryEnabled`, `/smpquery/` and `/businesscardquery/` answer as JSON what the SMP of any participant says about it. The server finds that SMP by the DNS of the configured SML, asks it, follows one redirect and checks the signature. Whose certificate signed it is checked only with `Smp:Truststore`; else the answer tells the certificate (`signatureCertificateDetails`). It calls only `http` and `https` URLs at public addresses, so that nobody reaches the servers beside it by this way. With an HTTP proxy it checks the addresses that it can find itself; the proxy should refuse those of the private network too. As in phoss-SMP it is off (and answered 412), because everybody can make the server send requests by it.
 
 ### The web application of the administration
 
@@ -300,7 +300,7 @@ The web application uses a JSON API below `/api`, in the same process as the pub
 | `GET`, `POST /api/service-groups`, `/api/endpoints`, `/api/redirects`, `/api/business-cards` (lists: `search`, `skip`, `take`) | users with the role "Config" |
 | `GET`, `PUT`, `DELETE /api/service-group?id=`, `/api/endpoint?serviceGroupId=&documentTypeId=&processId=&endpointId=`, `/api/redirect?serviceGroupId=&documentTypeId=`, `/api/business-card?serviceGroupId=`; `DELETE /api/endpoints?serviceGroupId=&documentTypeId=&processId=` (all of a process or document type) | users with the role "Config" |
 | `POST /api/business-card/push?serviceGroupId=`, `POST /api/business-cards/push` (all, in the background; the result is a job) | users with the role "Config" |
-| `GET`, `POST /api/transport-profiles`, `PUT`, `DELETE /api/transport-profile?id=`, `GET /api/form-options`, `/api/owners`, `/api/overview` | users with the role "Config" |
+| `GET`, `POST /api/transport-profiles`, `POST /api/transport-profiles/defaults` (adds those of Peppol that are missing), `PUT`, `DELETE /api/transport-profile?id=`, `GET /api/form-options`, `/api/owners`, `/api/overview` | users with the role "Config" |
 | `GET /api/access-points`, `GET /api/access-points/{id}`; `POST`, `PUT`, `DELETE` | users with the role "Config"; administrators |
 | `/api/users`, `/api/user-groups`, `/api/roles`, `/api/api-tokens` | administrators |
 | `GET /api/access-points/{id}/endpoint-count`; `POST /api/access-points/{id}/use-for-matching-endpoints` | users with the role "Config"; administrators |
