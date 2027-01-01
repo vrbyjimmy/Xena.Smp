@@ -46,6 +46,9 @@ public sealed record SettingsRequest
 /// <summary>The runtime settings. As in phoss-SMP, every user of the administration may change them.</summary>
 internal static class SmpSettingsEndpoints
 {
+    // of the column
+    private const int SettingMaxLength = 500;
+
     public static void Map(IEndpointRouteBuilder api)
     {
         var settings = api.MapGroup("/settings").RequireAuthorization(SmpLoginCookies.UserPolicy);
@@ -53,36 +56,38 @@ internal static class SmpSettingsEndpoints
         settings.MapPut(string.Empty, async (SettingsRequest request, SettingsManager manager, SmlInfoManager smls, SmpSigningKey signingKey, CancellationToken cancellationToken) =>
         {
             // the checks of PageSecureSMPSettings
-            List<SmpAdminError> errors = [];
+            var errors = new SmpFormErrors();
             var smlInfo = string.IsNullOrWhiteSpace(request.SmlInfoId) ? null : await smls.GetAsync(request.SmlInfoId.Trim(), cancellationToken);
             if (smlInfo is null && !string.IsNullOrWhiteSpace(request.SmlInfoId))
             {
-                errors.Add(new SmpAdminError("UnknownSml", $"The SML '{request.SmlInfoId.Trim()}' does not exist"));
+                errors.Add("smlInfoId", "UnknownSml", $"The SML '{request.SmlInfoId.Trim()}' does not exist");
             }
             else if (smlInfo is null && request.SmlEnabled)
             {
-                errors.Add(new SmpAdminError("SmlMissing", "An SML must be selected when the SML is used"));
+                errors.Add("smlInfoId", "SmlMissing", "An SML must be selected when the SML is used");
             }
 
             if (request.SmlEnabled && signingKey.Signer is null)
             {
-                errors.Add(new SmpAdminError("KeystoreInvalid", "The SML can not be used, because the keystore of the configuration is missing or invalid"));
+                errors.Add("smlEnabled", "KeystoreInvalid", "The SML can not be used, because the keystore of the configuration is missing or invalid");
             }
 
             var directory = request.DirectoryHostName?.Trim() ?? string.Empty;
             if (directory.Length == 0 && request.DirectoryIntegrationEnabled)
             {
-                errors.Add(new SmpAdminError("DirectoryHostNameMissing", "The URL of the Peppol Directory is needed when the Directory is used"));
+                errors.Add("directoryHostName", "DirectoryHostNameMissing", "The URL of the Peppol Directory is needed when the Directory is used");
             }
             else if (directory.Length > 0 && !(Uri.TryCreate(directory, UriKind.Absolute, out var url) && url.Scheme is "http" or "https"))
             {
-                errors.Add(new SmpAdminError("DirectoryHostNameInvalid", "The URL of the Peppol Directory must be an http or https URL"));
+                errors.Add("directoryHostName", "DirectoryHostNameInvalid", "The URL of the Peppol Directory must be an http or https URL");
             }
 
-            if (errors.Count > 0)
+            if (directory.Length > SettingMaxLength)
             {
-                throw new SmpAdminException(StatusCodes.Status400BadRequest, errors);
+                errors.Add("directoryHostName", "TooLong", $"The URL may have at most {SettingMaxLength} characters");
             }
+
+            errors.ThrowIfAny();
 
             await manager.UpdateAsync(
                 new SmpSettings

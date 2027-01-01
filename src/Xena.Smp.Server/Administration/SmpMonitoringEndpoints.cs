@@ -4,6 +4,8 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using Xena.Smp.Data;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Paging;
 
@@ -31,6 +33,12 @@ public sealed record AuditPageResponse(IReadOnlyList<AuditEntryResponse> Items, 
 public sealed record JobResponse(
     string Id, string JobType, string Description, DateTimeOffset Start, DateTimeOffset End, bool Success, string UserId, string? UserName, string? ResultType, string? Result);
 
+/// <summary>What runs now, on any node.</summary>
+/// <param name="Sml">A comparison with the SML, or a repair of its differences.</param>
+/// <param name="DirectoryPush">All business cards are being sent to the Peppol Directory.</param>
+/// <param name="Import">An import of service groups.</param>
+public sealed record RunningJobsResponse(bool Sml, bool DirectoryPush, bool Import);
+
 /// <summary>The audit trail, the results of long running jobs and the change of the system message, for administrators.</summary>
 internal static class SmpMonitoringEndpoints
 {
@@ -55,11 +63,18 @@ internal static class SmpMonitoringEndpoints
             return await messages.GetAsync(cancellationToken);
         });
 
-        api.MapGet("/jobs", async (int? skip, int? take, LongRunningJobManager jobs, UserDirectory directory, CancellationToken cancellationToken) =>
+        api.MapGet("/jobs", async (string? type, int? skip, int? take, LongRunningJobManager jobs, UserDirectory directory, CancellationToken cancellationToken) =>
         {
-            var page = await jobs.GetPageAsync(SmpUserEndpoints.GetPaging(skip, take), cancellationToken);
+            var page = await jobs.GetPageAsync(SmpUserEndpoints.GetPaging(skip, take), type is null ? null : [type], cancellationToken);
             var names = await directory.GetNamesAsync(page.Items.Select(j => j.UserId), cancellationToken);
-            return new PagedResult<JobResponse>([.. page.Items.Select(j => ToResponse(j, names) with { ResultType = null, Result = null })], page.TotalCount);
+            return new PagedResult<JobResponse>([.. page.Items.Select(j => ToSummary(j, names))], page.TotalCount);
+        });
+
+        // on any node; a finished one is in the list
+        api.MapGet("/jobs/running", async (IDbContextFactory<SmpDbContext> contextFactory, CancellationToken cancellationToken) =>
+        {
+            var held = await SmpClusterLock.GetHeldAsync(contextFactory, [SmpClusterLock.SmlReconciliation, SmpClusterLock.DirectoryPush, SmpClusterLock.ServiceGroupImport], cancellationToken);
+            return new RunningJobsResponse(held.Contains(SmpClusterLock.SmlReconciliation), held.Contains(SmpClusterLock.DirectoryPush), held.Contains(SmpClusterLock.ServiceGroupImport));
         });
         api.MapGet("/jobs/{id}", async (string id, LongRunningJobManager jobs, UserDirectory directory, CancellationToken cancellationToken) =>
         {
@@ -70,8 +85,11 @@ internal static class SmpMonitoringEndpoints
             await jobs.DeleteAsync(id, cancellationToken) ? TypedResults.NoContent() : throw NoJob(id));
     }
 
-    private static SmpNotFoundException NoJob(string id) => new($"There is no result of a job '{id}'");
+    public static SmpNotFoundException NoJob(string id) => new($"There is no result of a job '{id}'");
 
-    private static JobResponse ToResponse(SmpJobResult job, IReadOnlyDictionary<string, string> names)
+    /// <summary>A job in a list.</summary>
+    public static JobResponse ToSummary(SmpJobResult job, IReadOnlyDictionary<string, string> names) => ToResponse(job, names) with { ResultType = null, Result = null };
+
+    public static JobResponse ToResponse(SmpJobResult job, IReadOnlyDictionary<string, string> names)
         => new(job.Id, job.JobType, job.Description, job.Start, job.End, job.Success, job.UserId, names.GetValueOrDefault(job.UserId), job.ResultType, job.Result);
 }

@@ -52,8 +52,17 @@ public sealed class SmpAdminException(int status, IReadOnlyList<SmpAdminError> e
     /// <summary>The reasons.</summary>
     public IReadOnlyList<SmpAdminError> Errors => errors;
 
+    /// <summary>The field of the form of a user that an error of ASP.NET Core Identity is about.</summary>
+    private static string? GetField(string code, string passwordField) => code switch
+    {
+        nameof(IdentityErrorDescriber.DuplicateUserName) or nameof(IdentityErrorDescriber.InvalidUserName) => "userName",
+        nameof(IdentityErrorDescriber.DuplicateEmail) or nameof(IdentityErrorDescriber.InvalidEmail) => "email",
+        nameof(IdentityErrorDescriber.PasswordMismatch) => null,
+        _ => code.StartsWith("Password", StringComparison.Ordinal) ? passwordField : null,
+    };
+
     /// <summary>Throws when a change of ASP.NET Core Identity was refused.</summary>
-    public static void ThrowIfFailed(IdentityResult result)
+    public static void ThrowIfFailed(IdentityResult result, string passwordField = "password")
     {
         ArgumentNullException.ThrowIfNull(result);
         if (!result.Succeeded)
@@ -61,7 +70,7 @@ public sealed class SmpAdminException(int status, IReadOnlyList<SmpAdminError> e
             var status = result.Errors.Any(e => e.Code is SmpUserStore.LastAdministratorCode or nameof(IdentityErrorDescriber.DuplicateUserName) or nameof(IdentityErrorDescriber.ConcurrencyFailure))
                 ? StatusCodes.Status409Conflict
                 : StatusCodes.Status400BadRequest;
-            throw new SmpAdminException(status, [.. result.Errors.Select(e => new SmpAdminError(e.Code, e.Description))]);
+            throw new SmpAdminException(status, [.. result.Errors.Select(e => new SmpAdminError(e.Code, e.Description) { Field = GetField(e.Code, passwordField) })]);
         }
     }
 }

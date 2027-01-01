@@ -44,6 +44,12 @@ public sealed record AccessPointResponse(string Id, string Version, string Name,
     }
 }
 
+/// <summary>Which endpoints shall use the Access Point: those with its certificate, and its URL too unless this is off.</summary>
+public sealed record MatchingEndpointsRequest(bool RequireSameUrl);
+
+/// <summary>A number of endpoints.</summary>
+public sealed record EndpointCountResponse(long Count);
+
 /// <summary>A change of a transport profile.</summary>
 public sealed record TransportProfileRequest(string? Name, bool IsDeprecated);
 
@@ -73,6 +79,16 @@ internal static class SmpSharedDataEndpoints
         });
         administrators.MapDelete("/access-points/{id}", async (string id, AccessPointManager manager, CancellationToken cancellationToken)
             => await manager.DeleteAsync(id, cancellationToken) ? TypedResults.NoContent() : throw NoAccessPoint());
+        administrators.MapPost("/access-points/{id}/use-for-matching-endpoints", async (
+            string id, MatchingEndpointsRequest request, AccessPointManager manager, ServiceInformationManager information, CancellationToken cancellationToken) =>
+        {
+            var accessPoint = await manager.GetAsync(id, cancellationToken) ?? throw NoAccessPoint();
+            return string.IsNullOrEmpty(accessPoint.Certificate)
+                ? throw new SmpPreconditionFailedException("The Access Point has no certificate by which endpoints could be found")
+                : new EndpointCountResponse(await information.UseAccessPointForMatchingEndpointsAsync(id, request.RequireSameUrl, cancellationToken));
+        });
+        api.MapGet("/access-points/{id}/endpoint-count", async (string id, ServiceInformationManager information, CancellationToken cancellationToken)
+            => new EndpointCountResponse(await information.GetEndpointCountUsingAccessPointAsync(id, cancellationToken)));
 
         api.MapGet("/transport-profiles", (TransportProfileManager manager, CancellationToken cancellationToken) => manager.GetAllAsync(cancellationToken));
 

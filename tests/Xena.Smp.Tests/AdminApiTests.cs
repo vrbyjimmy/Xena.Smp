@@ -38,6 +38,16 @@ public sealed class AdminApiTests : ManagementApiTestBase
             ("DELETE", "/api/business-card", false), ("POST", "/api/business-card/push", false), ("POST", "/api/business-cards/push", false),
             ("GET", "/api/access-points", false), ("GET", "/api/access-points/x", false), ("POST", "/api/access-points", true), ("PUT", "/api/access-points/x", true), ("DELETE", "/api/access-points/x", true),
             ("GET", "/api/transport-profiles", false), ("POST", "/api/transport-profiles", false), ("PUT", "/api/transport-profile?id=x", false), ("DELETE", "/api/transport-profile?id=x", false),
+            ("POST", "/api/access-points/x/use-for-matching-endpoints", true), ("GET", "/api/access-points/x/endpoint-count", false), ("GET", "/api/jobs/running", true),
+            ("GET", "/api/smls", false), ("GET", "/api/smls/x", false), ("POST", "/api/smls", true), ("PUT", "/api/smls/x", true), ("DELETE", "/api/smls/x", true),
+            ("GET", "/api/sml/registration", true), ("POST", "/api/sml/registration", true), ("PUT", "/api/sml/registration", true), ("DELETE", "/api/sml/registration", true),
+            ("GET", "/api/sml/participant-count", true), ("POST", "/api/sml/certificate", true),
+            ("GET", "/api/sml/comparisons", true), ("POST", "/api/sml/comparisons", true), ("GET", "/api/sml/comparisons/x", true), ("GET", "/api/sml/comparisons/x/participants", true),
+            ("GET", "/api/sml/comparisons/x/report", true), ("POST", "/api/sml/comparisons/x/repair", true),
+            ("GET", "/api/migrations", false), ("POST", "/api/migrations/outbound", false), ("POST", "/api/migrations/inbound", false), ("POST", "/api/migrations/x/renew", false),
+            ("POST", "/api/migrations/x/cancel", false), ("POST", "/api/migrations/x/finalize", false), ("DELETE", "/api/migrations/x", false), ("POST", "/api/dns-check", false),
+            ("GET", "/api/export/own", false), ("GET", "/api/export/service-group", false), ("GET", "/api/export/all", true), ("GET", "/api/export/owner", true),
+            ("GET", "/api/export/outbound-migrations", true), ("POST", "/api/import", true),
         ];
         var admin = await AdminAsync();
         await admin.CallAsync(HttpMethod.Post, "/api/users", NewUser("config@example.org", "ugconfig"), HttpStatusCode.Created);

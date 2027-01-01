@@ -20,6 +20,7 @@ using Xena.Smp.Data.Managers;
 using Xena.Smp.Domain;
 using Xena.Smp.Exchange;
 using Xena.Smp.Extensions;
+using Xena.Smp.Identifiers;
 using Xena.Smp.Paging;
 using Xena.Smp.Publishing;
 using Xena.Smp.Server.PeppolDirectory;
@@ -96,13 +97,17 @@ public sealed partial class SmpExchangeApi(
     }
 
     /// <summary>Exports one service group (<c>GET /exchange/export/specific/{sg}/xml/v1</c>); its owner or an administrator.</summary>
-    public async Task ExportSpecificAsync(HttpContext context, string pathServiceGroupId, SmpApiUser user)
+    public Task ExportSpecificAsync(HttpContext context, string pathServiceGroupId, SmpApiUser user)
+        => ExportSpecificAsync(context, serviceGroupApi.ParseServiceGroupId(pathServiceGroupId), user);
+
+    /// <inheritdoc cref="ExportSpecificAsync(HttpContext, string, SmpApiUser)"/>
+    public async Task ExportSpecificAsync(HttpContext context, ParticipantIdentifier participantId, SmpApiUser user)
     {
         ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(participantId);
         ArgumentNullException.ThrowIfNull(user);
-        var participantId = serviceGroupApi.ParseServiceGroupId(pathServiceGroupId);
         var serviceGroup = await serviceGroups.GetAsync(participantId, context.RequestAborted)
-            ?? throw SmpServiceGroupApi.UnknownServiceGroup(pathServiceGroupId);
+            ?? throw SmpServiceGroupApi.UnknownServiceGroup(participantId.UriEncoded);
         if (!user.IsAdministrator && serviceGroup.OwnerId != user.Id)
         {
             throw new SmpUnauthorizedException($"User '{user.UserName}' does not own '{serviceGroup.Id}'");
@@ -120,7 +125,7 @@ public sealed partial class SmpExchangeApi(
         ArgumentNullException.ThrowIfNull(context);
         RequireAdministrator(user, "export the service groups of migrations");
         var ct = context.RequestAborted;
-        var page = await migrations.GetPageAsync(ParticipantMigrationDirection.Outbound, ParticipantMigrationState.InProgress, new PagingSpec(0, int.MaxValue), null, ct);
+        var page = await migrations.GetPageAsync(ParticipantMigrationDirection.Outbound, ParticipantMigrationState.InProgress, new PagingSpec(0, int.MaxValue), cancellationToken: ct);
         var list = new List<SmpServiceGroup>();
         foreach (var migration in page.Items)
         {
