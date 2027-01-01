@@ -233,6 +233,30 @@ public sealed class ServerApiTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task PeriodicService_ThatFailsWhileTheServerStops_DoesNotFailTheStop()
+    {
+        using var service = new FailingAtStop();
+        await service.StartAsync(CancellationToken.None);
+        await service.Started.Task;
+        await service.StopAsync(CancellationToken.None);
+        Assert.IsTrue(service.ExecuteTask!.IsCompletedSuccessfully);
+    }
+
+    private sealed class FailingAtStop() : SmpPeriodicService("Failing", TimeSpan.FromHours(1), new SmpPeriodicTasks(), TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance)
+    {
+        public TaskCompletionSource Started { get; } = new();
+
+        protected override bool RunsAtStart => true;
+
+        protected override async Task RunAsync(CancellationToken cancellationToken)
+        {
+            Started.SetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            throw new InvalidOperationException("no database");
+        }
+    }
+
+    [TestMethod]
     public async Task NetworkTools_TellWhatTheServerReaches()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -308,31 +332,43 @@ public sealed class ServerApiTests : ManagementApiTestBase
                 while (true)
                 {
                     using var client = await _listener.AcceptTcpClientAsync();
-                    using var reader = new StreamReader(client.GetStream(), Encoding.UTF8);
-                    await using var writer = new StreamWriter(client.GetStream(), new UTF8Encoding(false)) { NewLine = "\r\n", AutoFlush = true };
-                    OnConnect?.Invoke();
-                    await writer.WriteLineAsync("220 test");
-                    while (await reader.ReadLineAsync() is { } line)
-                    {
-                        if (line == "DATA")
-                        {
-                            await writer.WriteLineAsync("354 go on");
-                            var mail = new StringBuilder();
-                            while (await reader.ReadLineAsync() is { } text && text != ".")
-                            {
-                                mail.AppendLine(text);
-                            }
-
-                            Mails.Add(mail.ToString());
-                        }
-
-                        await writer.WriteLineAsync(line.StartsWith("MAIL", StringComparison.Ordinal) && NeedsLogin ? "530 log in" : line.StartsWith("MAIL", StringComparison.Ordinal) && IsRefusing ? "550 no" : line == "QUIT" ? "221 bye" : "250 ok");
-                    }
+                    await ServeAsync(client);
                 }
             }
-            catch (Exception ex) when (ex is SocketException or ObjectDisposedException or IOException)
+            catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
             {
                 // the test has ended
+            }
+        }
+
+        private async Task ServeAsync(TcpClient client)
+        {
+            try
+            {
+                using var reader = new StreamReader(client.GetStream(), Encoding.UTF8);
+                await using var writer = new StreamWriter(client.GetStream(), new UTF8Encoding(false)) { NewLine = "\r\n", AutoFlush = true };
+                OnConnect?.Invoke();
+                await writer.WriteLineAsync("220 test");
+                while (await reader.ReadLineAsync() is { } line)
+                {
+                    if (line == "DATA")
+                    {
+                        await writer.WriteLineAsync("354 go on");
+                        var mail = new StringBuilder();
+                        while (await reader.ReadLineAsync() is { } text && text != ".")
+                        {
+                            mail.AppendLine(text);
+                        }
+
+                        Mails.Add(mail.ToString());
+                    }
+
+                    await writer.WriteLineAsync(line.StartsWith("MAIL", StringComparison.Ordinal) && NeedsLogin ? "530 log in" : line.StartsWith("MAIL", StringComparison.Ordinal) && IsRefusing ? "550 no" : line == "QUIT" ? "221 bye" : "250 ok");
+                }
+            }
+            catch (IOException)
+            {
+                // the client went away; the next one is served
             }
         }
     }

@@ -63,9 +63,9 @@ public abstract partial class SmpPeriodicService(string name, TimeSpan interval,
             }
             while (await timer.WaitForNextTickAsync(stoppingToken));
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException || (ex is not OutOfMemoryException && stoppingToken.IsCancellationRequested))
         {
-            // the server stops
+            // the server stops: what fails then is not to fail the stop
         }
     }
 
