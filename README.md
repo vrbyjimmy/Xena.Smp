@@ -30,8 +30,9 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | Writing REST API, Access Point REST API, bulk changes, import and export, status and readiness | done |
 | SML: registration of participants and of the SMP, change of the certificate, comparison and repair, DNS check; Peppol Directory; participant migration between SMPs | done; what has no REST call comes with the administration |
 | Users, roles, user groups, API tokens and two-factor logins (ASP.NET Core Identity on the tables of phoss-SMP) | done |
-| [API of the administration](#the-api-of-the-administration): logins with TOTP, users, user groups, API tokens, settings, audit trail, system message, long-running jobs | done |
-| Web application of the administration (Vue 3) and Docker image | planned |
+| [API of the administration](#the-api-of-the-administration): logins with TOTP, users, user groups, API tokens, settings, audit trail, system message, long-running jobs, service groups, endpoints, redirects, business cards, Access Points, transport profiles | done |
+| [Web application of the administration](#the-web-application-of-the-administration) (Vue 3, TypeScript): login, service groups, endpoints with Access Points, redirects, business cards, own account | done |
+| The other pages of the web application: users, settings, Access Points, transport profiles, SML, migrations, import and export, audit trail; Docker image | planned |
 | The same database structure as phoss-SMP with the Access Points of the fork | done |
 | Taking over a phoss-SMP database | [planned](docs/port-plan.md#1-the-same-database-structure) |
 | Cache as in the fork of phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | [planned](docs/port-plan.md#2-the-cache-as-in-the-fork) |
@@ -42,6 +43,7 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 *   `src/Xena.Smp.Core`: the domain model, without a database.
 *   `src/Xena.Smp.Data`: the EF Core model, its migrations and the managers that read and change the data.
 *   `src/Xena.Smp.Server`: the ASP.NET Core server with the public REST API, the API of the administration and the cache.
+*   `src/Xena.Smp.Web`: the web application of the administration (Vue 3, TypeScript, Vite), which the server serves.
 *   `tests/Xena.Smp.Tests`: tests on a real PostgreSQL and a Garnet in the test process.
 
 ## Using the storage
@@ -216,9 +218,28 @@ As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity 
 *   The TLS certificate and the host name of the SML and of the Peppol Directory are always checked.
 *   A repair of differences to the SML leaves out those that are gone by the time they are sent, and refuses a comparison with another SML or another SMP ID. The DNS check tells a participant that is not registered from a lookup that failed.
 
+### The web application of the administration
+
+The server serves it at `/admin/`, and `/` leads there. Log in as the first administrator (`Smp:InitialAdministrator`) or as another user with the role "Config". As in phoss-SMP, such a user may change all service groups, not only the own ones. A node with `Smp:ReadOnly` has neither the web application nor its API.
+
+It is built by npm (Node.js 22.12 or later) into `src/Xena.Smp.Server/wwwroot/admin`:
+
+```bash
+cd src/Xena.Smp.Web
+npm ci
+npm run build
+```
+
+`dotnet publish` does this by itself and puts it beside the server (`-p:SkipWebApplication=true` leaves it out). To work on it, run the server and `npm run dev`; `XENA_SMP_SERVER` is the address of the server (`https://localhost:5001`).
+
+*   All of it comes from the server itself, and the content security policy allows nothing else. The QR code of the two-factor login is drawn in the browser.
+*   When a login ends, the page stays below the login form, with everything that was entered.
+*   A record that someone else has changed meanwhile is not overwritten: the page says so and can load it again.
+*   The days of the validity of an endpoint are in UTC, and it ends at the start of its last day, as in phoss-SMP. A time set by the REST API stays as long as its day is not changed.
+
 ### The API of the administration
 
-The web application of the administration will use a JSON API below `/api`, in the same process as the public API. For programs there is the REST API above with its API tokens; this one is for a browser and may change with the web application.
+The web application uses a JSON API below `/api`, in the same process as the public API. For programs there is the REST API above with its API tokens; this one is for a browser and may change with the web application.
 
 | Call | Who |
 | --- | --- |
@@ -226,13 +247,18 @@ The web application of the administration will use a JSON API below `/api`, in t
 | `GET`, `PUT /api/system-message` | anyone reads it; administrators |
 | `PUT /api/account/password`, `/api/account/two-factor` (set up, confirm, recovery codes, disable) | the user, for the own account |
 | `GET`, `PUT /api/settings` | users with the role "Config" |
+| `GET`, `POST /api/service-groups`, `/api/endpoints`, `/api/redirects`, `/api/business-cards` (lists: `search`, `skip`, `take`) | users with the role "Config" |
+| `GET`, `PUT`, `DELETE /api/service-group?id=`, `/api/endpoint?serviceGroupId=&documentTypeId=&processId=&endpointId=`, `/api/redirect?serviceGroupId=&documentTypeId=`, `/api/business-card?serviceGroupId=`; `DELETE /api/endpoints?serviceGroupId=&documentTypeId=&processId=` (all of a process or document type) | users with the role "Config" |
+| `POST /api/business-card/push?serviceGroupId=`, `POST /api/business-cards/push` (all, in the background; the result is a job) | users with the role "Config" |
+| `GET`, `POST /api/transport-profiles`, `PUT`, `DELETE /api/transport-profile?id=`, `GET /api/form-options`, `/api/owners`, `/api/overview` | users with the role "Config" |
+| `GET /api/access-points`, `GET /api/access-points/{id}`; `POST`, `PUT`, `DELETE` | users with the role "Config"; administrators |
 | `/api/users`, `/api/user-groups`, `/api/roles`, `/api/api-tokens` | administrators |
 | `GET /api/audit`, `GET /api/jobs`, `GET`, `DELETE /api/jobs/{id}` | administrators |
 
 *   **Logins.** Users with the role "Config" may log in; the user groups "Administrators" and "Config user" give it. With two-factor authentication the password is followed by the code of the authenticator app or by a recovery code. The login is a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) that is valid on every node. Each call reads the user again, so a new password, a disabled user or a lost role counts at once on all nodes. A logout ends the logins of the user in all browsers. Only `GET /api/session` extends a login: the web application calls it while it is used, but not at the same time as a change of the password or the two-factor login.
 *   **Guessing.** After 5 wrong passwords or codes a user is locked out for 5 minutes. A client address is limited too, per node; behind a reverse proxy its address comes from `X-Forwarded-For` (or `Forwarded`), which is believed only from the same machine and from `Smp:TrustedProxies`. The proxy must set or append this header itself, as it does with the protocol: what a client wrote alone must not reach the server. If the proxy is not listed, all users share its limit.
 *   **Calls from other sites.** Every call that changes something needs the header `X-Xena-Smp` with any value, which a page of another site can not send.
-*   **Errors** are `{"status": 409, "errors": [{"code": "DuplicateUserName", "message": "..."}]}`. A change of a user, a user group or the settings needs the `version` that was read with it; when someone else has changed it since, the answer is 409 `Outdated`.
+*   **Errors** are `{"status": 409, "errors": [{"code": "DuplicateUserName", "message": "..."}]}`. An error of a form has a `field` too, such as `entities[0].names[1].name`, and all of them are told at once. A change of a record needs the `version` that was read with it; when someone else has changed it since, the answer is 409 `Outdated`.
 *   The last administrator who can log in can not be deleted, disabled or taken out of the administrators, and nobody can delete or disable the own user. The own password and two-factor login are changed, and API tokens are made, only with the current password.
 
 ### Several nodes
@@ -249,6 +275,17 @@ docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:18
 export XENA_SMP_TEST_POSTGRES="Host=localhost;Port=5432;Username=postgres;Password=postgres"
 export XENA_SMP_TEST_PGBOUNCER="Host=localhost;Port=6432;Username=postgres;Password=postgres"
 dotnet test
+```
+
+The web application has unit tests and tests in a browser, on the built server with the database `xena_smp_e2e`:
+
+```bash
+dotnet build
+cd src/Xena.Smp.Web
+npm ci && npm run build
+npm test
+npx playwright install chromium
+npm run e2e
 ```
 
 ## Licence

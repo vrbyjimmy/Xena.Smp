@@ -28,6 +28,16 @@ public sealed class AdminApiTests : ManagementApiTestBase
             ("GET", "/api/roles", true), ("GET", "/api/audit", true), ("PUT", "/api/system-message", true), ("GET", "/api/jobs", true), ("GET", "/api/jobs/x", true), ("DELETE", "/api/jobs/x", true),
             ("GET", "/api/settings", false), ("PUT", "/api/settings", false), ("GET", "/api/account/two-factor", false), ("POST", "/api/account/two-factor", false),
             ("POST", "/api/account/two-factor/confirm", false), ("POST", "/api/account/two-factor/recovery-codes", false), ("POST", "/api/account/two-factor/disable", false), ("PUT", "/api/account/password", false),
+            ("GET", "/api/form-options", false), ("GET", "/api/owners", false), ("GET", "/api/overview", false),
+            ("GET", "/api/service-groups", false), ("POST", "/api/service-groups", false), ("GET", "/api/service-group?id=x", false), ("PUT", "/api/service-group?id=x", false),
+            ("DELETE", "/api/service-group?id=x&deleteInSml=false", false),
+            ("GET", "/api/endpoints", false), ("POST", "/api/endpoints", false), ("DELETE", "/api/endpoints?serviceGroupId=x&documentTypeId=x", false),
+            ("GET", "/api/endpoint", false), ("PUT", "/api/endpoint", false), ("DELETE", "/api/endpoint", false),
+            ("GET", "/api/redirects", false), ("POST", "/api/redirects", false), ("GET", "/api/redirect", false), ("PUT", "/api/redirect", false), ("DELETE", "/api/redirect", false),
+            ("GET", "/api/business-cards", false), ("POST", "/api/business-cards", false), ("GET", "/api/business-card", false), ("PUT", "/api/business-card", false),
+            ("DELETE", "/api/business-card", false), ("POST", "/api/business-card/push", false), ("POST", "/api/business-cards/push", false),
+            ("GET", "/api/access-points", false), ("GET", "/api/access-points/x", false), ("POST", "/api/access-points", true), ("PUT", "/api/access-points/x", true), ("DELETE", "/api/access-points/x", true),
+            ("GET", "/api/transport-profiles", false), ("POST", "/api/transport-profiles", false), ("PUT", "/api/transport-profile?id=x", false), ("DELETE", "/api/transport-profile?id=x", false),
         ];
         var admin = await AdminAsync();
         await admin.CallAsync(HttpMethod.Post, "/api/users", NewUser("config@example.org", "ugconfig"), HttpStatusCode.Created);

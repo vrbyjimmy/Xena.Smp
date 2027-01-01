@@ -18,6 +18,18 @@
     <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
     <PackageReference Include="OpenTelemetry.Instrumentation.Runtime" />
   </ItemGroup>
+  <!-- the web application of the administration, built by npm: not a part of the .NET build, but of what is published -->
+  <ItemGroup>
+    <Content Remove="wwwroot/**" />
+    <None Remove="wwwroot/**" />
+  </ItemGroup>
+  <Target Name="PublishWebApplication" AfterTargets="Publish" Condition="'$(SkipWebApplication)' != 'true'">
+    <PropertyGroup>
+      <WebApplicationOutput>$([System.IO.Path]::GetFullPath('$(PublishDir)', '$(MSBuildProjectDirectory)'))</WebApplicationOutput>
+    </PropertyGroup>
+    <Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="../Xena.Smp.Web" />
+    <Exec Command="npm run build -- --outDir &quot;$(WebApplicationOutput)wwwroot/admin&quot; --emptyOutDir" WorkingDirectory="../Xena.Smp.Web" />
+  </Target>
   <ItemGroup>
     <ProjectReference Include="..\Xena.Smp.Core\Xena.Smp.Core.csproj" />
     <ProjectReference Include="..\Xena.Smp.Data\Xena.Smp.Data.csproj" />

@@ -2,6 +2,7 @@
 // Ports the JDBC managers of phoss-smp-backend-sql, Copyright Philip Helger and contributors.
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Xena.Smp.Audit;
@@ -24,7 +25,51 @@ public sealed class BusinessCardManager(SmpManagerServices services)
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
     /// <exception cref="SmpBadRequestException">The card or an entity is incomplete.</exception>
-    public async Task<bool> CreateOrUpdateAsync(SmpBusinessCard businessCard, bool syncToDirectory = true, CancellationToken cancellationToken = default)
+    public Task<bool> CreateOrUpdateAsync(SmpBusinessCard businessCard, bool syncToDirectory = true, CancellationToken cancellationToken = default)
+        => SaveAsync(businessCard, null, syncToDirectory, cancellationToken);
+
+    /// <summary>The version of a business card, which changes with every value of it.</summary>
+    public static string GetVersion(SmpBusinessCard businessCard)
+    {
+        ArgumentNullException.ThrowIfNull(businessCard);
+        // without the IDs of identifiers and contacts: those that were stored without one get another at each read
+        return SmpRecordVersion.Of([], businessCard.Entities.SelectMany(e => (IEnumerable<string?>)
+        [
+            e.Id, e.CountryCode, e.GeographicalInformation, e.AdditionalInformation, e.RegistrationDate?.ToString("O", CultureInfo.InvariantCulture),
+            "names", .. e.Names.SelectMany(n => new[] { n.Name, n.LanguageCode }),
+            "identifiers", .. e.Identifiers.SelectMany(i => new[] { i.Scheme, i.Value }),
+            "websites", .. e.WebsiteUris,
+            "contacts", .. e.Contacts.SelectMany(c => new[] { c.Type, c.Name, c.PhoneNumber, c.Email }),
+        ]));
+    }
+
+    /// <summary>Creates the business card of a participant that has none.</summary>
+    /// <exception cref="SmpConflictException">There is one already.</exception>
+    /// <inheritdoc cref="CreateOrUpdateAsync"/>
+    public Task CreateAsync(SmpBusinessCard businessCard, CancellationToken cancellationToken = default)
+        => SaveAsync(
+            businessCard,
+            current =>
+            {
+                if (current is not null)
+                {
+                    throw new SmpConflictException($"The service group '{businessCard.Id}' already has a business card");
+                }
+            },
+            true,
+            cancellationToken);
+
+    /// <summary>Replaces all entities of an existing business card, if it still has the version.</summary>
+    /// <exception cref="SmpOutdatedException">It was changed since.</exception>
+    /// <inheritdoc cref="CreateOrUpdateAsync"/>
+    public Task UpdateVersionAsync(SmpBusinessCard businessCard, string version, CancellationToken cancellationToken = default)
+        => SaveAsync(
+            businessCard,
+            current => SmpRecordVersion.Check(current is not null ? GetVersion(current) : throw new SmpNotFoundException($"The service group '{businessCard.Id}' has no business card"), version),
+            true,
+            cancellationToken);
+
+    private async Task<bool> SaveAsync(SmpBusinessCard businessCard, Action<SmpBusinessCard?>? check, bool syncToDirectory, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(businessCard);
         if (FindIncomplete(businessCard) is { } error)
@@ -45,6 +90,12 @@ public sealed class BusinessCardManager(SmpManagerServices services)
             }
 
             var pid = businessCard.Id;
+            if (check is not null)
+            {
+                var rows = await db.BusinessEntities.AsNoTracking().Where(x => x.ParticipantId == pid).OrderBy(x => x.Id).ToListAsync(cancellationToken);
+                check(rows.Count == 0 ? null : new SmpBusinessCard(businessCard.ParticipantId, rows.Select(ToDomain)));
+            }
+
             created = await db.BusinessEntities.Where(x => x.ParticipantId == pid).ExecuteDeleteAsync(cancellationToken) == 0;
             db.BusinessEntities.AddRange(businessCard.Entities.Select(e => ToRow(pid, e)));
             await db.SaveChangesAsync(cancellationToken);
@@ -149,6 +200,17 @@ public sealed class BusinessCardManager(SmpManagerServices services)
         await using var db = await services.CreateContextAsync(cancellationToken);
         var rows = await db.BusinessEntities.AsNoTracking().Where(x => x.ParticipantId == pid).OrderBy(x => x.Id).ToListAsync(cancellationToken);
         return rows.Count == 0 ? null : new SmpBusinessCard(participantId, rows.Select(ToDomain));
+    }
+
+    /// <summary>The business cards among those of the participants.</summary>
+    public async Task<IReadOnlyDictionary<ParticipantIdentifier, SmpBusinessCard>> GetAllOfAsync(
+        IEnumerable<ParticipantIdentifier> participantIds, CancellationToken cancellationToken = default)
+    {
+        var ids = participantIds.ToDictionary(p => p.UriEncoded, StringComparer.Ordinal);
+        var keys = ids.Keys.ToArray();
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        var rows = await db.BusinessEntities.AsNoTracking().Where(x => keys.Contains(x.ParticipantId)).OrderBy(x => x.Id).ToListAsync(cancellationToken);
+        return rows.GroupBy(x => x.ParticipantId).ToDictionary(g => ids[g.Key], g => new SmpBusinessCard(ids[g.Key], g.Select(ToDomain)));
     }
 
     /// <summary>Whether the participant has a business card.</summary>

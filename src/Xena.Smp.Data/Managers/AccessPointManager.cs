@@ -50,7 +50,26 @@ public sealed class AccessPointManager(SmpManagerServices services, ServiceInfor
     /// <exception cref="SmpNotFoundException">There is no such Access Point.</exception>
     /// <exception cref="SmpBadRequestException">The name or the URL is invalid.</exception>
     /// <exception cref="SmpConflictException">The name is in use by another Access Point (ignoring case).</exception>
-    public async Task<bool> UpdateAsync(string id, string name, string? endpointReference, string? certificate, CancellationToken cancellationToken = default)
+    public Task<bool> UpdateAsync(string id, string name, string? endpointReference, string? certificate, CancellationToken cancellationToken = default)
+        => UpdateCoreAsync(id, null, name, endpointReference, certificate, cancellationToken);
+
+    /// <summary>The version of an Access Point, which changes with every value of it.</summary>
+    public static string GetVersion(SmpAccessPoint accessPoint)
+    {
+        ArgumentNullException.ThrowIfNull(accessPoint);
+        return SmpRecordVersion.Of([], accessPoint.Name, accessPoint.EndpointReference, accessPoint.Certificate);
+    }
+
+    /// <summary>As <see cref="UpdateAsync"/>, if the Access Point still has the version.</summary>
+    /// <exception cref="SmpOutdatedException">It was changed since.</exception>
+    /// <inheritdoc cref="UpdateAsync"/>
+    public Task<bool> UpdateVersionAsync(string id, string version, string name, string? endpointReference, string? certificate, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        return UpdateCoreAsync(id, version, name, endpointReference, certificate, cancellationToken);
+    }
+
+    private async Task<bool> UpdateCoreAsync(string id, string? version, string name, string? endpointReference, string? certificate, CancellationToken cancellationToken)
     {
         Check(name, endpointReference);
         bool dataChanged;
@@ -63,6 +82,11 @@ public sealed class AccessPointManager(SmpManagerServices services, ServiceInfor
                 await transaction.RollbackAsync(cancellationToken);
                 await services.Auditor.AuditAsync(AuditActionType.Modify, false, AuditObjectTypes.AccessPoint, "set-all", id, "no-such-id");
                 throw NotFound(id);
+            }
+
+            if (version is not null)
+            {
+                SmpRecordVersion.Check(GetVersion(ToDomain(row)), version);
             }
 
             if (await FindByNameAsync(db, name, cancellationToken) is { } other && other.Id != id)

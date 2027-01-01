@@ -172,13 +172,45 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
     /// whether anything changed.
     /// </summary>
     /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
-    public async Task<bool> UpdateAsync(
+    public Task<bool> UpdateAsync(
         ParticipantIdentifier participantId,
         string newOwnerId,
         string? newExtension,
         SgCustomPropertyList? newCustomProperties,
         bool keepCustomProperties,
         CancellationToken cancellationToken = default)
+        => UpdateAsync(participantId, newOwnerId, newExtension, newCustomProperties, keepCustomProperties, null, cancellationToken);
+
+    /// <summary>The version of what <see cref="UpdateVersionAsync"/> changes.</summary>
+    public static string GetVersion(SmpServiceGroup serviceGroup)
+    {
+        ArgumentNullException.ThrowIfNull(serviceGroup);
+        return SmpRecordVersion.Of([], serviceGroup.OwnerId, serviceGroup.Extensions.ToJsonString(), SgCustomPropertyList.ToDatabaseString(serviceGroup.CustomProperties));
+    }
+
+    /// <summary>Changes owner, extension and custom properties, if the service group still has the version. Returns whether anything changed.</summary>
+    /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
+    /// <exception cref="SmpOutdatedException">It was changed since.</exception>
+    public Task<bool> UpdateVersionAsync(
+        ParticipantIdentifier participantId,
+        string version,
+        string newOwnerId,
+        string? newExtension,
+        SgCustomPropertyList? newCustomProperties,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        return UpdateAsync(participantId, newOwnerId, newExtension, newCustomProperties, false, version, cancellationToken);
+    }
+
+    private async Task<bool> UpdateAsync(
+        ParticipantIdentifier participantId,
+        string newOwnerId,
+        string? newExtension,
+        SgCustomPropertyList? newCustomProperties,
+        bool keepCustomProperties,
+        string? version,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(newOwnerId);
         var changed = false;
@@ -189,6 +221,11 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
             await services.LockServiceGroupAsync(db, participantId, cancellationToken);
             var row = await db.ServiceGroups.Of(participantId).Include(x => x.Ownerships).SingleOrDefaultAsync(cancellationToken)
                 ?? throw NotFound(participantId);
+            if (version is not null)
+            {
+                SmpRecordVersion.Check(GetVersion(ToDomain(row)), version);
+            }
+
             if (row.Ownerships.Count != 1 || row.Ownerships[0].UserName != newOwnerId)
             {
                 // the user is a part of the key, so the row is replaced
@@ -230,7 +267,9 @@ public sealed partial class ServiceGroupManager(SmpManagerServices services)
                 throw;
             }
 
-            throw new SmpInternalErrorException($"Failed to update ServiceGroup '{participantId.UriEncoded}'", ex);
+            throw ex.IsInvalidValue()
+                ? new SmpBadRequestException("A value of the service group is too long or has an invalid character", ex)
+                : new SmpInternalErrorException($"Failed to update ServiceGroup '{participantId.UriEncoded}'", ex);
         }
 
         await services.Auditor.AuditAsync(AuditActionType.Modify, true, AuditObjectTypes.ServiceGroup, "set-all", participantId.UriEncoded, newOwnerId, newExtension);

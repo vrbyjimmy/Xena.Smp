@@ -1,6 +1,7 @@
 // Xena.Smp - .NET port of phoss-SMP (https://github.com/phax/phoss-smp). Copyright 2026 Jakub Vrbata.
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Xena.Smp.Data.Security;
@@ -10,7 +11,31 @@ namespace Xena.Smp.Server.Administration;
 /// <summary>One reason why a call of the administration failed.</summary>
 /// <param name="Code">A fixed code, such as <c>DuplicateUserName</c>.</param>
 /// <param name="Message">The reason in English.</param>
-public sealed record SmpAdminError(string Code, string Message);
+public sealed record SmpAdminError(string Code, string Message)
+{
+    /// <summary>The property of the request it is about, such as <c>documentType.value</c> or <c>entities[0].names[1].name</c>; left out when it is about none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Field { get; init; }
+}
+
+/// <summary>Collects what is wrong in a form, to tell it all at once.</summary>
+internal sealed class SmpFormErrors
+{
+    private readonly List<SmpAdminError> _errors = [];
+
+    public int Count => _errors.Count;
+
+    public void Add(string field, string code, string message) => _errors.Add(new SmpAdminError(code, message) { Field = field });
+
+    /// <summary>Refuses the form when something is wrong.</summary>
+    public void ThrowIfAny()
+    {
+        if (_errors.Count > 0)
+        {
+            throw new SmpAdminException(StatusCodes.Status400BadRequest, _errors);
+        }
+    }
+}
 
 /// <summary>A call of the administration that is refused with a status and a code the user interface can tell apart.</summary>
 public sealed class SmpAdminException(int status, IReadOnlyList<SmpAdminError> errors) : Exception(string.Join("; ", errors.Select(e => e.Message)))

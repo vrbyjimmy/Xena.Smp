@@ -8,3 +8,6 @@ TestResults/
 node_modules/
 dist/
 *.local
+/src/Xena.Smp.Server/wwwroot/
+test-results/
+playwright-report/

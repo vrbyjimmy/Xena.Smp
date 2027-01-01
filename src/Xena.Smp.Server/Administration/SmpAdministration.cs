@@ -24,6 +24,7 @@ public static class SmpAdministration
         services.TryAddSingleton<SmpLoginRateLimiter>();
         services.TryAddScoped<SmpLoginService>();
         services.TryAddScoped<SmpUserAdministration>();
+        services.TryAddSingleton<SmpFormReader>();
         services.ConfigureHttpJsonOptions(o => SmpAdminJson.Configure(o.SerializerOptions));
 
         // the middleware answers with the reason
@@ -62,6 +63,13 @@ public static class SmpAdministration
                 SmpAccountEndpoints.Map(api.MapGroup("/account").RequireAuthorization(SmpLoginCookies.UserPolicy));
                 SmpSettingsEndpoints.Map(api);
                 var administrators = api.MapGroup(string.Empty).RequireAuthorization(SmpLoginCookies.AdministratorPolicy);
+                var users = api.MapGroup(string.Empty).RequireAuthorization(SmpLoginCookies.UserPolicy);
+                SmpFormOptionsEndpoints.Map(users);
+                SmpServiceGroupEndpoints.Map(users);
+                SmpEndpointEndpoints.Map(users);
+                SmpRedirectEndpoints.Map(users);
+                SmpBusinessCardEndpoints.Map(users);
+                SmpSharedDataEndpoints.Map(users, administrators);
                 SmpUserEndpoints.Map(administrators);
                 SmpMonitoringEndpoints.Map(administrators);
             });

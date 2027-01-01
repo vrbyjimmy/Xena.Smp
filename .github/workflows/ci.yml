@@ -31,8 +31,21 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: src/Xena.Smp.Web/package-lock.json
+
       - name: Build
         run: dotnet build --configuration Release
+
+      - name: Build and test the web application
+        working-directory: src/Xena.Smp.Web
+        run: |
+          npm ci
+          npm run build
+          npm test
 
       # the tests connect as deployed: through PgBouncer in the transaction mode
       - name: Start PgBouncer
@@ -48,3 +61,26 @@ jobs:
           XENA_SMP_TEST_POSTGRES: Host=localhost;Port=5432;Username=postgres;Password=postgres
           XENA_SMP_TEST_PGBOUNCER: Host=localhost;Port=6432;Username=postgres;Password=postgres
         run: dotnet test --configuration Release --no-build
+
+      - name: Publish with the web application
+        run: |
+          dotnet publish src/Xena.Smp.Server --configuration Release --output "$RUNNER_TEMP/publish"
+          test -f "$RUNNER_TEMP/publish/wwwroot/admin/index.html"
+
+      # the web application on the server, in a browser
+      - name: Test in a browser
+        working-directory: src/Xena.Smp.Web
+        env:
+          XENA_SMP_CONFIGURATION: Release
+          XENA_SMP_TEST_PGBOUNCER: Host=localhost;Port=6432;Username=postgres;Password=postgres
+        run: |
+          npx playwright install --with-deps chromium
+          npm run e2e
+
+      - name: Keep the pictures of failed browser tests
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: browser-tests
+          path: src/Xena.Smp.Web/test-results/tests
+          if-no-files-found: ignore
