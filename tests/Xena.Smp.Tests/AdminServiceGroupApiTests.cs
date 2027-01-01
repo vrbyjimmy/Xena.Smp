@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Domain;
+using Xena.Smp.Identifiers;
 using Xena.Smp.Server;
 
 namespace Xena.Smp.Tests;
@@ -75,6 +76,37 @@ public class AdminServiceGroupApiTests : ManagementApiTestBase
         request["participant"] = new JsonObject { ["scheme"] = null, ["value"] = " " };
         CollectionAssert.IsSubsetOf(new[] { "participant.scheme Required", "participant.value Required" }, await ErrorsAsync(admin, HttpMethod.Post, "/api/service-groups", request));
         Assert.AreEqual(0, (int)(await admin.GetAsync("/api/service-groups"))["totalCount"]!);
+        request = NewServiceGroup();
+        foreach (var extension in new[] { "[{\"id\":\"unknown member\"}]", "[{}]", "[]" })
+        {
+            request["extension"] = extension;
+            CollectionAssert.AreEqual(new[] { "extension InvalidExtension" }, await ErrorsAsync(admin, HttpMethod.Post, "/api/service-groups", request), extension);
+        }
+    }
+
+    [TestMethod]
+    public async Task TextThatXmlCanNotHold_IsRefusedAtItsField()
+    {
+        var admin = await AdminWithServiceGroupAsync();
+        var endpoint = NewEndpoint();
+        endpoint["description"] = "a\vb";
+        CollectionAssert.AreEqual(new[] { "description InvalidRequest" }, await ErrorsAsync(admin, HttpMethod.Post, "/api/endpoints", endpoint));
+        var request = new JsonObject { ["serviceGroupId"] = Participant.UriEncoded, ["entities"] = new JsonArray(Entity("a\vb")) };
+        CollectionAssert.AreEqual(new[] { "entities[0].names[0].name InvalidRequest" }, await ErrorsAsync(admin, HttpMethod.Post, "/api/business-cards", request));
+    }
+
+    [TestMethod]
+    public async Task IdentifiersTheConfigurationRefusesNow_CanStillBeOpenedAndDeleted()
+    {
+        var admin = await AdminAsync();
+        var old = new ParticipantIdentifier("old", "Upper CASE");
+        await Host.Get<ServiceGroupManager>().CreateAsync(AdminId, old);
+        var id = Uri.EscapeDataString(old.UriEncoded);
+        Assert.AreEqual(old.UriEncoded, (string?)(await admin.GetAsync("/api/service-group?id=" + id))["participant"]!["id"]);
+        var endpoint = NewEndpoint();
+        endpoint["serviceGroupId"] = old.UriEncoded;
+        await admin.CallAsync(HttpMethod.Post, "/api/endpoints", endpoint, HttpStatusCode.Created);
+        await admin.CallAsync(HttpMethod.Delete, $"/api/service-group?id={id}&deleteInSml=false", expected: HttpStatusCode.NoContent);
     }
 
     [TestMethod]
@@ -259,8 +291,18 @@ public class AdminServiceGroupApiTests : ManagementApiTestBase
         foreign["id"] = "of-another-card";
         var change = new JsonObject { ["version"] = (string)created["version"]!, ["entities"] = new JsonArray(entity.DeepClone(), foreign) };
         var changed = await admin.CallAsync(HttpMethod.Put, path, change);
-        Assert.AreEqual((string?)entity["id"], (string?)changed["entities"]![0]!["id"]);
+        CollectionAssert.AreEqual(new[] { "Alpha", "Beta" }, changed["entities"]!.AsArray().Select(e => (string?)e!["names"]![0]!["name"]).ToArray());
         Assert.AreNotEqual("of-another-card", (string?)changed["entities"]![1]!["id"]);
+        var same = new JsonObject { ["version"] = (string)changed["version"]!, ["entities"] = changed["entities"]!.DeepClone() };
+        Assert.AreEqual((string?)changed["version"], (string?)(await admin.CallAsync(HttpMethod.Put, path, same))["version"], "without a new entity the IDs stay");
+
+        // an ID of phoss-SMP comes after the new ones
+        await Db.ExecuteAsync($"UPDATE smp_bce SET id = 'id1' WHERE id = '{changed["entities"]![0]!["id"]}'");
+        await Db.ExecuteAsync($"DELETE FROM smp_bce WHERE id <> 'id1'");
+        var old = await admin.GetAsync(path);
+        var third = new JsonObject { ["version"] = (string)old["version"]!, ["entities"] = new JsonArray(old["entities"]![0]!.DeepClone(), Entity("Beta")) };
+        var added = await admin.CallAsync(HttpMethod.Put, path, third);
+        CollectionAssert.AreEqual(new[] { "Alpha", "Beta" }, added["entities"]!.AsArray().Select(e => (string?)e!["names"]![0]!["name"]).ToArray());
         await admin.RefusedAsync(HttpStatusCode.Conflict, "Outdated", HttpMethod.Put, path, change);
         Assert.AreEqual(1, (int)(await admin.GetAsync("/api/business-cards?search=beta"))["totalCount"]!);
 
@@ -334,6 +376,7 @@ public class AdminServiceGroupApiTests : ManagementApiTestBase
         Assert.IsTrue((bool)profile["isDeprecated"]!);
         await admin.CallAsync(HttpMethod.Delete, "/api/transport-profile?id=a%2Fb%20c", expected: HttpStatusCode.NoContent);
         await admin.RefusedAsync(HttpStatusCode.NotFound, "NotFound", HttpMethod.Delete, "/api/transport-profile?id=a%2Fb%20c");
+        await admin.RefusedAsync(HttpStatusCode.Conflict, "Conflict", HttpMethod.Delete, "/api/transport-profile?id=" + As4);
         CollectionAssert.AreEqual(
             new[] { "id Required", "name TooLong" }, await ErrorsAsync(admin, HttpMethod.Post, "/api/transport-profiles", new { id = " ", name = new string('x', 257), isDeprecated = false }));
     }

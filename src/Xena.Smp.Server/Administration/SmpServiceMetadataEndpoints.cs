@@ -293,13 +293,17 @@ internal static class SmpEndpointEndpoints
             return null;
         }
 
-        var participant = forms.Identifiers.ParseParticipantIdentifier(serviceGroupId.Trim());
-        if (participant is null || !await serviceGroups.ContainsAsync(participant, cancellationToken))
+        // as it is stored, or as somebody types it
+        foreach (var factory in new[] { SimpleIdentifierFactory.Instance, forms.Identifiers })
         {
-            errors.Add("serviceGroupId", "UnknownServiceGroup", $"The service group '{serviceGroupId.Trim()}' does not exist");
+            if (factory.ParseParticipantIdentifier(serviceGroupId.Trim()) is { } participant && await serviceGroups.ContainsAsync(participant, cancellationToken))
+            {
+                return participant;
+            }
         }
 
-        return participant;
+        errors.Add("serviceGroupId", "UnknownServiceGroup", $"The service group '{serviceGroupId.Trim()}' does not exist");
+        return null;
     }
 
     private static async Task<SmpEndpoint?> ReadAsync(

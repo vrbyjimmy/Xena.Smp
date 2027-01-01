@@ -35,6 +35,18 @@ test('a service group is created, gets an endpoint and is deleted', async ({ pag
   await expect(page.getByRole('heading', { name: 'Endpoint', exact: true })).toBeVisible()
   await expect(page.getByText('CN=localhost').first()).toBeVisible()
 
+  // a half date is no "unlimited", and the focus comes back from a question
+  await page.getByLabel('Valid to').focus()
+  await page.keyboard.press('1')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('The date is not complete')).toBeVisible()
+  await expect(page.getByLabel('Valid to')).toBeFocused()
+  await page.getByLabel('Valid to').fill('2030-01-01')
+  await page.getByLabel('Valid to').fill('')
+  await page.getByRole('button', { name: 'Delete' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByRole('button', { name: 'Delete' })).toBeFocused()
+
   // changed by somebody else meanwhile
   await page.getByLabel('Description *').fill('Changed')
   const query = new URLSearchParams(page.url().split('?')[1])
@@ -47,6 +59,16 @@ test('a service group is created, gets an endpoint and is deleted', async ({ pag
   await page.getByLabel('Description *').fill('Changed')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByText('The endpoint was saved.')).toBeVisible()
+
+  // nothing can be typed that the answer would overwrite
+  await page.route('**/api/endpoint?*', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await route.continue()
+  })
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.locator('form > [inert]')).toBeVisible()
+  await expect(page.locator('form > [inert]')).toHaveCount(0)
+  await page.unroute('**/api/endpoint?*')
 
   // leaving with changes asks
   await page.getByLabel('Description *').fill('Lost')

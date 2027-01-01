@@ -121,6 +121,14 @@ public sealed class MigrationApiTests : PeppolNetworkTestBase
             HttpMethod.Put, "/migration/inbound", $"<m><participantID>{other.UriEncoded}</participantID><migrationKey>{Key}</migrationKey></m>"));
         Assert.IsTrue(await ExistsAsync(other));
         Assert.AreEqual("2", (await ReadXmlAsync(await AsUserAsync(HttpMethod.Get, "/migration/inbound?state=migrated"))).Root!.Attribute("count")!.Value);
+
+        // a percent sign before two hexadecimal digits is no encoding
+        foreach (var (participant, key) in new[] { (P("9915:hex"), "aB3$%FF[]{}*^-!~|+=xY7@#"), (P("9915:letter"), "aB3$%4A[]{}*^-!~|+=xY7@#") })
+        {
+            Network.MigrationKeys[participant.UriEncoded] = key;
+            await ReadXmlAsync(await AsUserAsync(HttpMethod.Put, $"/migration/inbound/{Uri.EscapeDataString(participant.UriEncoded)}/{Uri.EscapeDataString(key)}"));
+            Assert.IsTrue(await ExistsAsync(participant));
+        }
     }
 
     [TestMethod]

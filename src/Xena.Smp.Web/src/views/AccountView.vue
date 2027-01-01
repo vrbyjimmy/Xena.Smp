@@ -4,6 +4,7 @@ import { call } from '../api'
 import FieldRow from '../components/FieldRow.vue'
 import PageHeader from '../components/PageHeader.vue'
 import QrCode from '../components/QrCode.vue'
+import { guardChanges } from '../form'
 import { exclusive, loadSession, session } from '../session'
 import { plural } from '../text'
 import { attempt, notify } from '../ui'
@@ -17,6 +18,8 @@ const recoveryCodes = ref<string[]>([])
 const isBusy = ref(false)
 const user = computed(() => session.user)
 const fullName = computed(() => [user.value?.firstName, user.value?.lastName].filter(Boolean).join(' '))
+
+guardChanges(() => recoveryCodes.value.length > 0, 'The recovery codes are not shown again. Have you kept them?')
 
 /** The calls renew the login: not beside one that keeps it. */
 async function run(work: () => Promise<unknown>): Promise<boolean> {

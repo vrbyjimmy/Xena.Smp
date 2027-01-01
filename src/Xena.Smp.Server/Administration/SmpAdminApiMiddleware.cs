@@ -66,8 +66,12 @@ public sealed partial class SmpAdminApiMiddleware(RequestDelegate next, ILogger<
         }
         catch (BadHttpRequestException ex) when (!context.Response.HasStarted)
         {
-            // the message names the parameter or the property of the JSON
-            await WriteAsync(context, ex.StatusCode, [new SmpAdminError("InvalidRequest", ex.InnerException is System.Text.Json.JsonException json ? json.Message : ex.Message)]);
+            // the message names the parameter or the property of the JSON; a form shows it at its field
+            var json = ex.InnerException as System.Text.Json.JsonException;
+            await WriteAsync(
+                context,
+                ex.StatusCode,
+                [new SmpAdminError("InvalidRequest", json?.Message ?? ex.Message) { Field = json?.Path is { } path && path.StartsWith("$.", StringComparison.Ordinal) ? path[2..] : null }]);
         }
     }
 

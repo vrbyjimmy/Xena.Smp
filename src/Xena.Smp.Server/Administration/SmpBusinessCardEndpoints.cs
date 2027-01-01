@@ -180,13 +180,16 @@ internal static class SmpBusinessCardEndpoints
             errors.Add("entities", "Required", "A business card needs at least one business entity");
         }
 
+        // the entities are in the order of their IDs: with a new one all get new IDs, else it could come before those of
+        // phoss-SMP. An ID belongs to this card alone, and to one of its entities.
+        var ids = models.Select(m => m?.Id).ToList();
+        var keepsIds = ids.TrueForAll(id => id is not null && existingIds.Contains(id)) && ids.Distinct().Count() == ids.Count;
         for (var i = 0; i < models.Count; i++)
         {
             var field = $"entities[{i}]";
             var model = models[i] ?? throw new SmpBadRequestException("A business entity is missing");
 
-            // an ID belongs to this card alone, and to one of its entities
-            var entity = new SmpBusinessCardEntity(model.Id is not null && existingIds.Remove(model.Id) ? model.Id : null)
+            var entity = new SmpBusinessCardEntity(keepsIds ? model.Id : null)
             {
                 CountryCode = ReadLetters(model.CountryCode, field + ".countryCode", "The country code", errors)?.ToUpperInvariant() ?? string.Empty,
                 GeographicalInformation = SmpFormReader.Trim(model.GeographicalInformation),

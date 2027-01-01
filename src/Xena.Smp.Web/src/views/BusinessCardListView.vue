@@ -2,6 +2,7 @@
 import { onMounted, ref, useTemplateRef } from 'vue'
 import { call, type BusinessCardSummary, type FormOptions } from '../api'
 import ListPage from '../components/ListPage.vue'
+import { reloadAfterLogin } from '../form'
 import { businessCardLink, serviceGroupLink } from '../links'
 import { loadFormOptions } from '../options'
 import { ask, attempt, notify } from '../ui'
@@ -9,7 +10,9 @@ import { ask, attempt, notify } from '../ui'
 const list = useTemplateRef<{ load: () => Promise<void> }>('list')
 const options = ref<FormOptions>()
 const isSending = ref(false)
-onMounted(() => attempt(async () => (options.value = await loadFormOptions())))
+const loadOptions = () => attempt(async () => (options.value = await loadFormOptions()))
+onMounted(loadOptions)
+reloadAfterLogin(() => options.value === undefined, loadOptions)
 
 async function send(id: string) {
   isSending.value = true

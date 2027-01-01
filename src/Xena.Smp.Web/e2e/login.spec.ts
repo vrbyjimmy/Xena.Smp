@@ -68,6 +68,8 @@ test('the own password and the two-factor login', async ({ page, browser }) => {
   const recoveryCode = (await page.locator('.recovery-codes li').first().textContent())!
   await expect(page.getByText(/recovery codes are left/)).toBeVisible()
 
+  await page.getByRole('button', { name: 'I have kept them' }).click()
+
   for (const code of [() => totp(secret), () => recoveryCode]) {
     await page.context().clearCookies()
     await page.goto('about:blank')

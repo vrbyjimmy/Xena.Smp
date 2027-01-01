@@ -22,7 +22,7 @@ public static class SmpAdminJson
         options.Converters.Add(new TextConverter());
     }
 
-    /// <summary>Refuses texts that PostgreSQL can not store: with NUL or half a surrogate pair.</summary>
+    /// <summary>Refuses texts that PostgreSQL or the published XML can not hold: control characters, such as the soft line break of Word, and half surrogate pairs.</summary>
     private sealed class TextConverter : JsonConverter<string>
     {
         public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
@@ -34,7 +34,7 @@ public static class SmpAdminJson
 
             try
             {
-                return reader.GetString() is { } text && !text.Contains('\0', StringComparison.Ordinal) ? text : throw new JsonException("The text has an invalid character");
+                return reader.GetString() is { } text && SmpXmlText.IsValid(text) ? text : throw new JsonException("The text has an invalid character");
             }
             catch (InvalidOperationException ex)
             {

@@ -54,17 +54,17 @@ public sealed class SmpFormReader(IOptions<SmpServerOptions> options)
     /// <summary>The identifiers of the configuration.</summary>
     public SmpIdentifierFactory Identifiers { get; } = SmpIdentifierFactory.Of(options.Value.GetIdentifierType());
 
-    /// <summary>The participant of a parameter of the address.</summary>
+    /// <summary>The participant of a parameter of the address, as it is stored: the configuration may have become stricter since.</summary>
     public ParticipantIdentifier ParseParticipant(string id)
-        => Identifiers.ParseParticipantIdentifier(id) ?? throw new SmpBadRequestException($"'{id}' is no valid participant ID");
+        => SimpleIdentifierFactory.Instance.ParseParticipantIdentifier(id) ?? throw new SmpBadRequestException($"'{id}' is no valid participant ID");
 
-    /// <summary>The document type of a parameter of the address.</summary>
+    /// <summary>The document type of a parameter of the address, as it is stored: the configuration may have become stricter since.</summary>
     public DocumentTypeIdentifier ParseDocumentType(string id)
-        => Identifiers.ParseDocumentTypeIdentifier(id) ?? throw new SmpBadRequestException($"'{id}' is no valid document type ID");
+        => SimpleIdentifierFactory.Instance.ParseDocumentTypeIdentifier(id) ?? throw new SmpBadRequestException($"'{id}' is no valid document type ID");
 
-    /// <summary>The process of a parameter of the address.</summary>
+    /// <summary>The process of a parameter of the address, as it is stored: the configuration may have become stricter since.</summary>
     public ProcessIdentifier ParseProcess(string id)
-        => Identifiers.ParseProcessIdentifier(id) ?? throw new SmpBadRequestException($"'{id}' is no valid process ID");
+        => SimpleIdentifierFactory.Instance.ParseProcessIdentifier(id) ?? throw new SmpBadRequestException($"'{id}' is no valid process ID");
 
     internal ParticipantIdentifier? ReadParticipant(IdentifierRequest request, string field, SmpFormErrors errors)
         => Read(request, field, "participant ID", Identifiers.IsParticipantIdentifierSchemeMandatory, Identifiers.CreateParticipantIdentifier, errors);
@@ -91,7 +91,8 @@ public sealed class SmpFormReader(IOptions<SmpServerOptions> options)
 
     internal static string? ReadExtension(string? extension, string field, SmpFormErrors errors)
     {
-        if (!SmpExtensionList.IsReadable(extension))
+        // JSON with other members than those of an extension would be stored as nothing
+        if (!SmpExtensionList.IsReadable(extension) || (Trim(extension) is { } text && SmpExtensionList.Of(text).Extensions.All(e => e.ToJson() is null)))
         {
             errors.Add(field, "InvalidExtension", "The extension must be XML, or the JSON of a list of extensions");
         }

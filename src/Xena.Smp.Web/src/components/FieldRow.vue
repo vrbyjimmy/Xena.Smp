@@ -11,6 +11,7 @@ const field = computed(() => {
   const describedBy = [props.help ? id + '-help' : '', errors.value.length > 0 ? id + '-error' : ''].filter(Boolean).join(' ')
   return {
     ...(props.group ? { role: 'group', 'aria-labelledby': id + '-label' } : { id }),
+    'data-field': props.name,
     'aria-describedby': describedBy || undefined,
     'aria-invalid': errors.value.length > 0 ? (true as const) : undefined,
     'aria-required': props.required && !props.group ? (true as const) : undefined,

@@ -132,28 +132,23 @@ public sealed partial class SmpPublicApiMiddleware
     {
         ArgumentNullException.ThrowIfNull(context);
         var raw = context.Features.Get<IHttpRequestFeature>()?.RawTarget;
-        string path;
         if (string.IsNullOrEmpty(raw) || raw[0] != '/')
         {
-            path = context.Request.Path.ToUriComponent();
+            return GetDecodedPathSegments(context);
         }
-        else
+
+        var query = raw.IndexOf('?', StringComparison.Ordinal);
+        var path = query >= 0 ? raw[..query] : raw;
+        var pathBase = context.Request.PathBase;
+        if (pathBase.HasValue)
         {
-            var query = raw.IndexOf('?', StringComparison.Ordinal);
-            path = query >= 0 ? raw[..query] : raw;
-            var pathBase = context.Request.PathBase;
-            if (pathBase.HasValue)
+            var encodedBase = pathBase.ToUriComponent();
+            if (!path.StartsWith(encodedBase, StringComparison.OrdinalIgnoreCase))
             {
-                var encodedBase = pathBase.ToUriComponent();
-                if (path.StartsWith(encodedBase, StringComparison.OrdinalIgnoreCase))
-                {
-                    path = path[encodedBase.Length..];
-                }
-                else
-                {
-                    path = context.Request.Path.ToUriComponent();
-                }
+                return GetDecodedPathSegments(context);
             }
+
+            path = path[encodedBase.Length..];
         }
 
         if (path.Length < 2 || path[0] != '/')
@@ -175,6 +170,18 @@ public sealed partial class SmpPublicApiMiddleware
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The segments of the path the server has decoded but for encoded slashes. Not by <c>ToUriComponent</c>: it takes a
+    /// percent sign before two hexadecimal digits for an encoding, and a migration key may have one.
+    /// </summary>
+    private static string[]? GetDecodedPathSegments(HttpContext context)
+    {
+        var path = context.Request.Path.Value;
+        return path is { Length: > 1 }
+            ? [.. path[1..].Split('/').Select(s => s.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase))]
+            : null;
     }
 
     private string GetRouteTemplate(Query query)

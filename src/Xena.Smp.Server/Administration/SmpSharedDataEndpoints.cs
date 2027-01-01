@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Routing;
+using Xena.Smp.Data;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Domain;
 using Xena.Smp.Server.Rest;
@@ -91,8 +92,16 @@ internal static class SmpSharedDataEndpoints
             errors.ThrowIfAny();
             return await manager.UpdateAsync(id, name, request.IsDeprecated, cancellationToken) ? new SmpTransportProfile(id, name, request.IsDeprecated) : throw NoTransportProfile();
         });
-        api.MapDelete("/transport-profile", async (string id, TransportProfileManager manager, CancellationToken cancellationToken)
-            => await manager.DeleteAsync(id, cancellationToken) ? TypedResults.NoContent() : throw NoTransportProfile());
+        api.MapDelete("/transport-profile", async (string id, TransportProfileManager manager, CancellationToken cancellationToken) =>
+        {
+            // as phoss-SMP: nothing would bring them back
+            if (SmpDatabaseInitializer.PredefinedTransportProfiles.Any(p => p.Id == id))
+            {
+                throw new SmpConflictException($"The transport profile '{id}' is predefined and can not be deleted");
+            }
+
+            return await manager.DeleteAsync(id, cancellationToken) ? TypedResults.NoContent() : throw NoTransportProfile();
+        });
     }
 
     private static SmpNotFoundException NoAccessPoint() => new("The Access Point does not exist");
