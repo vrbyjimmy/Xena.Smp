@@ -6,14 +6,25 @@ using Xena.Smp.Server;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.ConfigureKestrel(k => k.ConfigureHttpsDefaults(h => h.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13));
+builder.Logging.AddSmpFileLog(builder.Configuration, builder.Environment.ContentRootPath);
 builder.Services.AddSmpServer(builder.Configuration);
 
 var app = builder.Build();
 
 // migrates the database, creates the predefined data, the roles and the first administrator; safe when several nodes start at once
-await app.Services.InitializeSmpAsync();
+try
+{
+    await app.Services.InitializeSmpAsync();
+    app.UseSmpServer();
+}
+catch (Exception e)
+{
+    // the log in files has to tell it too, and writes it when it is disposed
+    app.Logger.LogCritical(e, "The server can not start");
+    await app.DisposeAsync();
+    throw;
+}
 
-app.UseSmpServer();
 await app.RunAsync();
 
 /// <summary>The entry point; public so that tests can host the application.</summary>

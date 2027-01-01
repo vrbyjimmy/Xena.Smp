@@ -60,7 +60,7 @@ All calls of phoss-SMP are there with the same paths, bodies and answers; the [R
 
 | phoss-SMP | Xena.Smp |
 | --- | --- |
-| `smp.backend`, `mongodb.*`, `webapp.datapath`, `webapp.checkfileaccess` | none: everything is in PostgreSQL, nothing on the disk. The export of phoss-SMP and the import here bring data of other backends over. |
+| `smp.backend`, `mongodb.*`, `webapp.datapath`, `webapp.checkfileaccess` | none: everything is in PostgreSQL, only the log is on the disk (`Logging:File`). The export of phoss-SMP and the import here bring data of other backends over. |
 | `jdbc.url`, `jdbc.user`, `jdbc.password`, `smp.sql.pooling.*` | `ConnectionStrings:Smp`, with the options of Npgsql for the pool |
 | `jdbc.schema` | `search_path` of the database, see "Taking over a phoss-SMP database" in the README |
 | `jdbc.debug.*`, `jdbc.execution-time-warning*` | `Logging:LogLevel:Microsoft.EntityFrameworkCore`, also at run time by Log levels; OpenTelemetry |

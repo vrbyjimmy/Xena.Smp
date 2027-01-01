@@ -166,6 +166,11 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:Jobs:ExportRetentionDays`, `ImportRetentionDays` | 30, 365 | After how many days the file of an export or the report of an import is deleted from the list of jobs, when the next one starts; 0 = never. |
 | `Smp:DnsCheck:Servers`, `Parallelism` | empty, 8 | The DNS servers (IP addresses; empty: those of the system) of the DNS check and of the lookup of participants of other SMPs, and how many lookups of the check run at a time. They must answer NAPTR records: the DNS of Docker Desktop leaves them out, and every participant looks not registered. |
 | `Smp:Settings:*` | | The values of the runtime settings until they are saved for the first time: `SmlEnabled` (`false`), `SmlInfoId`, `SmlRequired`, `DirectoryIntegrationEnabled` (`true`), `DirectoryIntegrationAutoUpdate` (`true`), `DirectoryHostName` (`https://directory.peppol.eu`), `RestWritableApiDisabled` (`false`). |
+| `Logging:LogLevel:*` | `Information`, `Microsoft.AspNetCore` `Warning` | What is logged, by the start of the name of the logger. |
+| `Logging:File:Path` | `logs` | The folder of the log in files, in that of the application unless it is absolute; empty = no files. See [Watching the servers](#watching-the-servers). |
+| `Logging:File:RetainedDays` | 14 | How many days of the log are kept, today included. |
+| `Logging:File:MaxFileMegabytes` | 10 | The size after which the next file of the day begins. |
+| `Logging:File:LogLevel:*` | as `Logging:LogLevel` | Other levels for the files only. |
 | `Smp:OpenTelemetry:Enabled` | `false` | Send traces, metrics and logs to an OpenTelemetry collector, see [OpenTelemetry](#opentelemetry). |
 | `Smp:OpenTelemetry:ServiceName` | `xena-smp` | The service name, the same on all nodes. |
 | `Smp:OpenTelemetry:Endpoint` | `http://localhost:4317` | The address of the collector (OTLP over gRPC). |
@@ -175,7 +180,7 @@ The files of the certificates and of the names can be replaced while the server 
 
 ### Docker
 
-The [`Dockerfile`](Dockerfile) makes one image with the server and the web application of the administration, for amd64 and arm64. It does not run as root and writes nothing into the container. A release publishes it as `ghcr.io/vrbyjimmy/xena.smp`; until the first one, build it in the folder of the repository:
+The [`Dockerfile`](Dockerfile) makes one image with the server and the web application of the administration, for amd64 and arm64. It does not run as root, and writes nothing but its log, into `/app/logs`. A release publishes it as `ghcr.io/vrbyjimmy/xena.smp`; until the first one, build it in the folder of the repository:
 
 ```bash
 docker build -t xena-smp .
@@ -189,7 +194,7 @@ cp .env.example .env     # then set the passwords in it
 docker compose up -d
 ```
 
-The administration is at `https://localhost/admin/`. Caddy makes a certificate of its own, which a browser warns of; `docker/Caddyfile` says how to get a real one. To answer signed queries the servers need the certificate of the SMP: put the PKCS#12 file into `docker/keystore`, readable for the user of the container (ID 1654), set its password in `.env`, and take the comments off the lines of the keystore in `compose.yml`. The example leaves the Peppol Directory off and names the test Directory; both are changed in the settings.
+The administration is at `https://localhost/admin/`. Caddy makes a certificate of its own, which a browser warns of; `docker/Caddyfile` says how to get a real one. To answer signed queries the servers need the certificate of the SMP: put the PKCS#12 file into `docker/keystore`, readable for the user of the container (ID 1654), set its password in `.env`, and take the comments off the lines of the keystore in `compose.yml`. The example keeps the log files of each server in a volume of its own. It leaves the Peppol Directory off and names the test Directory; both are changed in the settings.
 
 Without a proxy the server does HTTPS itself: mount the certificate and set `Kestrel__Endpoints__Https__Url=https://*:8443`, `Kestrel__Endpoints__Https__Certificate__Path` and `Kestrel__Endpoints__Https__Certificate__Password`. For the probes of an orchestrator there are `/ping` (the process) and `/smp-ready` (with the database), by HTTP too; a server that does HTTPS itself listens to HTTP only with `Kestrel__Endpoints__Http__Url=http://*:8080`.
 
@@ -333,6 +338,7 @@ It is a part of the server, not an application of its own: `dotnet build`, `dotn
 
 ### Watching the servers
 
+*   **Log files.** Each node writes its log into the folder `logs` too: `smp-20270101.log`, then `smp-20270101-1.log` and so on when a file has reached `Logging:File:MaxFileMegabytes`, and a new file every day (days and times of the time zone of the machine). Files older than `Logging:File:RetainedDays` are deleted. The user of the server must be allowed to write there; if not, it says so on its error output and goes on without files. Two nodes on one machine need a folder each.
 *   **Log levels** can change while the servers run, on the page of that name. All nodes follow within a minute, and it stays so after a restart until it is removed there.
 *   **Errors by e-mail.** With `Smp:Mail` a node sends what it logs as an error to the addresses in `To` (several with commas). It sends once a minute, and what fails at the same place again within an hour comes with its number and texts after that hour. The page "E-mails" has a test and those that could not be sent.
 *   **Statistics** are those of the node that answers, since its start: requests, calls of other servers, and the repeated tasks. For all nodes and over time there is [OpenTelemetry](#opentelemetry).
