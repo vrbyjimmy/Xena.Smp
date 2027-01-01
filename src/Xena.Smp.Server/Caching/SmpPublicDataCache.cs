@@ -90,7 +90,7 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
         var entryOptions = new FusionCacheEntryOptions
         {
             Duration = _options.Duration,
-            MemoryCacheDuration = shared ? Min(_options.MemoryDuration, _options.Duration) : null,
+            MemoryCacheDuration = shared || _isReadOnly ? Min(_options.MemoryDuration, _options.Duration) : null,
             IsFailSafeEnabled = false,
             DistributedCacheSoftTimeout = _options.GarnetTimeout,
             DistributedCacheHardTimeout = _options.GarnetTimeout,
@@ -127,8 +127,7 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
         {
             if (_isReadOnly)
             {
-                // what is of an old epoch is never used again, unless Garnet was emptied and counts anew
-                _epoch.Changed += _memory.Clear;
+                _epoch.Changed += OnEpochOfReadOnlyNodeChanged;
             }
             else
             {
@@ -204,7 +203,7 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
         if (_cache is not null)
         {
             _cache.Events.Backplane.MessageReceived -= OnBackplaneMessage;
-            _epoch.Changed -= _memory!.Clear;
+            _epoch.Changed -= OnEpochOfReadOnlyNodeChanged;
             _cache.Dispose();
         }
 
@@ -268,9 +267,45 @@ public sealed partial class SmpPublicDataCache : IAsyncDisposable
 
         CountInvalidation(scope);
         await RemoveAsync(name);
-        var later = RemoveLaterAsync(name);
+        Track(RemoveLaterAsync(name));
+    }
+
+    private void Track(Task later)
+    {
         _pendingRemovals.TryAdd(later, true);
         _ = later.ContinueWith(t => _pendingRemovals.TryRemove(t, out _), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    // what is of an old epoch is never used again, unless Garnet was emptied and counts anew; and a replica may get the
+    // change only after the node heard of it, so that everything is dropped a second time
+    private void OnEpochOfReadOnlyNodeChanged()
+    {
+        DropMemory();
+        Track(DropMemoryLaterAsync());
+    }
+
+    private async Task DropMemoryLaterAsync()
+    {
+        try
+        {
+            await Task.Delay(_options.SecondInvalidationDelay, _stopping.Token);
+            DropMemory();
+        }
+        catch (OperationCanceledException)
+        {
+            // the memory goes with the node
+        }
+    }
+
+    private void DropMemory()
+    {
+        // reads under way must not store what they loaded before
+        for (var i = 0; i < StripeCount; i++)
+        {
+            Interlocked.Increment(ref _generations[i]);
+        }
+
+        _memory!.Clear();
     }
 
     private async Task RemoveAsync(string name)

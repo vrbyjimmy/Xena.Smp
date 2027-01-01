@@ -141,7 +141,7 @@ public sealed partial class SmpApiAuthenticator(
 
     private async Task<SmpApiUser> ValidateTokenAsync(string secret, CancellationToken cancellationToken)
     {
-        var token = await apiTokens.FindValidAsync(secret, cancellationToken);
+        var token = await apiTokens.FindValidAsync(secret, !_options.ReadOnly, cancellationToken);
         if (token is null)
         {
             LogFailed("{BearerToken}", "unknown, revoked or expired token");
@@ -188,7 +188,7 @@ public sealed partial class SmpApiAuthenticator(
 
         // failed passwords of the API are not counted (as phoss-SMP): anyone could lock any user out by them, also from
         // the logins of the administration; the client address is limited instead
-        if (!await users.CheckPasswordAsync(user, password))
+        if (!await CheckPasswordAsync(users, user, password))
         {
             rateLimiter.CountApiFailure(context);
             LogFailed(SmpPublicApiMiddleware.LogEscape(userName), "wrong password");
@@ -212,6 +212,12 @@ public sealed partial class SmpApiAuthenticator(
 
         return await CheckUsableAsync(users, user);
     }
+
+    // Identity stores a password of an older algorithm anew, which a read-only node must not
+    private async Task<bool> CheckPasswordAsync(UserManager<SmpUser> users, SmpUser user, string password)
+        => _options.ReadOnly
+            ? !string.IsNullOrEmpty(user.PasswordHash) && users.PasswordHasher.VerifyHashedPassword(user, user.PasswordHash, password) != PasswordVerificationResult.Failed
+            : await users.CheckPasswordAsync(user, password);
 
     private async Task<SmpApiUser> CheckUsableAsync(UserManager<SmpUser> users, SmpUser user)
     {

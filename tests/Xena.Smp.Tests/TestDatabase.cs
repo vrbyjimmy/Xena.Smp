@@ -116,6 +116,32 @@ internal sealed class TestDatabase : IAsyncDisposable
         await ExecuteOnServerAsync($"DROP DATABASE IF EXISTS {_name} WITH (FORCE)");
     }
 
+    /// <summary>Makes the database refuse every write, as a replica does.</summary>
+    public async Task RefuseWritesAsync()
+    {
+        await ExecuteOnServerAsync($"ALTER DATABASE \"{_name}\" SET default_transaction_read_only = on");
+
+        // the connections of the pooler are made anew to get the setting
+        await ExecuteOnServerAsync($"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{_name}'");
+        for (var i = 0; ; i++)
+        {
+            try
+            {
+                if ((await QueryAsync("SHOW transaction_read_only")).Single() == "on")
+                {
+                    return;
+                }
+            }
+            catch (NpgsqlException) when (i < 100)
+            {
+                // a connection that was ended
+            }
+
+            Assert.IsLessThan(100, i, "The database still takes writes");
+            await Task.Delay(50);
+        }
+    }
+
     /// <summary>Runs SQL without PgBouncer, in the database "postgres" or in this one.</summary>
     public async Task ExecuteOnServerAsync(string sql, bool here = false)
     {

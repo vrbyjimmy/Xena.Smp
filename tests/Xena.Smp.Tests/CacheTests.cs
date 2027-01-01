@@ -495,6 +495,7 @@ public sealed class CacheTests
 
         await ChangeUrlAsync(a, NewUrl);
         await WaitForAsync(async () => (await GetMetadataAsync(reader)).Contains(NewUrl, StringComparison.Ordinal));
+        Assert.AreNotEqual(0, messages, "those of the other node are counted");
         await a.Get<ServiceInformationManager>().UpdateAllEndpointUrlsAsync(null, NewUrl, OldUrl);
         await WaitForAsync(async () => (await GetMetadataAsync(reader)).Contains(OldUrl, StringComparison.Ordinal));
         Assert.AreEqual(a.Get<SmpCacheEpoch>().Current, reader.Get<SmpCacheEpoch>().Current);
@@ -545,7 +546,47 @@ public sealed class CacheTests
         await using var after = await database.OpenAsync();
         Assert.IsFalse(await after.TransportProfiles.AnyAsync());
         Assert.IsFalse(await after.Roles.AnyAsync());
+
+        // nor when something asks for a key
+        await using var another = await SmpTestHost.StartAsync(database.ConnectionString, ReadOnly);
+        Assert.Throws<Exception>(() => another.Get<IDataProtectionProvider>().CreateProtector("test").Protect("x"));
         Assert.IsFalse(await after.DataProtectionKeys.AnyAsync());
+    }
+
+    [TestMethod]
+    public async Task ReadOnlyNode_OnAReplicaBehind_DropsTheOldDataASecondTime()
+    {
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        var (reader, replica) = await StartNodeAsync(_garnet.Configuration, more: ReadOnly);
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        Assert.Contains(OldUrl, await GetMetadataAsync(reader));
+
+        // a change of many participants reaches the replica after the node heard of it and read again
+        replica.Behind = await replica.LoadParticipantAsync(Participant, CancellationToken.None);
+        await a.Get<ServiceInformationManager>().UpdateAllEndpointUrlsAsync(null, OldUrl, NewUrl);
+        await WaitForAsync(() => Task.FromResult(a.Get<SmpCacheEpoch>().Current == reader.Get<SmpCacheEpoch>().Current));
+        Assert.Contains(OldUrl, await GetMetadataAsync(reader));
+        replica.Behind = null;
+        await WaitForAsync(async () => (await GetMetadataAsync(reader)).Contains(NewUrl, StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task SignedResponses_InGarnetAlwaysExpire()
+    {
+        _garnet = new TestGarnet();
+        var (a, _) = await StartNodeAsync(_garnet.Configuration);
+        await PublicApiTests.CreateParticipantAsync(a, url: OldUrl);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        await GetMetadataAsync(a);
+        var garnet = await GetGarnetAsync(a);
+        var key = await GetSignedKeyAsync(a);
+        await garnet.KeyExpireAsync(key, TimeSpan.FromMinutes(5));
+        var participant = (await a.Get<SmpPublicDataCache>().GetParticipantAsync(Participant))!;
+        await a.Get<SmpPublicDataCache>().GetSignedAsync(participant, SmpXmlTests.Invoice, "other", () => [1]);
+        Assert.AreEqual(2, await garnet.HashLengthAsync(key));
+        Assert.IsLessThanOrEqualTo(TimeSpan.FromMinutes(5), (await garnet.KeyTimeToLiveAsync(key))!.Value, "a later response does not prolong it");
     }
 
     [TestMethod]
@@ -556,25 +597,18 @@ public sealed class CacheTests
         await a.DisposeAsync();
         _hosts.Remove(a);
 
-        // as a replica; the connections of the pooler are made anew to get the setting
-        await _db.ExecuteOnServerAsync($"ALTER DATABASE \"{_db.Name}\" SET default_transaction_read_only = on");
-        await _db.ExecuteOnServerAsync($"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{_db.Name}'");
-        await WaitForAsync(async () =>
-        {
-            try
-            {
-                return (await _db.QueryAsync("SHOW transaction_read_only")).Single() == "on";
-            }
-            catch (Npgsql.NpgsqlException)
-            {
-                return false;
-            }
-        });
-        var (reader, _) = await StartNodeAsync(more: ReadOnly);
+        await _db.RefuseWritesAsync();
+        var (reader, _) = await StartNodeAsync(more: new Dictionary<string, string?>(ReadOnly) { ["Smp:StatusEnabled"] = "true" });
         await reader.Services.InitializeSmpAsync();
         Assert.Contains(OldUrl, await GetMetadataAsync(reader));
-        using var status = await reader.Client.GetAsync("/smp-status/");
-        Assert.AreNotEqual(HttpStatusCode.InternalServerError, status.StatusCode);
+        foreach (var path in new[] { "/" + SmpUrlCoder.EncodeIdentifier(Participant), "/smp-status/", "/smp-ready" })
+        {
+            using var response = await reader.Client.GetAsync(path);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, path);
+        }
+
+        using var card = await reader.Client.GetAsync("/businesscard/" + SmpUrlCoder.EncodeIdentifier(Participant));
+        Assert.AreEqual(HttpStatusCode.NotFound, card.StatusCode);
     }
 
     /// <summary>Counts the signatures made in this process.</summary>
@@ -656,12 +690,15 @@ public sealed class CacheTests
 
         public int Loads => _loads;
 
+        /// <summary>What a replica that lags behind still has.</summary>
+        public SmpPublicParticipant? Behind { get; set; }
+
         public Gate Arm() => _gate = new Gate();
 
         public async Task<SmpPublicParticipant?> LoadParticipantAsync(ParticipantIdentifier participantId, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _loads);
-            var value = await inner.LoadParticipantAsync(participantId, cancellationToken);
+            var value = Behind ?? await inner.LoadParticipantAsync(participantId, cancellationToken);
             if (Interlocked.Exchange(ref _gate, null) is { } gate)
             {
                 gate.Loaded.SetResult();

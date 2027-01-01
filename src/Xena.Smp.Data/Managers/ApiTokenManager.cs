@@ -168,7 +168,10 @@ public sealed class ApiTokenManager(SmpManagerServices services, ICurrentUserPro
     /// The valid token of the text (not revoked, not expired), or <c>null</c>. Notes its use, at most once per
     /// <see cref="LastUsedResolution"/>.
     /// </summary>
-    public async Task<SmpApiToken?> FindValidAsync(string? secret, CancellationToken cancellationToken = default)
+    public Task<SmpApiToken?> FindValidAsync(string? secret, CancellationToken cancellationToken = default) => FindValidAsync(secret, true, cancellationToken);
+
+    /// <summary>The valid token of the text, or <c>null</c>; <paramref name="noteUse"/> is <c>false</c> on a read-only node.</summary>
+    public async Task<SmpApiToken?> FindValidAsync(string? secret, bool noteUse, CancellationToken cancellationToken = default)
     {
         // a stored hash is no token
         if (string.IsNullOrEmpty(secret) || secret.Length > 200 || secret.Any(char.IsControl) || secret.StartsWith(SmpAccessTokens.HashMarker, StringComparison.Ordinal))
@@ -186,7 +189,7 @@ public sealed class ApiTokenManager(SmpManagerServices services, ICurrentUserPro
         var now = services.UtcNow;
         var token = rows.Where(r => SmpAccessTokens.GetCurrent(r.AccessTokens, services.TimeZone) is { } current && SmpAccessTokens.IsOf(current.Token, secret))
             .Select(ToDomain).FirstOrDefault(t => t.IsValidAt(now));
-        if (token is null || token.LastUsedDateTime > now - LastUsedResolution)
+        if (token is null || !noteUse || token.LastUsedDateTime > now - LastUsedResolution)
         {
             return token;
         }

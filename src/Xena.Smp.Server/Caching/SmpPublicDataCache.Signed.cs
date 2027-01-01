@@ -49,15 +49,20 @@ public sealed partial class SmpPublicDataCache
         }
 
         var isShared = _cache is not null && _garnet.IsConfigured && !_isReadOnly;
-        if (isShared && await ReadSignedAsync(participant, field, responses.Fingerprint) is { } shared)
+        var hasRoom = false;
+        if (isShared)
         {
-            responses.Add(field, shared);
-            return shared;
+            (var shared, hasRoom) = await ReadSignedAsync(participant, field, responses.Fingerprint);
+            if (shared is not null)
+            {
+                responses.Add(field, shared);
+                return shared;
+            }
         }
 
         var bytes = sign();
         responses.Add(field, bytes);
-        if (isShared)
+        if (hasRoom)
         {
             await WriteSignedAsync(participant, field, responses.Fingerprint, bytes);
         }
@@ -68,29 +73,36 @@ public sealed partial class SmpPublicDataCache
     private string SignedKey(SmpPublicParticipant participant)
         => _keyHead + _epoch.Current + ":" + SignedKind + ParticipantKey(participant.ParticipantId)[ParticipantKind.Length..];
 
-    private async Task<byte[]?> ReadSignedAsync(SmpPublicParticipant participant, string field, byte[] fingerprint)
+    // the response in Garnet, and whether there is room for another one
+    private async Task<(byte[]? Bytes, bool HasRoom)> ReadSignedAsync(SmpPublicParticipant participant, string field, byte[] fingerprint)
     {
         byte[]? value = null;
-        await UseGarnetAsync(async garnet => value = await garnet.HashGetAsync(SignedKey(participant), field));
-        return value is not null && value.Length > fingerprint.Length && value.AsSpan(0, fingerprint.Length).SequenceEqual(fingerprint)
-            ? value[fingerprint.Length..] : null;
+        var hasRoom = false;
+        await UseGarnetAsync(async garnet =>
+        {
+            var key = SignedKey(participant);
+            var length = garnet.HashLengthAsync(key);
+            var found = garnet.HashGetAsync(key, field);
+            await Task.WhenAll(length, found);
+            value = await found;
+            hasRoom = value is not null || await length < MaxSignedResponses;
+        });
+        return (value is not null && value.Length > fingerprint.Length && value.AsSpan(0, fingerprint.Length).SequenceEqual(fingerprint)
+            ? value[fingerprint.Length..] : null, hasRoom);
     }
 
+    // in one transaction, so that the hash never stays without an end; it lives from its first response on, so that one
+    // of a certificate no longer used goes in the end
     private Task WriteSignedAsync(SmpPublicParticipant participant, string field, byte[] fingerprint, byte[] bytes)
         => UseGarnetAsync(async garnet =>
         {
-            RedisKey key = SignedKey(participant);
-            if (await garnet.HashLengthAsync(key) >= MaxSignedResponses && !await garnet.HashExistsAsync(key, field))
+            var key = SignedKey(participant);
+            var transaction = garnet.CreateTransaction();
+            var set = transaction.HashSetAsync(key, field, (byte[])[.. fingerprint, .. bytes]);
+            var expire = transaction.KeyExpireAsync(key, _options.Duration, ExpireWhen.HasNoExpiry);
+            if (await transaction.ExecuteAsync())
             {
-                return;
-            }
-
-            await garnet.HashSetAsync(key, field, (byte[])[.. fingerprint, .. bytes]);
-
-            // the hash lives from its first response on, so that one of a certificate no longer used goes in the end
-            if (await garnet.KeyTimeToLiveAsync(key) is null)
-            {
-                await garnet.KeyExpireAsync(key, _options.Duration);
+                await Task.WhenAll(set, expire);
             }
         });
 
