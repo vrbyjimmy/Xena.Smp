@@ -32,7 +32,7 @@ useExtra(async () => (options.value = await loadFormOptions()))
             </td>
             <td data-label="Owner">{{ g.ownerName ?? 'deleted user' }}</td>
             <td data-label="Endpoints">{{ g.endpointCount === 0 ? '–' : `${plural(g.endpointCount, 'endpoint')} for ${plural(g.documentTypeCount, 'document type')}` }}</td>
-            <td data-label="Further data">{{ [g.hasExtension ? 'extension' : '', g.customPropertyCount > 0 ? plural(g.customPropertyCount, 'custom property', 'custom properties') : ''].filter(Boolean).join(', ') || '–' }}</td>
+            <td data-label="Further data">{{ [g.hasExtension ? 'extension' : '', g.customPropertyCount > 0 ? plural(g.customPropertyCount, 'custom property', 'custom properties') : ''].filter(Boolean).join(', ') || '–' }}<pre v-if="g.extension" class="code">{{ g.extension }}</pre></td>
           </tr>
         </tbody>
       </table>

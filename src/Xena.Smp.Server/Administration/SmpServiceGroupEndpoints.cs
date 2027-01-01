@@ -48,7 +48,7 @@ public sealed record ChangeServiceGroupRequest : ServiceGroupRequest
 
 /// <summary>A service group in the list.</summary>
 public sealed record ServiceGroupSummary(
-    IdentifierResponse Participant, string OwnerId, string? OwnerName, string? BusinessCardName, bool HasExtension, int CustomPropertyCount, int DocumentTypeCount, int ProcessCount, int EndpointCount);
+    IdentifierResponse Participant, string OwnerId, string? OwnerName, string? BusinessCardName, bool HasExtension, string? Extension, int CustomPropertyCount, int DocumentTypeCount, int ProcessCount, int EndpointCount);
 
 /// <summary>A service group with everything below it but the content of the business card.</summary>
 public sealed record ServiceGroupResponse(
@@ -69,7 +69,7 @@ internal static class SmpServiceGroupEndpoints
     public static void Map(IEndpointRouteBuilder api)
     {
         api.MapGet("/service-groups", async (
-            string? search, int? skip, int? take, string? sort, bool? descending, ServiceGroupManager manager, ServiceInformationManager information, BusinessCardManager cards, UserDirectory directory,
+            string? search, int? skip, int? take, string? sort, bool? descending, ServiceGroupManager manager, ServiceInformationManager information, BusinessCardManager cards, UserDirectory directory, IOptions<SmpServerOptions> options,
             CancellationToken cancellationToken) =>
         {
             var page = await manager.GetPageAsync(SmpUserEndpoints.GetPaging(skip, take) with { SortColumn = sort, Descending = descending ?? false }, search, cancellationToken: cancellationToken);
@@ -83,7 +83,7 @@ internal static class SmpServiceGroupEndpoints
                     var count = counts.GetValueOrDefault(sg.ParticipantId) ?? new SmpServiceCounts(0, 0, 0);
                     return new ServiceGroupSummary(
                         IdentifierResponse.Of(sg.ParticipantId), sg.OwnerId, names.GetValueOrDefault(sg.OwnerId), SmpBusinessCardEndpoints.GetName(businessCards.GetValueOrDefault(sg.ParticipantId)),
-                        !sg.Extensions.IsEmpty, sg.CustomProperties?.Count ?? 0, count.DocumentTypes, count.Processes, count.Endpoints);
+                        !sg.Extensions.IsEmpty, options.Value.Administration.ShowExtensions ? SmpFormReader.GetExtensionText(sg.Extensions) : null, sg.CustomProperties?.Count ?? 0, count.DocumentTypes, count.Processes, count.Endpoints);
                 })],
                 page.TotalCount);
         });

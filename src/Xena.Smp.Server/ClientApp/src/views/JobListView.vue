@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useTemplateRef } from 'vue'
 import { call, type Job } from '../api'
+import { application } from '../application'
 import FilterSelect from '../components/FilterSelect.vue'
 import JobTable from '../components/JobTable.vue'
 import ListPage from '../components/ListPage.vue'
@@ -12,7 +13,7 @@ const types = [
   { value: '', title: 'all' },
   { value: 'sml-sync', title: 'SML comparison' },
   { value: 'sml-repair', title: 'SML repair' },
-  { value: 'directory-push', title: 'Peppol Directory' },
+  { value: 'directory-push', title: `${application.directoryName}` },
   { value: 'service-group-import', title: 'import' },
   { value: 'service-group-export', title: 'export' },
   { value: 'bulk-change-url', title: 'bulk change of the URL' },
@@ -41,7 +42,7 @@ async function remove(j: Job) {
     <template #filters><FilterSelect label="Kind" name="type" :options="types" /></template>
     <template #above>
       <p v-if="isSmlRunning" class="message" role="status">A comparison with the SML or a repair is running.</p>
-      <p v-if="isPushRunning" class="message" role="status">All business cards are being sent to the Peppol Directory.</p>
+      <p v-if="isPushRunning" class="message" role="status">All business cards are being sent to the {{ application.directoryName }}.</p>
       <p v-if="isImportRunning" class="message" role="status">An import of service groups is running.</p>
       <p v-if="isExportRunning" class="message" role="status">An export of service groups is running.</p>
       <p v-if="isBulkChangeRunning" class="message" role="status">A bulk change is running.</p>

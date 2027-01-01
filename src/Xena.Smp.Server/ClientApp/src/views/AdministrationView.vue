@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { application } from '../application'
 import { computed } from 'vue'
 import PageHeader from '../components/PageHeader.vue'
 import { session } from '../session'
@@ -43,7 +44,7 @@ const groups: { title: string; entries: Entry[] }[] = [
     title: 'System',
     entries: [
       { route: 'problems', title: 'Tasks and problems', text: 'What is wrong with the setup, the certificates and the endpoints.', isForAdministrators: true },
-      { route: 'settings', title: 'Settings', text: 'The SML, the Peppol Directory and the REST API.' },
+      { route: 'settings', title: 'Settings', text: `The SML, the ${application.directoryName} and the REST API.` },
       { route: 'certificates', title: 'Certificates', text: 'The certificate of this SMP, and the authorities it trusts.', isForAdministrators: true },
       { route: 'configuration', title: 'Configuration', text: 'The values this server was started with, and where they come from.', isForAdministrators: true },
       { route: 'system-message', title: 'System message', text: 'A text for everybody on the first page and at the login.', isForAdministrators: true },

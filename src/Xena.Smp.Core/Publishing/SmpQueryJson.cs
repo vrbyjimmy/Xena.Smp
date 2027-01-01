@@ -13,7 +13,7 @@ using Xena.Smp.Identifiers;
 namespace Xena.Smp.Publishing;
 
 /// <summary>The JSON of what another SMP publishes, as the remote query API of phoss-SMP answers it.</summary>
-public static partial class SmpJson
+public static partial class SmpQueryJson
 {
     /// <summary>The document types of a service group, from the links of its service metadata.</summary>
     public static JsonObject ServiceGroup(SmpRestType type, ParticipantIdentifier participantId, IEnumerable<string> hrefs, SmpIdentifierFactory identifiers)

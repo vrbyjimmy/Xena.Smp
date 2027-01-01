@@ -138,6 +138,21 @@ export interface SessionResponse {
   user: SessionUser | null
 }
 
+export interface Application {
+  name: string
+  version: string
+  isTest: boolean
+  logo: string | null
+  imprintText: string | null
+  imprintUrl: string | null
+  imprintInNewTab: boolean
+  directoryName: string
+  twoFactorEnabled: boolean
+  showExtensions: boolean
+  systemMessageMarkdown: boolean
+  isHrEDelivery: boolean
+}
+
 export interface SystemMessage {
   type: 'info' | 'warning' | 'error' | 'success'
   message: string | null
@@ -208,6 +223,8 @@ export interface ServiceGroupSummary {
   ownerName: string | null
   businessCardName: string | null
   hasExtension: boolean
+  /** Only when the list should show it. */
+  extension: string | null
   customPropertyCount: number
   documentTypeCount: number
   processCount: number

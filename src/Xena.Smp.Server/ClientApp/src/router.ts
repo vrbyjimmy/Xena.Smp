@@ -1,3 +1,4 @@
+import { application } from './application'
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
 import AccessPointListView from './views/AccessPointListView.vue'
 import AccessPointView from './views/AccessPointView.vue'
@@ -115,5 +116,5 @@ export const router = createRouter({
 })
 
 router.afterEach((to) => {
-  document.title = `${to.meta.title} – Xena.Smp administration`
+  document.title = `${to.meta.title} – ${application.name} administration`
 })

@@ -49,7 +49,7 @@ public sealed partial class SmpRemoteQueryApi(
             JsonObject? json = null;
             if (await GetXmlAsync(GetServiceGroupUrl(smp, participantId), validateSchema, cancellationToken) is var (group, _))
             {
-                json = SmpJson.ServiceGroup(_type, participantId, GetHrefs(group, smp, participantId), _identifiers);
+                json = SmpQueryJson.ServiceGroup(_type, participantId, GetHrefs(group, smp, participantId), _identifiers);
             }
 
             if (withBusinessCard && await FindBusinessCardAsync(smp, participantId, cancellationToken) is { } card)
@@ -97,10 +97,10 @@ public sealed partial class SmpRemoteQueryApi(
 
             try
             {
-                var json = SmpJson.ServiceMetadata(_type, participantId, documentType, metadata);
+                var json = SmpQueryJson.ServiceMetadata(_type, participantId, documentType, metadata);
                 if (signer is not null)
                 {
-                    json["signatureCertificateDetails"] = SmpJson.CertificateDetails(signer, time.GetUtcNow());
+                    json["signatureCertificateDetails"] = SmpQueryJson.CertificateDetails(signer, time.GetUtcNow());
                 }
 
                 return json;
@@ -209,7 +209,7 @@ public sealed partial class SmpRemoteQueryApi(
 
         try
         {
-            return SmpJson.BusinessCard(SmpXmlReader.ReadBusinessCard(SmpXmlReader.Parse(bytes)));
+            return SmpQueryJson.BusinessCard(SmpXmlReader.ReadBusinessCard(SmpXmlReader.Parse(bytes)));
         }
         catch (SmpBadRequestException ex)
         {

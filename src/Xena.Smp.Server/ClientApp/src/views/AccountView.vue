@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { call } from '../api'
+import { application } from '../application'
 import FieldRow from '../components/FieldRow.vue'
 import PageHeader from '../components/PageHeader.vue'
 import QrCode from '../components/QrCode.vue'
@@ -105,7 +106,7 @@ async function disable() {
       <p v-if="repeatedIsWrong" class="error" role="alert">This is another password than above.</p>
     </FieldRow>
   </form>
-  <form class="card" aria-labelledby="two-factor-title" @submit.prevent="setup ? confirm() : user?.twoFactorEnabled ? renewCodes() : start()">
+  <form v-if="application.twoFactorEnabled" class="card" aria-labelledby="two-factor-title" @submit.prevent="setup ? confirm() : user?.twoFactorEnabled ? renewCodes() : start()">
     <div class="card-header">
       <h2 id="two-factor-title">Two-factor login</h2>
       <div class="commands">

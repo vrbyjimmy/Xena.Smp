@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue'
 import { call, get, type CertificateStore } from '../api'
+import { application } from '../application'
 import CertificateInfo from '../components/CertificateInfo.vue'
 import RecordPage from '../components/RecordPage.vue'
 import { attempt, notify } from '../ui'
@@ -10,8 +11,8 @@ const load = async () => (stores.value = await get<CertificateStore[]>('/certifi
 const titles: Record<CertificateStore['kind'], { title: string; missing: string }> = {
   keystore: { title: 'Certificate of this SMP', missing: 'No keystore is configured (Smp:Keystore:Path), so the responses can not be signed.' },
   truststore: { title: 'Trusted authorities', missing: 'None are configured (Smp:Truststore:Path): those of the operating system are trusted.' },
-  'directory-keystore': { title: 'Certificate for the Peppol Directory', missing: 'None is configured (Smp:Directory:Keystore:Path): that of this SMP is used.' },
-  'directory-truststore': { title: 'Trusted authorities for the Peppol Directory', missing: 'None are configured (Smp:Directory:Truststore:Path): those above are trusted.' },
+  'directory-keystore': { title: `Certificate for the ${application.directoryName}`, missing: 'None is configured (Smp:Directory:Keystore:Path): that of this SMP is used.' },
+  'directory-truststore': { title: `Trusted authorities for the ${application.directoryName}`, missing: 'None are configured (Smp:Directory:Truststore:Path): those above are trusted.' },
 }
 
 async function reload() {
