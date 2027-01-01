@@ -48,13 +48,9 @@ public static class SmpLoginCookies
             .AddCookie(IdentityConstants.ApplicationScheme, o =>
             {
                 Configure(o, CookieName);
-                o.SlidingExpiration = true;
-                o.Events.OnCheckSlidingExpiration = c =>
-                {
-                    // by default only after half the time, and a login would end after half the time without use
-                    c.ShouldRenew = c.ElapsedTime >= (c.ElapsedTime + c.RemainingTime) / 20;
-                    return Task.CompletedTask;
-                };
+
+                // only ExtendAsync: a slow call could else bring back the old cookie after a change of the login
+                o.SlidingExpiration = false;
                 o.Events.OnValidatePrincipal = ValidateAsync;
                 o.Events.OnRedirectToLogin = c => SmpAdminApiMiddleware.WriteAsync(c.HttpContext, StatusCodes.Status401Unauthorized, "NotLoggedIn", "Log in first");
                 o.Events.OnRedirectToAccessDenied = c => SmpAdminApiMiddleware.WriteAsync(c.HttpContext, StatusCodes.Status403Forbidden, "NotAllowed", "Only administrators may do this");
@@ -78,6 +74,13 @@ public static class SmpLoginCookies
     {
         ArgumentNullException.ThrowIfNull(context);
         return SignInAsync(context, user, roleIds, GetLoginTime(context.User) ?? DateTimeOffset.MinValue);
+    }
+
+    /// <summary>Lets the login of the call last for the whole session timeout from now on.</summary>
+    public static Task ExtendAsync(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.SignInAsync(IdentityConstants.ApplicationScheme, context.User);
     }
 
     /// <summary>Logs the user in.</summary>
@@ -151,7 +154,8 @@ public static class SmpLoginCookies
             }
         }
 
+        // the cookie stays in the browser, where it is of no use: to delete it could delete the new one of a change of the
+        // login that was made at the same time
         context.RejectPrincipal();
-        await context.HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
     }
 }

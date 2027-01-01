@@ -46,6 +46,9 @@ public sealed class SmpClusterLock : IAsyncDisposable
     /// <summary>A change of the system message.</summary>
     internal const long SystemMessage = 0x58534D500A;
 
+    /// <summary>A change of the settings.</summary>
+    internal const long Settings = 0x58534D500B;
+
     private readonly SmpDbContext _db;
 
     private SmpClusterLock(SmpDbContext db)

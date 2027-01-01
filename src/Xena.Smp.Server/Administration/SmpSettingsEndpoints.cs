@@ -12,6 +12,9 @@ namespace Xena.Smp.Server.Administration;
 /// <summary>All runtime settings; none may be left out.</summary>
 public sealed record SettingsRequest
 {
+    /// <summary>The version of the settings that were read before.</summary>
+    public required string Version { get; init; }
+
     /// <summary>Whether the writable REST API is disabled.</summary>
     public required bool RestWritableApiDisabled { get; init; }
 
@@ -94,6 +97,7 @@ internal static class SmpSettingsEndpoints
                     SmlInfoId = smlInfo?.Id,
                     ExtendedHelpEnabled = request.ExtendedHelpEnabled,
                 },
+                request.Version,
                 cancellationToken);
             return ToResponse(await manager.GetAsync(cancellationToken));
         });
@@ -101,6 +105,7 @@ internal static class SmpSettingsEndpoints
 
     private static SettingsRequest ToResponse(SmpSettings s) => new()
     {
+        Version = SettingsManager.GetVersion(s),
         RestWritableApiDisabled = s.RestWritableApiDisabled,
         DirectoryIntegrationRequired = s.DirectoryIntegrationRequired,
         DirectoryIntegrationEnabled = s.DirectoryIntegrationEnabled,

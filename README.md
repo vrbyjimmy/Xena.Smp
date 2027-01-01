@@ -110,7 +110,7 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:StatusEnabled` | `false` | Answer `/smp-status/` with the versions and the configuration. |
 | `Smp:ReadyTimeout` | 2 s | The time limit of the database check of `/smp-ready`. |
 | `Smp:InitialAdministrator:UserName`, `Password` | empty | In an empty database, the first user, in the user group "Administrators". Remove the password once the server has started. |
-| `Smp:Administration:SessionTimeout` | 1 h | A login of the administration ends when it was not used for this long. |
+| `Smp:Administration:SessionTimeout` | 1 h | A login of the administration ends when the web application was not used for this long. |
 | `Smp:Administration:LongestSession` | 12 h | A login ends after this time even when it is used all the time. |
 | `Smp:Administration:LoginAttemptsPerMinute` | 20 | How many passwords and two-factor codes a client address may try on a node per minute; `0` = no limit. Wrong passwords of the REST API have the same limit, counted apart. |
 | `Smp:Administration:LoginErrorDetails` | `false` | Tell why a login of the administration failed; else nobody learns which users exist. |
@@ -229,11 +229,11 @@ The web application of the administration will use a JSON API below `/api`, in t
 | `/api/users`, `/api/user-groups`, `/api/roles`, `/api/api-tokens` | administrators |
 | `GET /api/audit`, `GET /api/jobs`, `GET`, `DELETE /api/jobs/{id}` | administrators |
 
-*   **Logins.** Users with the role "Config" may log in; the user groups "Administrators" and "Config user" give it. With two-factor authentication the password is followed by the code of the authenticator app or by a recovery code. The login is a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) that is valid on every node. Each call reads the user again, so a new password, a disabled user or a lost role counts at once on all nodes. A logout ends the logins of the user in all browsers.
+*   **Logins.** Users with the role "Config" may log in; the user groups "Administrators" and "Config user" give it. With two-factor authentication the password is followed by the code of the authenticator app or by a recovery code. The login is a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) that is valid on every node. Each call reads the user again, so a new password, a disabled user or a lost role counts at once on all nodes. A logout ends the logins of the user in all browsers. Only `GET /api/session` extends a login: the web application calls it while it is used, but not at the same time as a change of the password or the two-factor login.
 *   **Guessing.** After 5 wrong passwords or codes a user is locked out for 5 minutes. A client address is limited too, per node; behind a reverse proxy its address comes from `X-Forwarded-For` (or `Forwarded`), which is believed only from the same machine and from `Smp:TrustedProxies`. The proxy must set or append this header itself, as it does with the protocol: what a client wrote alone must not reach the server. If the proxy is not listed, all users share its limit.
 *   **Calls from other sites.** Every call that changes something needs the header `X-Xena-Smp` with any value, which a page of another site can not send.
-*   **Errors** are `{"status": 409, "errors": [{"code": "DuplicateUserName", "message": "..."}]}`. A change of a user or a user group needs the `version` that was read with it; when someone else has changed it since, the answer is 409 `Outdated`.
-*   The last administrator who can log in can not be deleted, disabled or taken out of the administrators, and nobody can delete or disable the own user. The own password and two-factor login are changed only with the current password.
+*   **Errors** are `{"status": 409, "errors": [{"code": "DuplicateUserName", "message": "..."}]}`. A change of a user, a user group or the settings needs the `version` that was read with it; when someone else has changed it since, the answer is 409 `Outdated`.
+*   The last administrator who can log in can not be deleted, disabled or taken out of the administrators, and nobody can delete or disable the own user. The own password and two-factor login are changed, and an own API token is made, only with the current password.
 
 ### Several nodes
 

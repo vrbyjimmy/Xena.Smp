@@ -109,7 +109,15 @@ public sealed class AdminLoginTests : ManagementApiTestBase
         await browser.GetAsync("/api/session");
         clock.Now += TimeSpan.FromMinutes(55);
         await browser.GetAsync("/api/session");
-        clock.Now += TimeSpan.FromMinutes(61);
+        Assert.HasCount(1, browser.SetCookies);
+
+        // other calls neither extend a login nor write a cookie, also not when they are refused
+        clock.Now += TimeSpan.FromMinutes(40);
+        await browser.GetAsync("/api/settings");
+        Assert.IsEmpty(browser.SetCookies);
+        clock.Now += TimeSpan.FromMinutes(21);
+        await browser.RefusedAsync(HttpStatusCode.Unauthorized, "NotLoggedIn", HttpMethod.Get, "/api/settings");
+        Assert.IsEmpty(browser.SetCookies);
         await browser.RefusedAsync(HttpStatusCode.Unauthorized, "NotLoggedIn", HttpMethod.Get, "/api/session");
     }
 

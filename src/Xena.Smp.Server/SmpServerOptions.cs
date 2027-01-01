@@ -338,7 +338,7 @@ public sealed class SmpInitialAdministratorOptions
 /// <summary>The logins of the administration (<c>Smp:Administration</c>).</summary>
 public sealed class SmpAdministrationOptions
 {
-    /// <summary>A login ends when it was not used for this long.</summary>
+    /// <summary>A login ends this long after the last <c>GET /api/session</c>, which the web application calls while it is used.</summary>
     public TimeSpan SessionTimeout { get; set; } = TimeSpan.FromHours(1);
 
     /// <summary>A login ends after this time even when it is used all the time.</summary>

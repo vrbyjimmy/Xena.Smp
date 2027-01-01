@@ -34,8 +34,14 @@ internal static class SmpSessionEndpoints
                 : new SessionResponse(true, null)).LimitAttempts();
         api.MapPost("/session/two-factor", async (TwoFactorLoginRequest request, HttpContext context, SmpLoginService logins, UserDirectory directory) =>
             await GetAsync(context, (await logins.LoginTwoFactorAsync(context, request.Code)).Id, directory)).LimitAttempts();
+
+        // the only call that extends the login: the web application makes it while it is used, and not beside a change of the login
         api.MapGet("/session", async (HttpContext context, SmpLoginService logins, UserDirectory directory) =>
-            await GetAsync(context, (await logins.GetCurrentUserAsync(context)).Id, directory)).RequireAuthorization(SmpLoginCookies.UserPolicy);
+        {
+            var session = await GetAsync(context, (await logins.GetCurrentUserAsync(context)).Id, directory);
+            await SmpLoginCookies.ExtendAsync(context);
+            return session;
+        }).RequireAuthorization(SmpLoginCookies.UserPolicy);
         api.MapDelete("/session", async (HttpContext context, SmpLoginService logins) =>
         {
             await logins.LogoutAsync(context);

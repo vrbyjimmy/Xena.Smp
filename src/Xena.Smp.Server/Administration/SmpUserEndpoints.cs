@@ -45,6 +45,9 @@ public sealed record NewApiTokenRequest
 
     /// <summary>When it ends; <c>null</c> = never.</summary>
     public required DateTimeOffset? ExpirationDateTime { get; init; }
+
+    /// <summary>The password of the logged-in user, needed for an own token.</summary>
+    public string? CurrentPassword { get; init; }
 }
 
 /// <summary>An API token without its text.</summary>
@@ -114,17 +117,24 @@ internal static class SmpUserEndpoints
         });
         api.MapGet("/users/{id}/api-tokens", async (string id, ApiTokenManager tokens, UserDirectory directory, TimeProvider time, CancellationToken cancellationToken) =>
             await CompleteAsync(await tokens.GetAllOfUserAsync(id, cancellationToken), directory, time, cancellationToken));
-        api.MapPost("/users/{id}/api-tokens", async (string id, NewApiTokenRequest request, ApiTokenManager tokens, UserDirectory directory, TimeProvider time, CancellationToken cancellationToken) =>
+        api.MapPost("/users/{id}/api-tokens", async (string id, NewApiTokenRequest request, HttpContext context, SmpLoginService logins, ApiTokenManager tokens, UserDirectory directory, TimeProvider time, CancellationToken cancellationToken) =>
         {
             if (request.ExpirationDateTime <= time.GetUtcNow())
             {
                 throw new SmpBadRequestException("The end of the API token must be in the future");
             }
 
+            // who only has the browser of an administrator must not get an access that outlasts the login
+            if (context.User.FindFirstValue(ClaimTypes.NameIdentifier) == id)
+            {
+                await logins.ConfirmPasswordAsync(context, request.CurrentPassword
+                    ?? throw new SmpAdminException(StatusCodes.Status400BadRequest, "PasswordRequired", "Your current password is needed for an API token of your own"));
+            }
+
             var (token, secret) = await tokens.CreateAsync(id, request.Description, request.ExpirationDateTime?.ToUniversalTime(), cancellationToken);
             return TypedResults.Json(
                 new NewApiTokenResponse(secret, (await CompleteAsync([token], directory, time, cancellationToken))[0]), statusCode: StatusCodes.Status201Created);
-        });
+        }).LimitAttempts();
         api.MapPost("/api-tokens/{id}/revoke", async (string id, ApiTokenManager tokens, CancellationToken cancellationToken) =>
         {
             await CheckTokenAsync(id, tokens, cancellationToken);

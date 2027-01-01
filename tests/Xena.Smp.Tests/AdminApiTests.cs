@@ -183,6 +183,10 @@ public sealed class AdminApiTests : ManagementApiTestBase
         var admin = await AdminAsync();
         await admin.RefusedAsync(HttpStatusCode.Conflict, "OwnUser", HttpMethod.Put, $"/api/users/{AdminId}/password", new { password = NewPassword });
         await admin.RefusedAsync(HttpStatusCode.Conflict, "OwnUser", HttpMethod.Post, $"/api/users/{AdminId}/unlock");
+        var token = $"/api/users/{AdminId}/api-tokens";
+        await admin.RefusedAsync(HttpStatusCode.BadRequest, "PasswordRequired", HttpMethod.Post, token, """{"description":null,"expirationDateTime":null}""");
+        await admin.RefusedAsync(HttpStatusCode.BadRequest, "PasswordMismatch", HttpMethod.Post, token, """{"description":null,"expirationDateTime":null,"currentPassword":"x"}""");
+        await admin.CallAsync(HttpMethod.Post, token, new { description = "own", expirationDateTime = (string?)null, currentPassword = Password }, HttpStatusCode.Created);
         await admin.SetUpTwoFactorAsync();
         await admin.RefusedAsync(HttpStatusCode.Conflict, "OwnUser", HttpMethod.Delete, $"/api/users/{AdminId}/two-factor");
         Assert.IsTrue((bool)(await new AdminApiClient(Host.Client).LoginAsync(AdminName))["twoFactorRequired"]!);
@@ -332,6 +336,11 @@ public sealed class AdminApiTests : ManagementApiTestBase
         await admin.CallAsync(HttpMethod.Put, "/api/settings", settings);
         var saved = await Host.Get<SettingsManager>().GetAsync();
         Assert.AreEqual("True peppoltest https://test-directory.peppol.eu True", $"{saved.SmlEnabled} {saved.SmlInfoId} {saved.DirectoryHostName} {saved.RestWritableApiDisabled}");
+
+        // the form is outdated by its own change
+        settings["smlEnabled"] = false;
+        await admin.RefusedAsync(HttpStatusCode.Conflict, "Outdated", HttpMethod.Put, "/api/settings", settings);
+        Assert.IsTrue((await Host.Get<SettingsManager>().GetAsync()).SmlEnabled);
         settings.Remove("restWritableApiDisabled");
         await admin.RefusedAsync(HttpStatusCode.BadRequest, "InvalidRequest", HttpMethod.Put, "/api/settings", settings);
     }
