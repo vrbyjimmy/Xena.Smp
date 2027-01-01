@@ -126,7 +126,7 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:Administration:TwoFactorEnabled` | `true` | Whether users can set up the two-factor login. `false`: no login asks for a code, not even of users who have set it up. |
 | `Smp:Administration:ShowExtensions` | `false` | Show the extensions in the list of the service groups. |
 | `Smp:Administration:ShowSessions`, `ShowEnvironmentVariables` | `true` | The page of the logins of all users, and the environment variables in the system information (those that look like a secret without their value). |
-| `Smp:Administration:NetworkTools` | `true` | Administrators can let the server call an address and try ports, to see what it reaches. That includes the private network; only the addresses where clouds tell the secrets of a machine are refused. |
+| `Smp:Administration:NetworkTools` | `true` | Administrators can let the server call an address and try ports, to see what it reaches. That includes the private network; only names of link-local addresses, where many clouds tell the secrets of a machine, are refused. Switch it off where administrators must not see that network. |
 | `Smp:Administration:SystemMessageMarkdown` | `true` | Paragraphs, lists, links and emphasis of Markdown in the system message. |
 | `Smp:Administration:ContentSecurity:Enabled`, `ReportOnly`, `ReportingEnabled` | `true`, `false`, `false` | The Content Security Policy of the pages: whether there is one, whether browsers only report what it forbids, and whether they report to `/smp-cspreporting`, which writes to the log. |
 | `Smp:Mail:Host`, `Port`, `UserName`, `Password`, `Ssl`, `StartTls`, `Timeout` | empty, `StartTls` `true`, 10 s | The mail server by which errors are sent (without a port: 587, with `Ssl` 465, without either TLS 25), see [Watching the servers](#watching-the-servers). Nothing is sent without a host, a sender and a receiver. |
@@ -294,7 +294,7 @@ It is a part of the server, not an application of its own: `dotnet build`, `dotn
 ### Watching the servers
 
 *   **Log levels** can change while the servers run, on the page of that name. All nodes follow within a minute, and it stays so after a restart until it is removed there.
-*   **Errors by e-mail.** With `Smp:Mail` a node sends what it logs as an error to the addresses in `To` (several with commas). It sends once a minute, and what fails at the same place again within an hour is only counted in the next e-mail. The page "E-mails" has a test and those that could not be sent.
+*   **Errors by e-mail.** With `Smp:Mail` a node sends what it logs as an error to the addresses in `To` (several with commas). It sends once a minute, and what fails at the same place again within an hour comes with its number and texts after that hour. The page "E-mails" has a test and those that could not be sent.
 *   **Statistics** are those of the node that answers, since its start: requests, calls of other servers, and the repeated tasks. For all nodes and over time there is [OpenTelemetry](#opentelemetry).
 
 ### The API of the administration

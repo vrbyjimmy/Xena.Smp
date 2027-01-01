@@ -32,7 +32,8 @@ public sealed partial class SmpErrorMailer(SmpErrorLog errors, IOptions<SmpServe
 
     private readonly TimeProvider _time = time;
     private readonly SmpServerOptions _options = options.Value;
-    private readonly Dictionary<(string Category, int EventId, string Place), (DateTimeOffset Sent, int Left)> _sent = [];
+    private readonly Dictionary<(string Category, int EventId, string Place), (DateTimeOffset Sent, List<SmpLoggedError> Left, int LeftCount)> _sent = [];
+    private string? _interrupted;
     private readonly ConcurrentDictionary<string, SmpFailedMail> _failed = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _lock = new(1, 1);
 
@@ -58,30 +59,40 @@ public sealed partial class SmpErrorMailer(SmpErrorLog errors, IOptions<SmpServe
                 var isKnown = _sent.TryGetValue(group.Key, out var last);
                 if (isKnown && now - last.Sent < Silence)
                 {
-                    _sent[group.Key] = (last.Sent, last.Left + group.Count());
+                    // some of them are told later: without the exception (Smp:Rest:LogExceptions) only the text says what differs
+                    last.Left.AddRange(group.ExceptBy(last.Left.Select(e => e.Message), e => e.Message).Take(MaxMessages - last.Left.Count));
+                    _sent[group.Key] = (last.Sent, last.Left, last.LeftCount + group.Count());
                     continue;
                 }
 
                 count += group.Count();
-                Append(body, [.. group], last.Left);
-                _sent[group.Key] = (now, 0);
+                Append(body, [.. last.Left ?? [], .. group], group.Count(), last.LeftCount);
+                _sent[group.Key] = (now, [], 0);
             }
 
             // what was held back and did not come again
             foreach (var (key, last) in _sent.Where(s => now - s.Value.Sent >= Silence).ToList())
             {
                 _sent.Remove(key);
-                if (last.Left > 0)
+                if (last.LeftCount > 0)
                 {
-                    count += last.Left;
-                    body.Append(CultureInfo.InvariantCulture, $"{key.Category}, {last.Left} times since the last e-mail{(key.Place.Length > 0 ? ": " + key.Place : string.Empty)}\r\n\r\n");
+                    count += last.LeftCount;
+                    Append(body, last.Left, 0, last.LeftCount);
                 }
+            }
+
+            if (_interrupted is not null)
+            {
+                body.Append(_interrupted);
+                count++;
             }
 
             if (count > 0)
             {
+                _interrupted = body.ToString();
                 var subject = string.Create(CultureInfo.InvariantCulture, $"{_options.Appearance.ApplicationName}: {count} {(count == 1 ? "error" : "errors")} on {Environment.MachineName}");
-                await TrySendAsync(subject, body.ToString(), cancellationToken);
+                await TrySendAsync(subject, _interrupted, cancellationToken);
+                _interrupted = null;
             }
         }
         finally
@@ -151,16 +162,21 @@ public sealed partial class SmpErrorMailer(SmpErrorLog errors, IOptions<SmpServe
     /// <inheritdoc/>
     protected override Task RunAsync(CancellationToken cancellationToken) => SendErrorsAsync(cancellationToken);
 
-    private static void Append(StringBuilder body, IReadOnlyList<SmpLoggedError> group, int left)
+    private static void Append(StringBuilder body, IReadOnlyList<SmpLoggedError> group, int count, int left)
     {
-        body.Append(CultureInfo.InvariantCulture, $"{group[0].Category}, {group.Count} times");
+        body.Append(group[0].Category);
+        if (count > 0)
+        {
+            body.Append(CultureInfo.InvariantCulture, $", {count} times");
+        }
+
         if (left > 0)
         {
-            body.Append(CultureInfo.InvariantCulture, $", and {left} times since the last e-mail");
+            body.Append(CultureInfo.InvariantCulture, $", {left} times since the last e-mail");
         }
 
         body.Append("\r\n");
-        foreach (var error in group.DistinctBy(e => e.Message).Take(MaxMessages))
+        foreach (var error in group.DistinctBy(e => e.Message).Take(2 * MaxMessages))
         {
             body.Append(CultureInfo.InvariantCulture, $"{error.Time.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC  {error.Message}\r\n");
         }

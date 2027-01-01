@@ -56,7 +56,7 @@ public sealed class ServerApiTests : ManagementApiTestBase
     [TestMethod]
     public async Task LogLevel_CountsAtOnce_AndOnTheOtherNodesSoon()
     {
-        var settings = new Dictionary<string, string?> { ["Logging:LogLevel:Default"] = "Warning", ["Logging:LogLevel:Own"] = "Error", ["Logging:Capture:LogLevel:Own"] = "Critical", ["Logging:Capture:LogLevel:Default"] = "Warning" };
+        var settings = new Dictionary<string, string?> { ["Logging:LogLevel:Default"] = "Warning", ["Logging:LogLevel:Own"] = "Error", ["Logging:Capture:LogLevel:Own"] = "Critical", ["Logging:Capture:LogLevel:Th"] = "Warning", ["Logging:LogLevel:Quiet"] = "Error" };
         var capture = new Capture();
         var host = await StartAsync(settings, services: s => s.AddSingleton<ILoggerProvider>(capture));
         var other = await StartAsync(settings);
@@ -86,6 +86,11 @@ public sealed class ServerApiTests : ManagementApiTestBase
         // a rule of the provider alone does not win, and a broken one in the database does no harm
         await admin.CallAsync(HttpMethod.Put, "/api/log-levels", new { category = "Third", level = "trace" });
         Assert.IsTrue(host.Get<ILoggerFactory>().CreateLogger("Third.Part").IsEnabled(LogLevel.Trace));
+
+        // all others are those without a rule
+        await admin.CallAsync(HttpMethod.Put, "/api/log-levels", new { category = "", level = "debug" });
+        Assert.IsTrue(host.Get<ILoggerFactory>().CreateLogger("Loud").IsEnabled(LogLevel.Debug));
+        Assert.IsFalse(host.Get<ILoggerFactory>().CreateLogger("Quiet").IsEnabled(LogLevel.Warning));
         host.Get<SmpLogLevels>().Set(new Dictionary<string, string> { ["*.*"] = "Debug" });
         Assert.IsFalse(host.Get<ILoggerFactory>().CreateLogger("Fourth").IsEnabled(LogLevel.Debug));
     }
@@ -190,6 +195,44 @@ public sealed class ServerApiTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task Errors_ThatWereHeldBack_AreToldAfterTheHour()
+    {
+        using var smtp = new FakeSmtp();
+        var clock = new TestClock();
+        var host = await StartAsync(
+            new()
+            {
+                ["Smp:Mail:Host"] = "127.0.0.1", ["Smp:Mail:Port"] = smtp.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), ["Smp:Mail:StartTls"] = "false",
+                ["Smp:Mail:From"] = "smp@example.org", ["Smp:Mail:To"] = "a@example.org",
+            },
+            services: s => s.AddSingleton<TimeProvider>(clock));
+        var mailer = host.Get<SmpErrorMailer>();
+        var logger = host.Get<ILoggerFactory>().CreateLogger("My.Part");
+        logger.LogError("The harmless one");
+        await mailer.SendErrorsAsync(CancellationToken.None);
+        logger.LogError("The serious one");
+        logger.LogError("The serious one");
+        await mailer.SendErrorsAsync(CancellationToken.None);
+        Assert.HasCount(1, smtp.Mails);
+        clock.Now += TimeSpan.FromHours(1);
+        await mailer.SendErrorsAsync(CancellationToken.None);
+        Assert.HasCount(2, smtp.Mails);
+        Assert.Contains("The serious one", smtp.Mails[1]);
+        Assert.Contains("2 times since", smtp.Mails[1]);
+        await mailer.SendErrorsAsync(CancellationToken.None);
+        Assert.HasCount(2, smtp.Mails);
+
+        // one that is cut off by the stop is sent at the end
+        logger.LogError("Cut off");
+        using var stopped = new CancellationTokenSource();
+        smtp.OnConnect = stopped.Cancel;
+        await Assert.ThrowsAsync<OperationCanceledException>(() => mailer.SendErrorsAsync(stopped.Token));
+        smtp.OnConnect = null;
+        await mailer.StopAsync(CancellationToken.None);
+        Assert.Contains("Cut off", smtp.Mails[^1]);
+    }
+
+    [TestMethod]
     public async Task NetworkTools_TellWhatTheServerReaches()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -252,6 +295,8 @@ public sealed class ServerApiTests : ManagementApiTestBase
 
         public bool NeedsLogin { get; set; }
 
+        public Action? OnConnect { get; set; }
+
         public List<string> Mails { get; } = [];
 
         public void Dispose() => _listener.Dispose();
@@ -265,6 +310,7 @@ public sealed class ServerApiTests : ManagementApiTestBase
                     using var client = await _listener.AcceptTcpClientAsync();
                     using var reader = new StreamReader(client.GetStream(), Encoding.UTF8);
                     await using var writer = new StreamWriter(client.GetStream(), new UTF8Encoding(false)) { NewLine = "\r\n", AutoFlush = true };
+                    OnConnect?.Invoke();
                     await writer.WriteLineAsync("220 test");
                     while (await reader.ReadLineAsync() is { } line)
                     {

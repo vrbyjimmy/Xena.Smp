@@ -61,10 +61,10 @@ public sealed class SmpLogLevels : IPostConfigureOptions<LoggerFilterOptions>, I
         ArgumentNullException.ThrowIfNull(options);
         Configured = [.. options.Rules];
 
-        // .NET takes any rule of a provider before those for all, so each provider with own rules gets the level too
-        string?[] providers = [null, .. options.Rules.Where(r => r.ProviderName is not null && r.Filter is null).Select(r => r.ProviderName).Distinct(StringComparer.Ordinal)];
         foreach (var (category, level) in Levels)
         {
+            // .NET takes a rule of a provider before those for all: where one is for these loggers, the provider gets the level too
+            string?[] providers = [null, .. Configured.Where(r => r.ProviderName is not null && r.Filter is null && Covers(r.CategoryName, category)).Select(r => r.ProviderName).Distinct(StringComparer.Ordinal)];
             foreach (var rule in options.Rules.Where(r => r.Filter is null && string.Equals(r.CategoryName ?? string.Empty, category, StringComparison.OrdinalIgnoreCase)).ToList())
             {
                 options.Rules.Remove(rule);
@@ -75,6 +75,12 @@ public sealed class SmpLogLevels : IPostConfigureOptions<LoggerFilterOptions>, I
                 options.Rules.Add(new LoggerFilterRule(provider, category.Length == 0 ? null : category, level, null));
             }
         }
+    }
+
+    private static bool Covers(string? rule, string category)
+    {
+        var parts = (rule ?? string.Empty).Split('*');
+        return category.StartsWith(parts[0], StringComparison.OrdinalIgnoreCase) && (parts.Length == 1 || category.EndsWith(parts[1], StringComparison.OrdinalIgnoreCase));
     }
 
     /// <inheritdoc/>

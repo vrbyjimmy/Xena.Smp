@@ -278,10 +278,6 @@ public sealed class SmpOutboundHttp : IDisposable
                 await CheckProxyTargetAsync(url, cancellationToken);
             }
         }
-        else if (await IsOfMachineAsync(url, cancellationToken))
-        {
-            throw new HttpRequestException($"'{url.Host}' is an address of this machine's network alone");
-        }
         else if (url.Scheme == Uri.UriSchemeHttps && GetError(clients, kind == SmpHttpProbeKind.Directory) is { } error)
         {
             throw new HttpRequestException(error);
@@ -292,6 +288,11 @@ public sealed class SmpOutboundHttp : IDisposable
         limited.CancelAfter(timeout);
         try
         {
+            if (kind != SmpHttpProbeKind.OtherSmp && await IsOfMachineAsync(url, limited.Token))
+            {
+                throw new HttpRequestException($"'{url.Host}' is an address of this machine's network alone");
+            }
+
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limited.Token);
             await using var stream = await response.Content.ReadAsStreamAsync(limited.Token);
