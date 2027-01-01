@@ -45,9 +45,17 @@ public sealed record NewUserRequest : UserRequest
     public required string Password { get; init; }
 }
 
+/// <summary>A change of a user.</summary>
+public sealed record ChangeUserRequest : UserRequest
+{
+    /// <summary>The version of the user that was read before.</summary>
+    public required string Version { get; init; }
+}
+
 /// <summary>A user as the administrators see it.</summary>
 public sealed record UserResponse(
     string Id,
+    string Version,
     string UserName,
     string? Email,
     string? FirstName,
@@ -79,7 +87,7 @@ public sealed class SmpUserAdministration(UserManager<SmpUser> users, UserDirect
         ArgumentNullException.ThrowIfNull(info);
         var u = info.User;
         return new UserResponse(
-            u.Id, u.UserName, u.Email, u.FirstName, u.LastName, u.Description, u.Locale, u.Disabled, info.GroupIds, info.TwoFactor,
+            u.Id, GetVersion(info), u.UserName, u.Email, u.FirstName, u.LastName, u.Description, u.Locale, u.Disabled, info.GroupIds, info.TwoFactor,
             u.LockoutEnd > time.GetUtcNow() ? u.LockoutEnd : null, u.LastLoginDateTime, u.LoginCount ?? 0, u.CreationDateTime, u.LastModificationDateTime);
     }
 
@@ -93,8 +101,9 @@ public sealed class SmpUserAdministration(UserManager<SmpUser> users, UserDirect
         return await GetAsync(user.Id, cancellationToken);
     }
 
-    /// <summary>Changes a user and its groups.</summary>
-    public async Task<UserResponse> UpdateAsync(string id, UserRequest request, ClaimsPrincipal currentUser, CancellationToken cancellationToken)
+    /// <summary>Changes a user and its groups, if it still has the version of the request.</summary>
+    /// <exception cref="SmpOutdatedException">It was changed since.</exception>
+    public async Task<UserResponse> UpdateAsync(string id, ChangeUserRequest request, ClaimsPrincipal currentUser, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.Disabled)
@@ -102,10 +111,12 @@ public sealed class SmpUserAdministration(UserManager<SmpUser> users, UserDirect
             CheckNotSelf(id, currentUser, "disable");
         }
 
-        await ChangeAsync(id, user =>
+        await ChangeAsync(id, async user =>
         {
+            // read after the user: a change in between makes the save fail, and all of this is done again
+            SmpRecordVersion.Check(GetVersion(await directory.GetAsync(id, cancellationToken) ?? throw NotFound(id)), request.Version);
             Apply(user, request);
-            return _users.UpdateAsync(user);
+            return await _users.UpdateAsync(user);
         });
         return await GetAsync(id, cancellationToken);
     }
@@ -154,6 +165,12 @@ public sealed class SmpUserAdministration(UserManager<SmpUser> users, UserDirect
         {
             throw new SmpAdminException(StatusCodes.Status409Conflict, "OwnUser", $"You can not {action} your own user");
         }
+    }
+
+    private static string GetVersion(SmpUserInfo info)
+    {
+        var u = info.User;
+        return SmpRecordVersion.Of(info.GroupIds, u.UserName, u.Email, u.FirstName, u.LastName, u.Description, u.Locale, u.Disabled ? "disabled" : null);
     }
 
     private static string? Trim(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();

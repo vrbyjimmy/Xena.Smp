@@ -30,6 +30,8 @@ public sealed partial class SmpLoginService(
 {
     private const string AuditLogin = "login";
 
+    private const string AuditConfirmPassword = "confirm-password";
+
     private static readonly SmpUser DummyUser = new() { UserName = "-" };
 
     private static readonly Lazy<string> DummyHash = new(() => new SmpPasswordHasher().HashPassword(DummyUser, Guid.NewGuid().ToString()));
@@ -87,7 +89,7 @@ public sealed partial class SmpLoginService(
         user = await users.FindByIdAsync(user.Id);
         if (user is null || await users.IsLockedOutAsync(user))
         {
-            throw Failed(userName, "The user is locked out after too many failed logins");
+            throw user is null ? Failed(userName, "The user does not exist") : await FailedAsync(user, "user-is-locked-out", "The user is locked out after too many failed logins");
         }
 
         var roleIds = await CheckAllowedAsync(user);
@@ -132,7 +134,7 @@ public sealed partial class SmpLoginService(
         user = await users.FindByIdAsync(user.Id);
         if (user is null || await users.IsLockedOutAsync(user))
         {
-            throw Failed(string.Empty, "The user is locked out after too many failed logins");
+            throw user is null ? Failed(string.Empty, "The user does not exist") : await FailedAsync(user, "user-is-locked-out", "The user is locked out after too many failed logins");
         }
 
         var roleIds = await CheckAllowedAsync(user);
@@ -168,12 +170,13 @@ public sealed partial class SmpLoginService(
         var user = await GetCurrentUserAsync(context);
         if (await users.IsLockedOutAsync(user))
         {
-            throw LockedOut();
+            throw await LockedOutAsync(user);
         }
 
         if (!await users.CheckPasswordAsync(user, password))
         {
             await users.AccessFailedAsync(user);
+            await auditor.AuditAsync(AuditActionType.Execute, false, AuditConfirmPassword, user.Id, "invalid-password");
             LogFailed(SmpPublicApiMiddleware.LogEscape(user.UserName), "The current password is wrong");
             throw new SmpAdminException(StatusCodes.Status400BadRequest, nameof(IdentityErrorDescriber.PasswordMismatch), "The current password is wrong");
         }
@@ -182,7 +185,7 @@ public sealed partial class SmpLoginService(
         user = await GetCurrentUserAsync(context);
         if (await users.IsLockedOutAsync(user))
         {
-            throw LockedOut();
+            throw await LockedOutAsync(user);
         }
 
         await users.ResetAccessFailedCountAsync(user);
@@ -204,8 +207,11 @@ public sealed partial class SmpLoginService(
         await SmpLoginCookies.RenewAsync(context, user, await userGroups.GetRoleIdsAsync(user.Id, context.RequestAborted));
     }
 
-    private static SmpAdminException LockedOut()
-        => new(StatusCodes.Status400BadRequest, "LockedOut", "Too many wrong passwords. Wait a few minutes and try again.");
+    private async Task<SmpAdminException> LockedOutAsync(SmpUser user)
+    {
+        await auditor.AuditAsync(AuditActionType.Execute, false, AuditConfirmPassword, user.Id, "user-is-locked-out");
+        return new(StatusCodes.Status400BadRequest, "LockedOut", "Too many wrong passwords. Wait a few minutes and try again.");
+    }
 
     private async Task EndLoginsAsync(string userId)
     {
@@ -262,6 +268,11 @@ public sealed partial class SmpLoginService(
             {
                 // what was checked before no longer holds
                 throw Failed(string.Empty, "The password or the two-factor login was changed during the login");
+            }
+
+            if (await users.IsLockedOutAsync(user))
+            {
+                throw await FailedAsync(user, "user-is-locked-out", "The user is locked out after too many failed logins");
             }
 
             roleIds = await CheckAllowedAsync(user);

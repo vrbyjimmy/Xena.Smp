@@ -95,7 +95,7 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:IdentifierType` | `peppol` | `peppol`, `peppol-lax`, `simple`, `bdxr1`, `bdxr2` or `dbnalliance`. |
 | `Smp:RestType` | `peppol` | `peppol`, `bdxr` (OASIS BDXR SMP 1) or `bdxr2`. |
 | `Smp:PublicUrl`, `Smp:PublicUrlMode` | empty, `default` | The URL in the responses, always `https`: the configured one with the path of the application (`https://smp.example.org/smp`), or built by `request`, `x-forwarded-header`, `forwarded-header`. |
-| `Smp:TrustedProxies` | empty | Addresses or networks (`["10.0.0.0/8"]`) of the reverse proxies where HTTPS ends, see [HTTPS](#https). |
+| `Smp:TrustedProxies` | empty | Addresses or networks (`["10.0.0.0/8"]`) of the reverse proxies where HTTPS ends, see [HTTPS](#https). Only the proxies: a client in such a network could pretend to have any address. |
 | `Smp:ForceRoot` | `false` | Leave the path of the application out of the URLs built from the request (behind a proxy that strips it). |
 | `Smp:Keystore:Path`, `Password`, `KeyAlias` | | The PKCS#12 file with the signing key; the alias is the name of the entry (or the common name of its certificate). A PEM certificate with `PrivateKeyPath` works too. |
 | `Smp:Rest:HttpCacheMaxAge`, `HttpCacheETag`, `HttpCacheLastModified` | off | HTTP caching of the responses. |
@@ -232,7 +232,7 @@ The web application of the administration will use a JSON API below `/api`, in t
 *   **Logins.** Users with the role "Config" may log in; the user groups "Administrators" and "Config user" give it. With two-factor authentication the password is followed by the code of the authenticator app or by a recovery code. The login is a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) that is valid on every node. Each call reads the user again, so a new password, a disabled user or a lost role counts at once on all nodes. A logout ends the logins of the user in all browsers.
 *   **Guessing.** After 5 wrong passwords or codes a user is locked out for 5 minutes. A client address is limited too, per node; behind a reverse proxy its address comes from `X-Forwarded-For` (or `Forwarded`), which is believed only from the same machine and from `Smp:TrustedProxies`. The proxy must set or append this header itself, as it does with the protocol: what a client wrote alone must not reach the server. If the proxy is not listed, all users share its limit.
 *   **Calls from other sites.** Every call that changes something needs the header `X-Xena-Smp` with any value, which a page of another site can not send.
-*   **Errors** are `{"status": 409, "errors": [{"code": "DuplicateUserName", "message": "..."}]}`.
+*   **Errors** are `{"status": 409, "errors": [{"code": "DuplicateUserName", "message": "..."}]}`. A change of a user or a user group needs the `version` that was read with it; when someone else has changed it since, the answer is 409 `Outdated`.
 *   The last administrator who can log in can not be deleted, disabled or taken out of the administrators, and nobody can delete or disable the own user. The own password and two-factor login are changed only with the current password.
 
 ### Several nodes

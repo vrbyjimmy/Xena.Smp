@@ -484,7 +484,7 @@ public sealed partial class SmpPublicApiMiddleware
         SmpNotFoundException when deleteNotFoundOk && HttpMethods.IsDelete(method) => StatusCodes.Status204NoContent,
         SmpNotFoundException => StatusCodes.Status404NotFound,
         SmpBadRequestException => StatusCodes.Status400BadRequest,
-        SmpConflictException => StatusCodes.Status409Conflict,
+        SmpConflictException or SmpOutdatedException => StatusCodes.Status409Conflict,
         SmpPreconditionFailedException => StatusCodes.Status412PreconditionFailed,
         SmpServiceUnavailableException => StatusCodes.Status503ServiceUnavailable,
         _ => StatusCodes.Status500InternalServerError,

@@ -21,6 +21,9 @@ public sealed record SmpUserGroup(
 {
     /// <summary>Whether it is one of the groups that phoss-SMP and Xena.Smp create themselves.</summary>
     public bool IsPredefined => PredefinedRoleIds.Count > 0;
+
+    /// <summary>The version of what a change of the group sets; its users do not count.</summary>
+    public string Version => SmpRecordVersion.Of(RoleIds, Name, Description);
 }
 
 /// <summary>
@@ -70,13 +73,14 @@ public sealed class UserGroupManager(SmpManagerServices services, ICurrentUserPr
         return ToDomain(row);
     }
 
-    /// <summary>Changes a user group. Returns it.</summary>
+    /// <summary>Changes a user group, if it still has this version. Returns it.</summary>
+    /// <exception cref="SmpOutdatedException">It was changed since.</exception>
     /// <exception cref="SmpNotFoundException">There is no such group.</exception>
     /// <exception cref="SmpBadRequestException">The name or a role is invalid.</exception>
     /// <exception cref="SmpConflictException">
     /// Another group has the name, a predefined group would lose a predefined role, or nobody could administer the SMP any more.
     /// </exception>
-    public async Task<SmpUserGroup> UpdateAsync(string id, string name, string? description, IReadOnlyCollection<string> roleIds, CancellationToken cancellationToken = default)
+    public async Task<SmpUserGroup> UpdateAsync(string id, string version, string name, string? description, IReadOnlyCollection<string> roleIds, CancellationToken cancellationToken = default)
     {
         UserGroupRow row = null!;
         List<string> oldRoleIds = [];
@@ -86,6 +90,7 @@ public sealed class UserGroupManager(SmpManagerServices services, ICurrentUserPr
             async (db, ct) =>
             {
                 row = await FindAsync(db, id, ct);
+                SmpRecordVersion.Check(ToDomain(row).Version, version);
                 oldRoleIds = SmpAttributes.ParseIds(row.RoleIds);
                 if (SmpUserGroups.GetPredefinedRoleIds(id).Except(roleIds, StringComparer.Ordinal).FirstOrDefault() is { } missing)
                 {

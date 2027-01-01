@@ -15,7 +15,7 @@ namespace Xena.Smp.Server.Administration;
 public sealed record SetPasswordRequest(string Password);
 
 /// <summary>What administrators enter for a user group.</summary>
-public sealed record UserGroupRequest
+public record UserGroupRequest
 {
     /// <summary>The name.</summary>
     public required string Name { get; init; }
@@ -25,6 +25,13 @@ public sealed record UserGroupRequest
 
     /// <summary>The IDs of all its roles.</summary>
     public required IReadOnlyList<string> RoleIds { get; init; }
+}
+
+/// <summary>A change of a user group.</summary>
+public sealed record ChangeUserGroupRequest : UserGroupRequest
+{
+    /// <summary>The version of the group that was read before.</summary>
+    public required string Version { get; init; }
 }
 
 /// <summary>A role. <c>IsAdministrator</c>, <c>IsLogin</c>: what it allows here; other roles have no meaning for this server.</summary>
@@ -81,7 +88,7 @@ internal static class SmpUserEndpoints
             return TypedResults.Json(user, statusCode: StatusCodes.Status201Created);
         });
         api.MapGet("/users/{id}", (string id, SmpUserAdministration users, CancellationToken cancellationToken) => users.GetAsync(id, cancellationToken));
-        api.MapPut("/users/{id}", (string id, UserRequest request, SmpUserAdministration users, ClaimsPrincipal currentUser, CancellationToken cancellationToken) =>
+        api.MapPut("/users/{id}", (string id, ChangeUserRequest request, SmpUserAdministration users, ClaimsPrincipal currentUser, CancellationToken cancellationToken) =>
             users.UpdateAsync(id, request, currentUser, cancellationToken));
         api.MapDelete("/users/{id}", (string id, SmpUserAdministration users, ClaimsPrincipal currentUser) => NoContentAsync(users.DeleteAsync(id, currentUser)));
         api.MapPut("/users/{id}/password", (string id, SetPasswordRequest request, SmpUserAdministration users, ClaimsPrincipal currentUser) => NoContentAsync(users.SetPasswordAsync(id, request.Password, currentUser)));
@@ -93,8 +100,8 @@ internal static class SmpUserEndpoints
             await groups.GetAsync(id, cancellationToken) ?? throw new SmpNotFoundException($"The user group '{id}' does not exist"));
         api.MapPost("/user-groups", async (UserGroupRequest request, UserGroupManager groups, CancellationToken cancellationToken) =>
             TypedResults.Json(await groups.CreateAsync(request.Name, request.Description, [.. request.RoleIds.OfType<string>()], cancellationToken), statusCode: StatusCodes.Status201Created));
-        api.MapPut("/user-groups/{id}", (string id, UserGroupRequest request, UserGroupManager groups, CancellationToken cancellationToken) =>
-            groups.UpdateAsync(id, request.Name, request.Description, [.. request.RoleIds.OfType<string>()], cancellationToken));
+        api.MapPut("/user-groups/{id}", (string id, ChangeUserGroupRequest request, UserGroupManager groups, CancellationToken cancellationToken) =>
+            groups.UpdateAsync(id, request.Version, request.Name, request.Description, [.. request.RoleIds.OfType<string>()], cancellationToken));
         api.MapDelete("/user-groups/{id}", (string id, UserGroupManager groups, CancellationToken cancellationToken) => NoContentAsync(groups.DeleteAsync(id, cancellationToken)));
 
         api.MapGet("/roles", async (UserGroupManager groups, CancellationToken cancellationToken) =>

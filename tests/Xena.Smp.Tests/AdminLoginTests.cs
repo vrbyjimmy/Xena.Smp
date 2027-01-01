@@ -397,6 +397,7 @@ public sealed class AdminLoginTests : ManagementApiTestBase
         }
 
         await browser.RefusedAsync(HttpStatusCode.BadRequest, "LockedOut", HttpMethod.Post, "/api/account/two-factor", new { currentPassword = Password });
+        Assert.AreEqual("6", (await Db.QueryAsync("SELECT count(*) FROM smp_audit WHERE success = false AND action LIKE '%confirm-password%'")).Single());
     }
 
     [TestMethod]

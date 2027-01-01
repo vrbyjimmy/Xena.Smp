@@ -136,6 +136,30 @@ public sealed class AdminApiTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task OutdatedForm_DoesNotUndoTheChangeOfAnotherAdministrator()
+    {
+        var admin = await AdminAsync();
+        var id = await CreateUserAsync(Host, "second@example.org", admin: true);
+        var outdated = Change(await admin.GetAsync("/api/users/" + id));
+        var change = Change(await admin.GetAsync("/api/users/" + id));
+
+        // a login is no change
+        await new AdminApiClient(Host.Client).LoginAsync("second@example.org");
+        change["disabled"] = true;
+        change["groupIds"] = new JsonArray();
+        await admin.CallAsync(HttpMethod.Put, "/api/users/" + id, change);
+        outdated["email"] = "new@example.org";
+        await admin.RefusedAsync(HttpStatusCode.Conflict, "Outdated", HttpMethod.Put, "/api/users/" + id, outdated);
+        var user = await admin.GetAsync("/api/users/" + id);
+        Assert.IsTrue((bool)user["disabled"]!);
+        Assert.AreEqual(0, user["groupIds"]!.AsArray().Count);
+
+        var version = await VersionAsync(admin, "ugconfig");
+        await admin.CallAsync(HttpMethod.Put, "/api/user-groups/ugconfig", new { version, name = "Editors", description = "", roleIds = new[] { "config" } });
+        await admin.RefusedAsync(HttpStatusCode.Conflict, "Outdated", HttpMethod.Put, "/api/user-groups/ugconfig", new { version, name = "Others", description = "", roleIds = new[] { "config" } });
+    }
+
+    [TestMethod]
     public async Task User_OwnLogin_IsNotChangedWithoutTheCurrentPassword()
     {
         var admin = await AdminAsync();
@@ -216,7 +240,7 @@ public sealed class AdminApiTests : ManagementApiTestBase
         var browser = new AdminApiClient(Host.Client);
         await browser.LoginAsync("operator@example.org", NewPassword);
         await admin.RefusedAsync(HttpStatusCode.Conflict, "Conflict", HttpMethod.Delete, "/api/user-groups/" + id);
-        await admin.CallAsync(HttpMethod.Put, "/api/user-groups/" + id, new { name = "Operators 2", description = "d", roleIds = Array.Empty<string>() });
+        await admin.CallAsync(HttpMethod.Put, "/api/user-groups/" + id, new { version = group["version"], name = "Operators 2", description = "d", roleIds = Array.Empty<string>() });
         await browser.RefusedAsync(HttpStatusCode.Unauthorized, "NotLoggedIn", HttpMethod.Get, "/api/session");
         CollectionAssert.AreEqual(new[] { (string)user["id"]! }, Texts((await admin.GetAsync("/api/user-groups/" + id))["userIds"]), "the users stay");
 
@@ -234,8 +258,8 @@ public sealed class AdminApiTests : ManagementApiTestBase
     {
         var admin = await AdminAsync();
         await admin.RefusedAsync(HttpStatusCode.Conflict, "Conflict", HttpMethod.Delete, "/api/user-groups/ugconfig");
-        await admin.RefusedAsync(HttpStatusCode.Conflict, "Conflict", HttpMethod.Put, "/api/user-groups/ugadmin", new { name = "Administrators", description = "", roleIds = new[] { "radmin" } });
-        var changed = await admin.CallAsync(HttpMethod.Put, "/api/user-groups/ugconfig", new { name = "Editors", description = "d", roleIds = new[] { "config", "writablerestapi" } });
+        await admin.RefusedAsync(HttpStatusCode.Conflict, "Conflict", HttpMethod.Put, "/api/user-groups/ugadmin", new { version = await VersionAsync(admin, "ugadmin"), name = "Administrators", description = "", roleIds = new[] { "radmin" } });
+        var changed = await admin.CallAsync(HttpMethod.Put, "/api/user-groups/ugconfig", new { version = await VersionAsync(admin, "ugconfig"), name = "Editors", description = "d", roleIds = new[] { "config", "writablerestapi" } });
         Assert.AreEqual("Editors", (string?)changed["name"]);
         var roles = (await admin.GetAsync("/api/roles")).AsArray();
         CollectionAssert.AreEquivalent(new[] { "radmin", "config", "writablerestapi" }, roles.Select(r => (string?)r!["id"]).ToArray());
@@ -394,8 +418,10 @@ public sealed class AdminApiTests : ManagementApiTestBase
 
     private static string[] Texts(JsonNode? list) => [.. list!.AsArray().Select(x => (string)x!)];
 
+    private static async Task<string> VersionAsync(AdminApiClient admin, string groupId) => (string)(await admin.GetAsync("/api/user-groups/" + groupId))["version"]!;
+
     private static JsonObject Change(JsonNode user)
-        => new(new[] { "userName", "email", "firstName", "lastName", "description", "locale", "disabled", "groupIds" }.Select(n => KeyValuePair.Create(n, user[n]?.DeepClone())));
+        => new(new[] { "version", "userName", "email", "firstName", "lastName", "description", "locale", "disabled", "groupIds" }.Select(n => KeyValuePair.Create(n, user[n]?.DeepClone())));
 
     private async Task<AdminApiClient> AdminAsync()
     {
