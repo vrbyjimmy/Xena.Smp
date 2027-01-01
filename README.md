@@ -129,7 +129,7 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:Administration:NetworkTools` | `true` | Administrators can let the server call an address and try ports, to see what it reaches. |
 | `Smp:Administration:SystemMessageMarkdown` | `true` | Paragraphs, lists, links and emphasis of Markdown in the system message. |
 | `Smp:Administration:ContentSecurity:Enabled`, `ReportOnly`, `ReportingEnabled` | `true`, `false`, `false` | The Content Security Policy of the pages: whether there is one, whether browsers only report what it forbids, and whether they report to `/smp-cspreporting`, which writes to the log. |
-| `Smp:Mail:Host`, `Port`, `UserName`, `Password`, `Ssl`, `StartTls`, `Timeout` | empty, 25, …, `false`, `true`, 10 s | The mail server by which errors are sent, see [Watching the servers](#watching-the-servers). Without a host nothing is sent. |
+| `Smp:Mail:Host`, `Port`, `UserName`, `Password`, `Ssl`, `StartTls`, `Timeout` | empty, `StartTls` `true`, 10 s | The mail server by which errors are sent (the port is 587, with `Ssl` 465, when it is not given), see [Watching the servers](#watching-the-servers). Without a host nothing is sent. |
 | `Smp:Mail:From`, `FromName`, `To` | empty | The sender and the receivers of these e-mails. |
 | `Smp:Appearance:ApplicationName`, `DirectoryName`, `TestVersion` | `Xena.Smp`, `Peppol Directory`, `false` | The names on all pages, and whether they say that this is a test system. |
 | `Smp:Appearance:LogoPath` or `LogoUrl` | empty | The logo: an image file of the server, or an `https` URL. |
@@ -294,7 +294,7 @@ It is a part of the server, not an application of its own: `dotnet build`, `dotn
 ### Watching the servers
 
 *   **Log levels** can change while the servers run, on the page of that name. All nodes follow within a minute, and it stays so after a restart until it is removed there.
-*   **Errors by e-mail.** With `Smp:Mail` a node sends what it logs as an error to the addresses in `To`. What comes within a short time comes in one e-mail. The page "E-mails" has a test and those that could not be sent.
+*   **Errors by e-mail.** With `Smp:Mail` a node sends what it logs as an error to the addresses in `To` (several with commas). What comes within a short time comes in one e-mail. The page "E-mails" has a test and those that could not be sent.
 *   **Statistics** are those of the node that answers, since its start: requests, calls of other servers, and the repeated tasks. For all nodes and over time there is [OpenTelemetry](#opentelemetry).
 
 ### The API of the administration
