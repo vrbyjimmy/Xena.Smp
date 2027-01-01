@@ -173,7 +173,7 @@ async function remove() {
     <section class="card">
       <h2>Details</h2>
       <FieldRow v-slot="{ field }" label="Valid from" name="validFrom"><input v-bind="field" v-model="model.validFrom" type="date" class="short" /></FieldRow>
-      <FieldRow label="Valid to" name="validTo" help="It ends at the start of this day (UTC).">
+      <FieldRow label="Valid to" name="validTo" help="It ends at the start of this day.">
         <template #default="{ field }"><input v-bind="field" v-model="model.validTo" type="date" class="short" /></template>
       </FieldRow>
       <FieldRow v-slot="{ field }" label="Description" name="description" required><input v-bind="field" v-model="model.description" type="text" /></FieldRow>

@@ -235,6 +235,8 @@ export interface EndpointSummary {
   accessPointName: string | null
   validFrom: string | null
   validTo: string | null
+  startsAt: string | null
+  endsAt: string | null
   certificateNotAfter: string | null
 }
 

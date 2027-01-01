@@ -15,7 +15,14 @@ using Xena.Smp.Server.Rest;
 namespace Xena.Smp.Server.Administration;
 
 /// <summary>An endpoint in a list. <c>Url</c> is that of the Access Point when one is used.</summary>
-public sealed record EndpointSummary(string Id, string TransportProfile, string? Url, string? AccessPointId, string? AccessPointName, DateOnly? ValidFrom, DateOnly? ValidTo, DateTimeOffset? CertificateNotAfter);
+public sealed record EndpointSummary(string Id, string TransportProfile, string? Url, string? AccessPointId, string? AccessPointName, DateOnly? ValidFrom, DateOnly? ValidTo, DateTimeOffset? CertificateNotAfter)
+{
+    /// <summary>The moment it becomes valid.</summary>
+    public DateTimeOffset? StartsAt { get; init; }
+
+    /// <summary>The moment it ends.</summary>
+    public DateTimeOffset? EndsAt { get; init; }
+}
 
 /// <summary>A process with its endpoints.</summary>
 public sealed record ProcessResponse(IdentifierResponse Process, IReadOnlyList<EndpointSummary> Endpoints);
@@ -34,7 +41,11 @@ public sealed record ServiceInformationResponse(string ServiceGroupId, Identifie
                 IdentifierResponse.Of(p.ProcessId),
                 [.. p.Endpoints.Select(e => new EndpointSummary(
                     e.Id, e.TransportProfile, e.EndpointReference, e.AccessPointId, e.AccessPoint?.Name,
-                    SmpEndpointEndpoints.ToDate(e.ServiceActivation), SmpEndpointEndpoints.ToDate(e.ServiceExpiration), CertificateResponse.Of(e.Certificate)?.NotAfter))]))]);
+                    SmpEndpointEndpoints.ToDate(e.ServiceActivation), SmpEndpointEndpoints.ToDate(e.ServiceExpiration), CertificateResponse.Of(e.Certificate)?.NotAfter)
+                {
+                    StartsAt = e.ServiceActivation,
+                    EndsAt = e.ServiceExpiration,
+                })]))]);
     }
 }
 

@@ -85,6 +85,18 @@ public sealed class TakeoverTests
     }
 
     [TestMethod]
+    public async Task Database_InASchemaWithAnyName_IsTakenOver()
+    {
+        await using var database = await PhossDatabase.CreateAsync(PhossDatabase.Release, useSchema: false);
+        await database.ExecuteOnServerAsync("ALTER SCHEMA smp RENAME TO \"My SMP\"", here: true);
+        await database.ExecuteOnServerAsync($"ALTER DATABASE {database.Name} SET search_path = \"My SMP\"");
+        await database.Get<SmpDatabaseInitializer>().InitializeAsync();
+        await using var db = await database.OpenAsync();
+        Assert.AreEqual(3, await db.ServiceGroups.CountAsync());
+        Assert.AreEqual(0, await db.AccessPoints.CountAsync());
+    }
+
+    [TestMethod]
     public async Task Database_InAnotherSchema_IsNotLeftAsideForAnEmptyOne()
     {
         await using var database = await PhossDatabase.CreateAsync(PhossDatabase.Release, useSchema: false);

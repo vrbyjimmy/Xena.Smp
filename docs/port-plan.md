@@ -5,7 +5,7 @@ What is still to do so that Xena.Smp keeps its data as phoss-SMP does, and cache
 Two sources:
 
 - **phoss-SMP** is [phax/phoss-smp](https://github.com/phax/phoss-smp), with the PostgreSQL scripts V1 to V42.
-- **The fork** is phoss-SMP with what phoss-SMP itself does not have: Access Points (added to its script V38), the cache of responses on Redis or Garnet, and OpenTelemetry.
+- **The fork** is phoss-SMP with what phoss-SMP itself does not have: Access Points (its script V39), the cache of responses on Redis or Garnet, and OpenTelemetry.
 
 The structure of the database, with users, roles, tokens and two-factor logins, is done. So is taking over a database. The cache is left.
 

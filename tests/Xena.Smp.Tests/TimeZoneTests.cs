@@ -1,9 +1,11 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xena.Smp.Data;
 using Xena.Smp.Data.Managers;
 using Xena.Smp.Exchange;
 using Xena.Smp.Publishing;
+using Xena.Smp.Server.Sml;
 
 namespace Xena.Smp.Tests;
 
@@ -77,6 +79,19 @@ public sealed class TimeZoneTests : ManagementApiTestBase
         StringAssert.Contains((await Db.QueryAsync("SELECT accesstokens FROM smp_secusertoken")).Single(), "\"notafter\":\"2036-07-01T12:00:00\"");
         Assert.AreEqual(new DateTimeOffset(2036, 7, 1, 10, 0, 0, TimeSpan.Zero), token.ExpirationDateTime);
         Assert.AreEqual(HttpStatusCode.OK, (await SendAsync(HttpMethod.Get, "/servicegroupids/all", Bearer(secret), host: vienna)).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task MigrationDate_OfACertificate_IsADayOfTheZone()
+    {
+        // half past midnight in Vienna (or later): the day after that in UTC is today there
+        var now = new DateTimeOffset(DateTime.UtcNow.Date, TimeSpan.Zero).AddHours(23.5);
+        var vienna = await StartAsync(new() { ["Smp:TimeZone"] = "Europe/Vienna" }, services: s => s.AddSingleton<TimeProvider>(new TestClock { Now = now }));
+        var day = DateOnly.FromDateTime(now.UtcDateTime).AddDays(1);
+        var registration = vienna.Get<SmlPublisherRegistration>();
+        StringAssert.Contains(registration.ReadNewCertificate(TestKeys.Rsa.ExportCertificatePem(), day, out _)?.Message, "must be in the future");
+        Assert.IsNull(registration.ReadNewCertificate(TestKeys.Rsa.ExportCertificatePem(), day.AddDays(1), out var certificate));
+        certificate!.Dispose();
     }
 
     [TestMethod]

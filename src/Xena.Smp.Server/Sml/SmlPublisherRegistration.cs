@@ -98,7 +98,7 @@ public sealed partial class SmlPublisherRegistration(
     /// <exception cref="SmpSmlException">The SML refused.</exception>
     public async Task PrepareCertificateChangeAsync(string pem, DateOnly? migrationDate, CancellationToken cancellationToken = default)
     {
-        if (ReadNewCertificate(pem, migrationDate, time.GetUtcNow(), out var read) is { } error)
+        if (ReadNewCertificate(pem, migrationDate, out var read) is { } error)
         {
             throw new SmpBadRequestException(error.Message);
         }
@@ -115,7 +115,7 @@ public sealed partial class SmlPublisherRegistration(
 
     /// <summary>Checks a certificate for <see cref="PrepareCertificateChangeAsync"/> as the page of phoss-SMP does.</summary>
     /// <returns>Why it can not be used, and whether the migration date is the reason; <c>null</c> when it can.</returns>
-    public static (string Message, bool IsDate)? ReadNewCertificate(string pem, DateOnly? migrationDate, DateTimeOffset now, out X509Certificate2? certificate)
+    public (string Message, bool IsDate)? ReadNewCertificate(string pem, DateOnly? migrationDate, out X509Certificate2? certificate)
     {
         certificate = null;
         try
@@ -127,12 +127,15 @@ public sealed partial class SmlPublisherRegistration(
             return ("The new public certificate is no PEM certificate (-----BEGIN CERTIFICATE-----)", false);
         }
 
-        var notBefore = new DateTimeOffset(certificate.NotBefore);
-        var notAfter = new DateTimeOffset(certificate.NotAfter);
+        // the days are those of the time zone of the SMP
+        var zone = options.Value.GetTimeZone();
+        var now = zone.Convert(time.GetUtcNow());
+        var notBefore = zone.Convert(certificate.NotBefore);
+        var notAfter = zone.Convert(certificate.NotAfter);
         (string Message, bool IsDate)? error = notAfter <= now ? ("The new certificate is expired", false)
             : migrationDate is not { } date ? notBefore <= now ? ("Without a migration date the new certificate must become valid in the future", true) : null
-            : date <= DateOnly.FromDateTime(now.UtcDateTime) ? ("The migration date must be in the future", true)
-            : date < DateOnly.FromDateTime(notBefore.UtcDateTime) || date > DateOnly.FromDateTime(notAfter.UtcDateTime) ? ("The migration date must be within the validity of the new certificate", true)
+            : date <= DateOnly.FromDateTime(now.DateTime) ? ("The migration date must be in the future", true)
+            : date < DateOnly.FromDateTime(notBefore.DateTime) || date > DateOnly.FromDateTime(notAfter.DateTime) ? ("The migration date must be within the validity of the new certificate", true)
             : null;
         if (error is not null)
         {

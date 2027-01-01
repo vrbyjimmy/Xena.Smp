@@ -25,10 +25,13 @@ internal static partial class PhossDatabaseTakeover
     public const string FlywayTable = "flyway_schema_history";
 
     /// <summary>
-    /// The oldest version of the database (<c>V38</c>, phoss-SMP 8.4). Of the later ones, V39 changes nothing in
+    /// The oldest version of the database (<c>V38</c>, phoss-SMP 8.5). Of the later ones, V39 changes nothing in
     /// PostgreSQL (or adds the Access Points), and V40 to V42 are added here when they are missing.
     /// </summary>
     public const int OldestVersion = 38;
+
+    // not current_schema()::regnamespace: the cast reads the name as SQL and folds its case
+    private const string CurrentSchema = "(SELECT oid FROM pg_namespace WHERE nspname = current_schema())";
 
     private const string AccessPointTable = "smp_access_point";
     private const string UserSettingTable = "smp_secusersetting";
@@ -67,13 +70,18 @@ internal static partial class PhossDatabaseTakeover
         }
 
         var version = await CheckVersionAsync(db, cancellationToken);
-        var operations = assembly.CreateMigration(firstType, db.Database.ProviderName!).UpOperations;
+        var first = assembly.CreateMigration(firstType, db.Database.ProviderName!);
+
+        // the model as it was then, not that of today (as the migrator of EF Core does)
+        var model = first.TargetModel is IMutableModel mutable ? mutable.FinalizeModel() : first.TargetModel;
+        model = db.GetService<IModelRuntimeInitializer>().Initialize(model, designTime: true, validationLogger: null);
+        var migration = new FirstMigration(first.UpOperations, model);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         try
         {
-            await AddMissingAsync(db, operations, cancellationToken);
-            await CheckStructureAsync(db, transaction, operations, cancellationToken);
-            await CreateTableAsync(db, operations, DataProtectionTable, cancellationToken);
+            await AddMissingAsync(db, migration, cancellationToken);
+            await CheckStructureAsync(db, transaction, migration, cancellationToken);
+            await CreateTableAsync(db, migration, DataProtectionTable, cancellationToken);
 
             // the migration is not run: its tables are there. The predefined data is the matter of phoss-SMP, so what was
             // deleted there does not come back
@@ -142,7 +150,7 @@ internal static partial class PhossDatabaseTakeover
     }
 
     /// <summary>Adds what came after V38: V40 to V42, and the Access Points.</summary>
-    private static async Task AddMissingAsync(SmpDbContext db, IReadOnlyList<MigrationOperation> operations, CancellationToken cancellationToken)
+    private static async Task AddMissingAsync(SmpDbContext db, FirstMigration migration, CancellationToken cancellationToken)
     {
         await ExecuteAsync(
             db,
@@ -154,8 +162,8 @@ internal static partial class PhossDatabaseTakeover
             CREATE INDEX IF NOT EXISTS ix_smp_endpoint_accesspointid ON smp_endpoint (accesspointid);
             """,
             cancellationToken);
-        await CreateTableAsync(db, operations, UserSettingTable, cancellationToken);
-        await CreateTableAsync(db, operations, AccessPointTable, cancellationToken);
+        await CreateTableAsync(db, migration, UserSettingTable, cancellationToken);
+        await CreateTableAsync(db, migration, AccessPointTable, cancellationToken);
         foreach (var table in new[] { "smp_sys_migration", "smp_sys_message" })
         {
             if (!await AnyAsync(db, $"""SELECT 1 AS "Value" FROM pg_attribute WHERE attrelid = '{table}'::regclass AND attname = 'id' AND NOT attisdropped""", cancellationToken)
@@ -167,24 +175,24 @@ internal static partial class PhossDatabaseTakeover
     }
 
     /// <summary>Creates a table of the migration with its indexes, unless it is there.</summary>
-    private static async Task CreateTableAsync(SmpDbContext db, IReadOnlyList<MigrationOperation> operations, string table, CancellationToken cancellationToken)
+    private static async Task CreateTableAsync(SmpDbContext db, FirstMigration migration, string table, CancellationToken cancellationToken)
     {
-        if (!await AnyAsync(db, $"""SELECT 1 AS "Value" FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relname = '{table}'""", cancellationToken))
+        if (!await AnyAsync(db, $"""SELECT 1 AS "Value" FROM pg_class WHERE relnamespace = {CurrentSchema} AND relname = '{table}'""", cancellationToken))
         {
-            await RunAsync(db, [.. operations.Where(o => o is CreateTableOperation t ? t.Name == table : o is CreateIndexOperation i && i.Table == table)], cancellationToken);
+            await RunAsync(db, migration, [.. migration.Operations.Where(o => o is CreateTableOperation t ? t.Name == table : o is CreateIndexOperation i && i.Table == table)], cancellationToken);
         }
     }
 
     /// <summary>Compares the tables with those the migration makes: it makes them as temporary tables, which are then taken back.</summary>
-    private static async Task CheckStructureAsync(SmpDbContext db, IDbContextTransaction transaction, IReadOnlyList<MigrationOperation> operations, CancellationToken cancellationToken)
+    private static async Task CheckStructureAsync(SmpDbContext db, IDbContextTransaction transaction, FirstMigration migration, CancellationToken cancellationToken)
     {
-        var tables = operations.OfType<CreateTableOperation>().Select(t => t.Name).Where(t => t != DataProtectionTable).ToArray();
-        var actual = await ReadStructureAsync(db, "current_schema()::regnamespace", tables, cancellationToken);
+        var tables = migration.Operations.OfType<CreateTableOperation>().Select(t => t.Name).Where(t => t != DataProtectionTable).ToArray();
+        var actual = await ReadStructureAsync(db, CurrentSchema, tables, cancellationToken);
 
         const string Savepoint = "expected_structure";
         await transaction.CreateSavepointAsync(Savepoint, cancellationToken);
         await ExecuteAsync(db, "SET LOCAL search_path TO pg_temp", cancellationToken);
-        await RunAsync(db, operations, cancellationToken);
+        await RunAsync(db, migration, migration.Operations, cancellationToken);
         var expected = await ReadStructureAsync(db, "pg_my_temp_schema()", tables, cancellationToken);
         await transaction.RollbackToSavepointAsync(Savepoint, cancellationToken);
 
@@ -210,10 +218,10 @@ internal static partial class PhossDatabaseTakeover
         return (await Read(Columns), await Read(Constraints), await Read(Indexes));
     }
 
-    private static async Task RunAsync(SmpDbContext db, IReadOnlyList<MigrationOperation> operations, CancellationToken cancellationToken)
+    private static async Task RunAsync(SmpDbContext db, FirstMigration migration, IReadOnlyList<MigrationOperation> operations, CancellationToken cancellationToken)
     {
         var connection = db.GetService<IRelationalConnection>();
-        foreach (var command in db.GetService<IMigrationsSqlGenerator>().Generate(operations, db.GetService<IDesignTimeModel>().Model))
+        foreach (var command in db.GetService<IMigrationsSqlGenerator>().Generate(operations, migration.Model))
         {
             await command.ExecuteNonQueryAsync(connection, cancellationToken: cancellationToken);
         }
@@ -224,6 +232,8 @@ internal static partial class PhossDatabaseTakeover
 
     // only constant texts: none has a value of the outside
     private static Task ExecuteAsync(SmpDbContext db, string sql, CancellationToken cancellationToken) => db.Database.ExecuteSqlRawAsync(sql, cancellationToken);
+
+    private sealed record FirstMigration(IReadOnlyList<MigrationOperation> Operations, IModel Model);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Took over the database of phoss-SMP (version {Version})")]
     private static partial void LogTakenOver(ILogger logger, string version);
