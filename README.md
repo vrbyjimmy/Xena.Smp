@@ -6,7 +6,7 @@
 
 An SMP tells the senders of an eDelivery network where a participant receives documents: which document types and processes it supports, the URL of its access point and the certificate to encrypt for.
 
-> **The port is in progress.** The storage, the public and the writing REST API, import and export, the multi-node cache, the SML, the Peppol Directory and the administration with its web application are done. Taking over a phoss-SMP database and a Docker image are not there yet, see [Status](#status). Do not run it as an SMP yet.
+> **The port is in progress.** The storage, the public and the writing REST API, import and export, the multi-node cache, the SML, the Peppol Directory and the administration with its web application are done. Taking over a phoss-SMP database is not there yet, and nothing was tried against a real SML or Peppol Directory, see [Status](#status). Do not run it as an SMP yet.
 
 ---
 
@@ -32,7 +32,7 @@ An SMP tells the senders of an eDelivery network where a participant receives do
 | Users, roles, user groups, API tokens and two-factor logins (ASP.NET Core Identity on the tables of phoss-SMP) | done |
 | [API of the administration](#the-api-of-the-administration): logins with TOTP, users, user groups, API tokens, settings, audit trail, system message, long-running jobs, service groups, endpoints, redirects, business cards, Access Points, transport profiles, SML, migrations, import and export | done |
 | [Web application of the administration](#the-web-application-of-the-administration) (Vue 3, TypeScript): service groups, endpoints, redirects, business cards, Access Points, transport profiles, SML, participant migrations, import and export, settings, users, user groups, API tokens, audit trail, jobs, own account | done |
-| Docker image | planned |
+| [Docker image](#docker) for amd64 and arm64, example with two servers | done, published with the first release |
 | The same database structure as phoss-SMP with the Access Points of the fork | done |
 | Taking over a phoss-SMP database | [planned](docs/port-plan.md#1-the-same-database-structure) |
 | Cache as in the fork of phoss-SMP: signed responses shared in Garnet, read-only nodes that never write to it | [planned](docs/port-plan.md#2-the-cache-as-in-the-fork) |
@@ -128,6 +128,26 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:OpenTelemetry:ServiceName` | `xena-smp` | The service name, the same on all nodes. |
 | `Smp:OpenTelemetry:Endpoint` | `http://localhost:4317` | The address of the collector (OTLP over gRPC). |
 | `Smp:OpenTelemetry:MetricsInterval` | 30 s | How often the metrics are sent. |
+
+### Docker
+
+The [`Dockerfile`](Dockerfile) makes one image with the server and the web application of the administration, for amd64 and arm64. It does not run as root and writes nothing into the container. A release publishes it as `ghcr.io/vrbyjimmy/xena.smp`; until the first one, build it in the folder of the repository:
+
+```bash
+docker build -t xena-smp .
+```
+
+[`docker/compose.yml`](docker/compose.yml) is an example of a whole installation: two servers behind [Caddy](https://caddyserver.com/), where HTTPS ends, with Garnet, PgBouncer and PostgreSQL.
+
+```bash
+cd docker
+cp .env.example .env     # then set the passwords in it
+docker compose up -d
+```
+
+The administration is at `https://localhost/admin/`. Caddy makes a certificate of its own, which a browser warns of; `docker/Caddyfile` says how to get a real one. To answer signed queries the servers need the certificate of the SMP: put the PKCS#12 file into `docker/keystore`, readable for the user of the container (ID 1654), set its password in `.env`, and take the comments off the lines of the keystore in `compose.yml`. The example leaves the Peppol Directory off and names the test Directory; both are changed in the settings.
+
+Without a proxy the server does HTTPS itself: mount the certificate and set `Kestrel__Endpoints__Https__Url=https://*:8443`, `Kestrel__Endpoints__Https__Certificate__Path` and `Kestrel__Endpoints__Https__Certificate__Password`. For the probes of an orchestrator there are `/ping` (the process) and `/smp-ready` (with the database), by HTTP too; a server that does HTTPS itself listens to HTTP only with `Kestrel__Endpoints__Http__Url=http://*:8080`.
 
 ### HTTPS
 
