@@ -20,6 +20,7 @@ const cards = computed(() =>
         { title: 'Endpoints', count: overview.value.endpoints, route: 'endpoints' },
         { title: 'Redirects', count: overview.value.redirects, route: 'redirects' },
         { title: 'Business cards', count: overview.value.businessCards, route: 'business-cards' },
+        { title: 'Access Points', count: overview.value.accessPoints, route: 'access-points' },
       ],
 )
 
@@ -44,6 +45,9 @@ reloadAfterLogin(() => error.value !== undefined, load)
   <div v-if="session.user && !session.user.twoFactorEnabled" class="message">
     <p>Your login needs only a password. <RouterLink :to="{ name: 'account' }">Set up the two-factor login</RouterLink> to protect it.</p>
   </div>
+  <div v-if="options?.smlMissing || options?.directoryMissing" class="message warning">
+    <p>{{ [options.smlMissing ? 'the SML' : '', options.directoryMissing ? 'the Peppol Directory' : ''].filter(Boolean).join(' and ').replace(/^t/, 'T') }} should be used, but is off. <RouterLink :to="{ name: 'settings' }">Open the settings</RouterLink></p>
+  </div>
   <div v-if="error" class="message error" role="alert"><p>{{ error }}</p><button type="button" @click="load">Try again</button></div>
   <p v-else-if="!overview" class="loading" role="status">Loading…</p>
   <template v-else>
@@ -55,7 +59,6 @@ reloadAfterLogin(() => error.value !== undefined, load)
       <dt>REST API</dt><dd>{{ options.restType }}</dd>
       <dt>SML</dt><dd>{{ options.smlEnabled ? 'used' : 'not used' }}</dd>
       <dt>Peppol Directory</dt><dd>{{ options.directoryEnabled ? (options.directoryAutoUpdate ? 'used, told of every change' : 'used, business cards are sent by hand') : 'not used' }}</dd>
-      <dt>Access Points</dt><dd>{{ overview.accessPoints }}</dd>
     </dl>
   </template>
 </template>

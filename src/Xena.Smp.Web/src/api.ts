@@ -44,15 +44,44 @@ export function buildUrl(path: string, query: Query = {}): string {
 }
 
 export async function call<T = void>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, query?: Query, body?: unknown, signal?: AbortSignal): Promise<T> {
+  // a file is sent as it is
+  const isFile = body instanceof Blob
+  const response = await send(path, query, {
+    method,
+    headers: body === undefined ? {} : { 'Content-Type': isFile ? 'application/xml' : 'application/json' },
+    body: body === undefined ? null : isFile ? body : JSON.stringify(body),
+    signal: signal ?? null,
+  })
+  const text = await response.text()
+  return parse(text) as T
+}
+
+/** Gets a file and lets the browser save it. */
+export async function download(path: string, query?: Query): Promise<void> {
+  const response = await send(path, query, { method: 'GET' })
+  const name = /filename="?([^";]+)/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'download'
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
+function parse(text: string): unknown {
+  try {
+    return text === '' ? undefined : JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+/** Sends a call; throws when it was refused. */
+async function send(path: string, query: Query | undefined, init: RequestInit & { headers?: Record<string, string> }): Promise<Response> {
+  const signal = init.signal
   let response: Response
   try {
-    response = await fetch(buildUrl(path, query), {
-      method,
-      credentials: 'same-origin',
-      headers: { 'X-Xena-Smp': '1', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-      body: body === undefined ? null : JSON.stringify(body),
-      signal: signal ?? null,
-    })
+    response = await fetch(buildUrl(path, query), { ...init, credentials: 'same-origin', headers: { 'X-Xena-Smp': '1', ...init.headers } })
   } catch (e) {
     if (signal?.aborted) {
       throw e
@@ -61,16 +90,8 @@ export async function call<T = void>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', 
     throw new ApiError(0, [{ code: 'Unreachable', message: 'The server can not be reached. Try again later.' }])
   }
 
-  const text = await response.text()
-  let json: unknown
-  try {
-    json = text === '' ? undefined : JSON.parse(text)
-  } catch {
-    json = undefined
-  }
-
   if (!response.ok) {
-    const errors = (json as { errors?: ApiErrorItem[] } | undefined)?.errors
+    const errors = (parse(await response.text()) as { errors?: ApiErrorItem[] } | undefined)?.errors
     const error = new ApiError(response.status, errors?.length ? errors : [{ code: 'Failed', message: `The server failed (HTTP ${response.status}). Its log tells why.` }])
     if (response.status === 401 && error.has('NotLoggedIn')) {
       listeners.forEach((l) => l())
@@ -79,7 +100,7 @@ export async function call<T = void>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', 
     throw error
   }
 
-  return json as T
+  return response
 }
 
 export const get = <T>(path: string, query?: Query, signal?: AbortSignal) => call<T>('GET', path, query, undefined, signal)
@@ -136,6 +157,8 @@ export interface FormOptions {
   smlEnabled: boolean
   directoryEnabled: boolean
   directoryAutoUpdate: boolean
+  smlMissing: boolean
+  directoryMissing: boolean
   predefinedCustomProperties: { name: string; displayName: string; valueRule: string }[]
 }
 
@@ -260,6 +283,7 @@ export interface TransportProfile {
   id: string
   name: string
   isDeprecated: boolean
+  isPredefined: boolean
 }
 
 export interface RedirectSummary {
@@ -309,10 +333,177 @@ export interface TwoFactorInfo {
   twoFactor: { enabled: boolean; recoveryCodeCount: number } | null
 }
 
-/** The rows of the paged lists. */
+export interface Sml {
+  id: string
+  version: string
+  displayName: string
+  dnsZone: string
+  managementServiceUrl: string
+  urlSuffixManageSmp: string
+  urlSuffixManageParticipant: string
+  clientCertificateRequired: boolean
+  isDeprecated: boolean
+  isSelected: boolean
+}
+
+export interface SmlRegistration {
+  smlEnabled: boolean
+  smlId: string | null
+  smlName: string | null
+  smpId: string | null
+  defaultLogicalAddress: string | null
+  registration: {
+    state: 'registered' | 'notRegistered' | 'checkFailed'
+    checkedAt: string
+    logicalAddress: string | null
+    physicalAddress: string | null
+    error: string | null
+  } | null
+}
+
+export interface Job {
+  id: string
+  jobType: string
+  description: string
+  start: string
+  end: string
+  success: boolean
+  userId: string
+  userName: string | null
+  resultType: 'text' | 'xml' | null
+  result: string | null
+}
+
+export interface RunningJobs {
+  sml: boolean
+  directoryPush: boolean
+  import: boolean
+}
+
+export interface SmlComparison {
+  job: Job
+  summary: { smlId: string; smpId: string; smlParticipantCount: number; localParticipantCount: number; missingInSmlCount: number; orphansInSmlCount: number; areAllLocalParticipantsMissing: boolean } | null
+  failure: string | null
+}
+
+export type SmlRepairAction = 'registerMissing' | 'removeOrphans' | 'createLocally'
+
+export interface Migration {
+  id: string
+  direction: 'outbound' | 'inbound'
+  state: 'inProgress' | 'cancelled' | 'migrated'
+  participantId: string
+  initiationDateTime: string
+  migrationKey: string
+}
+
+export interface InboundMigrationResult {
+  serviceGroupCreated: boolean
+  migrationCreated: boolean
+  outboundMigrationFinalized: boolean | null
+  success: boolean
+}
+
+export interface DnsCheck {
+  serviceGroupId: string
+  state: 'resolved' | 'notRegistered' | 'lookupFailed'
+  dnsName: string
+  smpUrl: string | null
+  error: string | null
+}
+
+export type ImportLevel = 'info' | 'success' | 'warning' | 'error'
+
+export interface ImportReport {
+  settings: { dryRun: boolean }
+  actions: { datetime: string; level: ImportLevel; participantID?: string; message: string }[]
+}
+
+export interface Settings {
+  version: string
+  restWritableApiDisabled: boolean
+  directoryIntegrationRequired: boolean
+  directoryIntegrationEnabled: boolean
+  directoryIntegrationAutoUpdate: boolean
+  directoryHostName: string | null
+  smlRequired: boolean
+  smlEnabled: boolean
+  smlInfoId: string | null
+  extendedHelpEnabled: boolean
+}
+
+export interface User {
+  id: string
+  version: string
+  userName: string
+  email: string | null
+  firstName: string | null
+  lastName: string | null
+  description: string | null
+  locale: string | null
+  disabled: boolean
+  groupIds: string[]
+  twoFactor: { enabled: boolean; recoveryCodeCount: number } | null
+  lockedOutUntil: string | null
+  lastLoginDateTime: string | null
+  loginCount: number
+  creationDateTime: string | null
+}
+
+export interface UserGroup {
+  id: string
+  version: string
+  name: string
+  description: string | null
+  userIds: string[]
+  roleIds: string[]
+  predefinedRoleIds: string[]
+  isPredefined: boolean
+}
+
+export interface Role {
+  id: string
+  name: string
+  description: string | null
+  isAdministrator: boolean
+  isLogin: boolean
+}
+
+export interface ApiToken {
+  id: string
+  userId: string
+  userName: string | null
+  description: string | null
+  creationDateTime: string | null
+  expirationDateTime: string | null
+  lastUsedDateTime: string | null
+  revoked: boolean
+  isValid: boolean
+}
+
+export interface AuditEntry {
+  id: number
+  dateTime: string
+  userId: string
+  userName: string | null
+  type: string
+  success: boolean
+  action: string | null
+}
+
+/** The rows of the lists. */
 export interface ListRows {
   '/service-groups': ServiceGroupSummary
   '/endpoints': ServiceInformation
   '/redirects': RedirectSummary
   '/business-cards': BusinessCardSummary
+  '/access-points': AccessPoint
+  '/transport-profiles': TransportProfile
+  '/smls': Sml
+  '/sml/comparisons': Job
+  '/migrations': Migration
+  '/jobs': Job
+  '/users': User
+  '/user-groups': UserGroup
+  '/api-tokens': ApiToken
 }

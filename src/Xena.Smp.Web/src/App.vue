@@ -13,6 +13,8 @@ const menu = [
   { name: 'endpoints', title: 'Endpoints' },
   { name: 'redirects', title: 'Redirects' },
   { name: 'business-cards', title: 'Business cards' },
+  { name: 'access-points', title: 'Access Points' },
+  { name: 'administration', title: 'Administration' },
 ]
 const route = useRoute()
 const isMenuOpen = ref(false)

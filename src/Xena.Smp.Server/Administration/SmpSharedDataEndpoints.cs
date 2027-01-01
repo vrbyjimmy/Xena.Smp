@@ -50,6 +50,9 @@ public sealed record MatchingEndpointsRequest(bool RequireSameUrl);
 /// <summary>A number of endpoints.</summary>
 public sealed record EndpointCountResponse(long Count);
 
+/// <summary>A transport profile. <c>IsPredefined</c>: it can not be deleted.</summary>
+public sealed record TransportProfileResponse(string Id, string Name, bool IsDeprecated, bool IsPredefined);
+
 /// <summary>A change of a transport profile.</summary>
 public sealed record TransportProfileRequest(string? Name, bool IsDeprecated);
 
@@ -90,7 +93,7 @@ internal static class SmpSharedDataEndpoints
         api.MapGet("/access-points/{id}/endpoint-count", async (string id, ServiceInformationManager information, CancellationToken cancellationToken)
             => new EndpointCountResponse(await information.GetEndpointCountUsingAccessPointAsync(id, cancellationToken)));
 
-        api.MapGet("/transport-profiles", (TransportProfileManager manager, CancellationToken cancellationToken) => manager.GetAllAsync(cancellationToken));
+        api.MapGet("/transport-profiles", async (TransportProfileManager manager, CancellationToken cancellationToken) => (await manager.GetAllAsync(cancellationToken)).Select(ToResponse));
 
         // the ID is free text: a parameter
         api.MapPost("/transport-profiles", async (NewTransportProfileRequest request, TransportProfileManager manager, CancellationToken cancellationToken) =>
@@ -99,19 +102,19 @@ internal static class SmpSharedDataEndpoints
             var id = ReadText(request.Id, "id", "The ID", errors);
             var name = ReadText(request.Name, "name", "The name", errors);
             errors.ThrowIfAny();
-            return TypedResults.Created((string?)null, await manager.CreateAsync(id, name, request.IsDeprecated, cancellationToken));
+            return TypedResults.Created((string?)null, ToResponse(await manager.CreateAsync(id, name, request.IsDeprecated, cancellationToken)));
         });
         api.MapPut("/transport-profile", async (string id, TransportProfileRequest request, TransportProfileManager manager, CancellationToken cancellationToken) =>
         {
             var errors = new SmpFormErrors();
             var name = ReadText(request.Name, "name", "The name", errors);
             errors.ThrowIfAny();
-            return await manager.UpdateAsync(id, name, request.IsDeprecated, cancellationToken) ? new SmpTransportProfile(id, name, request.IsDeprecated) : throw NoTransportProfile();
+            return await manager.UpdateAsync(id, name, request.IsDeprecated, cancellationToken) ? ToResponse(new SmpTransportProfile(id, name, request.IsDeprecated)) : throw NoTransportProfile();
         });
         api.MapDelete("/transport-profile", async (string id, TransportProfileManager manager, CancellationToken cancellationToken) =>
         {
             // as phoss-SMP: nothing would bring them back
-            if (SmpDatabaseInitializer.PredefinedTransportProfiles.Any(p => p.Id == id))
+            if (IsPredefined(id))
             {
                 throw new SmpConflictException($"The transport profile '{id}' is predefined and can not be deleted");
             }
@@ -119,6 +122,10 @@ internal static class SmpSharedDataEndpoints
             return await manager.DeleteAsync(id, cancellationToken) ? TypedResults.NoContent() : throw NoTransportProfile();
         });
     }
+
+    private static bool IsPredefined(string id) => SmpDatabaseInitializer.PredefinedTransportProfiles.Any(p => p.Id == id);
+
+    private static TransportProfileResponse ToResponse(SmpTransportProfile profile) => new(profile.Id, profile.Name, profile.IsDeprecated, IsPredefined(profile.Id));
 
     private static SmpNotFoundException NoAccessPoint() => new("The Access Point does not exist");
 

@@ -13,6 +13,10 @@ const props = defineProps<{
   /** Saves; the page it leads to, or nothing to stay. */
   save: () => Promise<void | (() => unknown)>
   isChanged: boolean
+  /** What the button says that saves. */
+  saveLabel?: string
+  /** The record is only shown. */
+  isReadOnly?: boolean
 }>()
 
 const isLoaded = ref(false)
@@ -100,7 +104,7 @@ defineExpose({ reload })
     <PageHeader :title="title" :subtitle="subtitle">
       <template v-if="isLoaded && !loadError">
         <slot name="commands" />
-        <button type="submit" class="primary" :disabled="isSaving">{{ isSaving ? 'Saving…' : 'Save' }}</button>
+        <button v-if="!isReadOnly" type="submit" class="primary" :disabled="isSaving">{{ isSaving ? 'Please wait…' : (saveLabel ?? 'Save') }}</button>
       </template>
     </PageHeader>
     <div v-if="loadError" class="message error" role="alert">
@@ -113,7 +117,7 @@ defineExpose({ reload })
       <button v-if="isOutdated" type="button" @click="reloadOutdated">Load again</button>
     </div>
     <!-- what was typed while it is saved would be lost -->
-    <div v-if="isLoaded && !loadError" :inert="isSaving"><slot /></div>
+    <component :is="isReadOnly ? 'fieldset' : 'div'" v-if="isLoaded && !loadError" :disabled="isReadOnly || undefined" :inert="isSaving"><slot /></component>
   </form>
   <slot v-if="isLoaded && !loadError" name="below" />
 </template>

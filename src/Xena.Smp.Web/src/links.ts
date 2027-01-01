@@ -21,3 +21,6 @@ export const businessCardLink = (serviceGroupId: string): RouteLocationRaw => ({
 export function publicUrl(serviceGroupId: string, documentTypeId?: string): string {
   return '../' + encodeURIComponent(serviceGroupId) + (documentTypeId === undefined ? '' : '/services/' + encodeURIComponent(documentTypeId))
 }
+
+/** The result of a job: a comparison with the SML has a page of its own. */
+export const jobLink = (job: { id: string; jobType: string }): RouteLocationRaw => ({ name: job.jobType === 'sml-sync' ? 'sml-comparison' : 'job', query: { id: job.id } })
