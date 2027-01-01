@@ -39,9 +39,10 @@ internal sealed class SmpTestHost : IAsyncDisposable
         string connectionString,
         IDictionary<string, string?>? settings = null,
         Action<IServiceCollection>? services = null,
-        string pathBase = "")
+        string pathBase = "",
+        string? webRoot = null)
     {
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing", WebRootPath = webRoot });
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         var values = new Dictionary<string, string?>

@@ -32,7 +32,53 @@ public sealed class RedirectManager(SmpManagerServices services)
     /// Creates or updates a redirect; with <paramref name="replaceServiceInformation"/> the service information of the
     /// same document type is deleted in the same transaction. Returns whether it is new.
     /// </summary>
-    public async Task<bool> CreateOrUpdateAsync(SmpRedirect redirect, bool replaceServiceInformation, CancellationToken cancellationToken = default)
+    public Task<bool> CreateOrUpdateAsync(SmpRedirect redirect, bool replaceServiceInformation, CancellationToken cancellationToken = default)
+        => SaveAsync(redirect, replaceServiceInformation, null, cancellationToken);
+
+    /// <summary>The version of what <see cref="UpdateVersionAsync"/> changes.</summary>
+    public static string GetVersion(SmpRedirect redirect)
+    {
+        ArgumentNullException.ThrowIfNull(redirect);
+        return SmpRecordVersion.Of([], redirect.TargetHref, redirect.SubjectUniqueIdentifier, redirect.Certificate, redirect.Extensions.ToJsonString());
+    }
+
+    /// <summary>Creates a redirect of a document type that has neither a redirect nor endpoints.</summary>
+    /// <exception cref="SmpNotFoundException">The service group does not exist.</exception>
+    /// <exception cref="SmpConflictException">The document type has a redirect or endpoints.</exception>
+    public Task CreateAsync(SmpRedirect redirect, CancellationToken cancellationToken = default)
+        => SaveAsync(
+            redirect,
+            false,
+            async (db, current) =>
+            {
+                if (current is not null)
+                {
+                    throw new SmpConflictException("The service group already has a redirect for this document type");
+                }
+
+                if (await db.Endpoints.Of(redirect.ParticipantId)
+                    .AnyAsync(x => x.DocumentTypeScheme == redirect.DocumentTypeId.Scheme && x.DocumentTypeValue == redirect.DocumentTypeId.Value, cancellationToken))
+                {
+                    throw new SmpConflictException("The service group has endpoints for this document type. Delete them before you create a redirect");
+                }
+            },
+            cancellationToken);
+
+    /// <summary>Changes an existing redirect, if it still has the version.</summary>
+    /// <exception cref="SmpNotFoundException">There is no such redirect.</exception>
+    /// <exception cref="SmpOutdatedException">It was changed since.</exception>
+    public Task UpdateVersionAsync(SmpRedirect redirect, string version, CancellationToken cancellationToken = default)
+        => SaveAsync(
+            redirect,
+            false,
+            (_, current) =>
+            {
+                SmpRecordVersion.Check(GetVersion(current ?? throw new SmpNotFoundException("The redirect does not exist")), version);
+                return Task.CompletedTask;
+            },
+            cancellationToken);
+
+    private async Task<bool> SaveAsync(SmpRedirect redirect, bool replaceServiceInformation, Func<SmpDbContext, SmpRedirect?, Task>? check, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(redirect);
         bool created;
@@ -43,6 +89,11 @@ public sealed class RedirectManager(SmpManagerServices services)
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             await services.TouchExistingServiceGroupAsync(db, redirect.ParticipantId, cancellationToken);
             var row = await db.Redirects.Of(redirect.ParticipantId).Of(redirect.DocumentTypeId).SingleOrDefaultAsync(cancellationToken);
+            if (check is not null)
+            {
+                await check(db, row is null ? null : ToDomain(row));
+            }
+
             created = row is null;
             if (row is null)
             {

@@ -209,7 +209,7 @@ public sealed class PublicApiTests
         var host = await StartAsync();
         Assert.AreEqual("pong", await host.Client.GetStringAsync("/ping"));
         using var root = await host.Client.GetAsync("/");
-        Assert.AreEqual(HttpStatusCode.NotFound, root.StatusCode);
+        Assert.AreEqual(HttpStatusCode.Found, root.StatusCode, "the start leads to the administration");
         using var post = await host.Client.PostAsync(Path(Participant), new StringContent("x"));
         Assert.AreEqual(HttpStatusCode.NotFound, post.StatusCode);
         using var deep = await host.Client.GetAsync(Path(Participant) + "/other/x");

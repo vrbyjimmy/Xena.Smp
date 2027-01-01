@@ -2,6 +2,7 @@
 // Ports the JDBC managers of phoss-smp-backend-sql, Copyright Philip Helger and contributors.
 // Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Xena.Smp.Audit;
@@ -11,6 +12,9 @@ using Xena.Smp.Identifiers;
 using Xena.Smp.Paging;
 
 namespace Xena.Smp.Data.Managers;
+
+/// <summary>How much a service group has.</summary>
+public sealed record SmpServiceCounts(int DocumentTypes, int Processes, int Endpoints);
 
 /// <summary>Reads and changes service information with its processes and endpoints.</summary>
 public sealed class ServiceInformationManager(SmpManagerServices services)
@@ -71,12 +75,40 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         return await SaveAsync(participantId, documentTypeId, change, replaceRedirect, cancellationToken);
     }
 
+    /// <summary>
+    /// <see cref="UpdateAsync(ParticipantIdentifier, DocumentTypeIdentifier, Func{SmpServiceInformation?, SmpServiceInformation}, CancellationToken)"/>,
+    /// refused when the document type has a redirect.
+    /// </summary>
+    /// <exception cref="SmpConflictException">There is a redirect.</exception>
+    public async Task<(SmpServiceInformation Saved, bool Created)> UpdateUnlessRedirectedAsync(
+        ParticipantIdentifier participantId,
+        DocumentTypeIdentifier documentTypeId,
+        Func<SmpServiceInformation?, SmpServiceInformation> change,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        return await SaveAsync(participantId, documentTypeId, change, false, cancellationToken, refuseRedirect: true);
+    }
+
+    /// <summary>The version of an endpoint, which changes with every value of it, but not with its Access Point.</summary>
+    public static string GetVersion(SmpEndpoint endpoint)
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+        var row = ToRow(endpoint);
+        return SmpRecordVersion.Of(
+            [],
+            row.Id, row.AccessPointId, row.EndpointReference, row.Certificate, row.RequireBusinessLevelSignature ? "signature" : null, row.MinimumAuthenticationLevel,
+            row.ServiceActivation?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture), row.ServiceExpiration?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+            row.ServiceDescription, row.TechnicalContactUrl, row.TechnicalInformationUrl, row.TransportProfile, row.Extension);
+    }
+
     private async Task<(SmpServiceInformation Saved, bool Created)> SaveAsync(
         ParticipantIdentifier participantId,
         DocumentTypeIdentifier documentTypeId,
         Func<SmpServiceInformation?, SmpServiceInformation> change,
         bool replaceRedirect,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool refuseRedirect = false)
     {
         ArgumentNullException.ThrowIfNull(participantId);
         ArgumentNullException.ThrowIfNull(documentTypeId);
@@ -91,6 +123,11 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             await services.LockForSavingEndpointsAsync(db, cancellationToken);
             await services.TouchExistingServiceGroupAsync(db, participantId, cancellationToken);
+            if (refuseRedirect && await db.Redirects.Of(participantId).Of(documentTypeId).AnyAsync(cancellationToken))
+            {
+                throw new SmpConflictException("The service group has a redirect for this document type. Delete it before you create an endpoint");
+            }
+
             var current = await Load(WithEndpoints(db.ServiceMetadata).Of(participantId).Of(documentTypeId)).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
             serviceInformation = change(current is null ? null : ToDomain(current));
             if (serviceInformation.ParticipantId != participantId || serviceInformation.DocumentTypeId != documentTypeId)
@@ -228,6 +265,69 @@ public sealed class ServiceInformationManager(SmpManagerServices services)
         }
 
         return deleted;
+    }
+
+    /// <summary>
+    /// Deletes one endpoint, and with the last one of a process or document type also these. Returns whether it was there.
+    /// </summary>
+    public async Task<bool> DeleteEndpointAsync(
+        ParticipantIdentifier participantId,
+        DocumentTypeIdentifier documentTypeId,
+        ProcessIdentifier processId,
+        string endpointId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await services.LockServiceGroupAsync(db, participantId, cancellationToken);
+        var deleted = await db.Endpoints.Of(participantId)
+            .Where(x => x.Id == endpointId && x.DocumentTypeScheme == documentTypeId.Scheme && x.DocumentTypeValue == documentTypeId.Value &&
+                        x.ProcessScheme == processId.Scheme && x.ProcessValue == processId.Value)
+            .ExecuteDeleteAsync(cancellationToken) > 0;
+        var documentTypeDeleted = false;
+        if (deleted)
+        {
+            await services.TouchServiceGroupAsync(db, participantId, cancellationToken);
+            await db.Processes
+                .Where(x => x.ParticipantScheme == participantId.Scheme && x.ParticipantValue == participantId.Value &&
+                            x.DocumentTypeScheme == documentTypeId.Scheme && x.DocumentTypeValue == documentTypeId.Value &&
+                            x.ProcessScheme == processId.Scheme && x.ProcessValue == processId.Value && !x.Endpoints.Any())
+                .ExecuteDeleteAsync(cancellationToken);
+            documentTypeDeleted = await db.ServiceMetadata.Of(participantId).Of(documentTypeId)
+                .Where(x => !x.Processes.Any(p => p.Endpoints.Any())).ExecuteDeleteAsync(cancellationToken) > 0;
+        }
+
+        await transaction.CommitAsync(CancellationToken.None);
+        await services.Auditor.AuditAsync(
+            AuditActionType.Delete, deleted, AuditObjectTypes.ServiceInformation, participantId.UriEncoded, documentTypeId.UriEncoded, processId.UriEncoded, endpointId);
+        if (documentTypeDeleted)
+        {
+            await services.NotifyAsync(l => l.ServiceInformationDeletedAsync(participantId, documentTypeId));
+        }
+        else if (deleted)
+        {
+            await services.NotifyAsync(l => l.ServiceGroupUpdatedAsync(participantId));
+        }
+
+        return deleted;
+    }
+
+    /// <summary>How many document types, processes and endpoints each of the participants has; those without endpoints are left out.</summary>
+    public async Task<IReadOnlyDictionary<ParticipantIdentifier, SmpServiceCounts>> GetCountsAsync(
+        IReadOnlyCollection<ParticipantIdentifier> participantIds, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(participantIds);
+        var schemes = participantIds.Select(p => p.Scheme).Distinct().ToArray();
+        var values = participantIds.Select(p => p.Value).ToArray();
+        await using var db = await services.CreateContextAsync(cancellationToken);
+        var rows = await db.Endpoints
+            .Where(x => schemes.Contains(x.ParticipantScheme) && values.Contains(x.ParticipantValue))
+            .GroupBy(x => new { x.ParticipantScheme, x.ParticipantValue, x.DocumentTypeScheme, x.DocumentTypeValue, x.ProcessScheme, x.ProcessValue })
+            .Select(g => new { g.Key, Count = g.Count() })
+            .ToListAsync(cancellationToken);
+        return rows.GroupBy(r => new ParticipantIdentifier(r.Key.ParticipantScheme, r.Key.ParticipantValue)).ToDictionary(
+            g => g.Key,
+            g => new SmpServiceCounts(g.Select(r => (r.Key.DocumentTypeScheme, r.Key.DocumentTypeValue)).Distinct().Count(), g.Count(), g.Sum(r => r.Count)));
     }
 
     /// <summary>The service information of a service group and document type, or <c>null</c>.</summary>

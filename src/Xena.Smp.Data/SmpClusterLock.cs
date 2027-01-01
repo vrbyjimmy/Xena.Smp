@@ -49,6 +49,9 @@ public sealed class SmpClusterLock : IAsyncDisposable
     /// <summary>A change of the settings.</summary>
     internal const long Settings = 0x58534D500B;
 
+    /// <summary>Sending all business cards to the Peppol Directory.</summary>
+    public const long DirectoryPush = 0x58534D500C;
+
     private readonly SmpDbContext _db;
 
     private SmpClusterLock(SmpDbContext db)
