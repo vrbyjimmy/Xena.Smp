@@ -19,6 +19,7 @@ COPY src/Xena.Smp.Server/ src/Xena.Smp.Server/
 ARG BUILD_NUMBER=
 RUN dotnet publish src/Xena.Smp.Server --configuration Release --output /app -p:UseAppHost=false -p:SkipWebApplication=true -p:BuildNumber=$BUILD_NUMBER
 COPY LICENSE LICENSE-MPL-2.0 NOTICE /app/
+RUN mkdir /logs
 
 FROM mcr.microsoft.com/dotnet/aspnet:11.0
 LABEL org.opencontainers.image.title="Xena.Smp" \
@@ -28,7 +29,8 @@ LABEL org.opencontainers.image.title="Xena.Smp" \
 WORKDIR /app
 COPY --from=server /app ./
 COPY --from=web /web ./wwwroot/admin
-# nothing is written into the container: everything is in the database
+# the log in files (Logging:File) is all that is written here; everything else is in the database
+COPY --from=server --chown=$APP_UID /logs ./logs
 USER $APP_UID
 # HTTP for a reverse proxy where HTTPS ends; with Kestrel__Endpoints__Https__* the server does HTTPS itself (see the README)
 EXPOSE 8080 8443

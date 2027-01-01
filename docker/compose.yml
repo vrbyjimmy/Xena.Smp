@@ -25,8 +25,6 @@ x-smp: &smp
     # the certificate of the SMP, which signs the responses:
     # Smp__Keystore__Path: /keystore/smp.p12
     # Smp__Keystore__Password: ${KEYSTORE_PASSWORD:?set it in .env}
-  # volumes:
-  #   - ./keystore:/keystore:ro
 
 services:
   proxy:
@@ -42,8 +40,17 @@ services:
       default:
         ipv4_address: ${NETWORK:-172.30.77}.10
 
-  smp1: *smp
-  smp2: *smp
+  smp1:
+    <<: *smp
+    volumes:
+      # the log in files, one folder for each server
+      - logs1:/app/logs
+      # - ./keystore:/keystore:ro
+  smp2:
+    <<: *smp
+    volumes:
+      - logs2:/app/logs
+      # - ./keystore:/keystore:ro
 
   garnet:
     image: ghcr.io/microsoft/garnet:2.2.14
@@ -89,3 +96,5 @@ networks:
 volumes:
   postgres:
   caddy:
+  logs1:
+  logs2:

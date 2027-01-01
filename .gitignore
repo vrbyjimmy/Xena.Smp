@@ -9,6 +9,7 @@ node_modules/
 dist/
 *.local
 /src/Xena.Smp.Server/wwwroot/
+/src/Xena.Smp.Server/logs/
 test-results/
 playwright-report/
 /docker/.env

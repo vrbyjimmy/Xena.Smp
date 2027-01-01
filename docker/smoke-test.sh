@@ -69,4 +69,9 @@ rm -f "$cookies" "$cookies.id"
 # the server does not run as root
 user=$(compose exec -T smp1 id -u)
 test "$user" != 0
+
+# each has written its log into its own folder
+for node in smp1 smp2; do
+  compose exec -T $node sh -c 'grep -q "INFO " /app/logs/smp-*.log'
+done
 echo "The image works."
