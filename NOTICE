@@ -19,3 +19,5 @@ Xena.Smp also contains data and code ported from these projects of Philip Helger
 under the Apache License, Version 2.0:
 - peppol-commons (https://github.com/phax/peppol-commons): identifiers, transport profiles, SMLs
 - ph-oton (https://github.com/phax/ph-oton): the format of the audit trail
+- phoss-smp-webapp (https://github.com/phax/phoss-smp): the readable names of document types and
+  processes

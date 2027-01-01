@@ -99,6 +99,8 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:TrustedProxies` | empty | Addresses or networks (`["10.0.0.0/8"]`) of the reverse proxies where HTTPS ends, see [HTTPS](#https). Only the proxies: a client in such a network could pretend to have any address. |
 | `Smp:ForceRoot` | `false` | Leave the path of the application out of the URLs built from the request (behind a proxy that strips it). |
 | `Smp:Keystore:Path`, `Password`, `KeyAlias` | | The PKCS#12 file with the signing key; the alias is the name of the entry (or the common name of its certificate). A PEM certificate with `PrivateKeyPath` works too. |
+| `Smp:Truststore:Path`, `Password` | empty | A PKCS#12 or PEM file with the authorities trusted for the SML, the Peppol Directory and the answers of other SMPs; a chain must end in a root certificate of it. Empty: the authorities of the system. |
+| `Smp:HttpProxy:Address`, `UserName`, `Password`, `Bypass` | empty | The proxy for all calls to the outside, e.g. `http://proxy.example.org:8080`, and the hosts called without it (`["*.example.org"]`). Empty: that of the system (`HTTPS_PROXY`, `NO_PROXY`). |
 | `Smp:Rest:HttpCacheMaxAge`, `HttpCacheETag`, `HttpCacheLastModified` | off | HTTP caching of the responses. |
 | `Smp:Rest:PayloadOnError` | `true` | Tell the reason of an error in the body. |
 | `Smp:Cache:Duration`, `MemoryDuration` | 30 min, 1 min | How long a value stays in Garnet and in the memory of a node. |
@@ -106,10 +108,13 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:Rest:AuthErrorDetails` | `false` | Tell why a login of the REST API failed; else only "Username and/or password are invalid!". |
 | `Smp:Rest:BasicAuthEnabled` | `true` | Accept `Authorization: Basic` (user name and password) beside API tokens. |
 | `Smp:Rest:DeleteNotFoundOk` | `false` | Answer a DELETE of something that does not exist with 204 instead of 404. |
+| `Smp:Rest:LogExceptions` | `false` | Write the whole exception of a request that failed to the log, with its stack trace. |
+| `Smp:Rest:RemoteQueryEnabled`, `RemoteQueryTimeout`, `RemoteQueryPrivateNetworks` | `false`, 30 s, `false` | Let everybody [look up participants of other SMPs](#participants-of-other-smps), how long a call of the other SMP may take, and whether it may be in a private network. |
 | `Smp:Rest:MaxRequestBodySize`, `MaxImportBodySize` | 10 MB, 512 MB | The largest request body of the API and of an import. |
 | `Smp:ReadOnly` | `false` | A node that only answers the public queries: no writing API, no import or export, no administration. It writes neither to the database nor to Garnet; see [Several nodes](#several-nodes). |
 | `Smp:TimeZone` | `UTC` | The time zone of the times in the database, and of dates and times without a zone in requests (`smp.timezone` of phoss-SMP), e.g. `Europe/Vienna`. Set it only for a database of phoss-SMP that had it, and never change it later. |
 | `Smp:StatusEnabled` | `false` | Answer `/smp-status/` with the versions and the configuration. |
+| `Smp:StatusShowCertificateDates` | `true` | Tell there the validity of the signing certificate too. |
 | `Smp:ReadyTimeout` | 2 s | The time limit of the database check of `/smp-ready`. |
 | `Smp:InitialAdministrator:UserName`, `Password` | empty | In an empty database, the first user, in the user group "Administrators". Remove the password once the server has started. |
 | `Smp:Administration:SessionTimeout` | 1 h | A login of the administration ends when the web application was not used for this long. |
@@ -117,11 +122,23 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:Administration:LoginAttemptsPerMinute` | 20 | How many passwords and two-factor codes a client address may try on a node per minute; `0` = no limit. Wrong passwords of the REST API have the same limit, counted apart. |
 | `Smp:Administration:LoginErrorDetails` | `false` | Tell why a login of the administration failed; else nobody learns which users exist. |
 | `Smp:Administration:TwoFactorIssuer` | `Xena.Smp` | The name of this SMP in authenticator apps. |
+| `Smp:Administration:TwoFactorEnabled` | `true` | Whether users can set up the two-factor login. `false`: no login asks for a code, not even of users who have set it up. |
+| `Smp:Administration:ShowExtensions` | `false` | Show the extensions in the list of the service groups. |
+| `Smp:Administration:SystemMessageMarkdown` | `true` | Paragraphs, lists, links and emphasis of Markdown in the system message. |
+| `Smp:Administration:ContentSecurity:Enabled`, `ReportOnly`, `ReportingEnabled` | `true`, `false`, `false` | The Content Security Policy of the pages: whether there is one, whether browsers only report what it forbids, and whether they report to `/smp-cspreporting`, which writes to the log. |
+| `Smp:Appearance:ApplicationName`, `DirectoryName`, `TestVersion` | `Xena.Smp`, `Peppol Directory`, `false` | The names on all pages, and whether they say that this is a test system. |
+| `Smp:Appearance:LogoPath` or `LogoUrl` | empty | The logo: an image file of the server, or an `https` URL. |
+| `Smp:Appearance:ImprintText`, `ImprintUrl`, `ImprintInNewTab` | empty | The imprint at the end of all pages, where it leads to (`https`, `http` or `mailto:`), and whether in a new tab. |
+| `Smp:Appearance:ShowApplicationName`, `ShowSource`, `ShowAuthor` | `true` | What the public start page tells about the software. |
+| `Smp:IdentifierNames:DocumentTypesPath`, `ProcessesPath` | empty | Own lists of the readable names of document types and processes, in the XML format of phoss-SMP. Empty: the built-in lists. |
+| `Smp:HrEDelivery:Enabled`, `AccessPointOib` | `false` | The extension of the Croatian eDelivery in the responses of OASIS BDXR SMP 1: the OIB number of the participant (its custom property `hr.oib`, or its identifier `9934:...`) and that of the Access Point. |
 | `Smp:Sml:SmpId`, `LogicalAddress` | empty | The ID of this SMP in the SML, and the URL it is registered with (empty: `Smp:PublicUrl`). See [SML and Peppol Directory](#sml-and-peppol-directory). |
 | `Smp:Sml:RequestTimeout` | 30 s | The time limit of a call to the SML; `00:00:00` = none. |
+| `Smp:Sml:ConnectTimeout`, `Smp:Directory:ConnectTimeout` | 15 s | How long the connection to them may take. |
 | `Smp:Sml:Parallelism` | 4 | How many participants a node registers, removes or migrates at a time; the others wait, after a minute they are answered 503. Each keeps a database connection during the call, a migration up to two: over all nodes stay well below `default_pool_size` of PgBouncer. |
 | `Smp:Sml:SyncPageDelay`, `SyncRetentionDays`, `RepairChunkSize` | 0, 30, 100 | The comparison with the SML: the pause between two pages, how long its reports are kept (0 = for ever), and how many participants a repair sends in one call. |
 | `Smp:Directory:RequestTimeout`, `Parallelism` | 30 s, 4 | The time limit of a call to the Peppol Directory, and how many a node sends at a time. |
+| `Smp:Directory:Keystore:*`, `Smp:Directory:Truststore:*` | empty | Another key and other trusted authorities for the Peppol Directory, as `Smp:Keystore` and `Smp:Truststore`, which are used when these are empty. |
 | `Smp:Jobs:ExportRetentionDays`, `ImportRetentionDays` | 30, 365 | After how many days the file of an export or the report of an import is deleted from the list of jobs, when the next one starts; 0 = never. |
 | `Smp:DnsCheck:Servers`, `Parallelism` | empty, 8 | The DNS servers (IP addresses; empty: those of the system) of the DNS check, and how many lookups run at a time. |
 | `Smp:Settings:*` | | The values of the runtime settings until they are saved for the first time: `SmlEnabled` (`false`), `SmlInfoId`, `SmlRequired`, `DirectoryIntegrationEnabled` (`true`), `DirectoryIntegrationAutoUpdate` (`true`), `DirectoryHostName` (`https://directory.peppol.eu`), `RestWritableApiDisabled` (`false`). |
@@ -129,6 +146,8 @@ await services.GetRequiredService<ServiceInformationManager>()
 | `Smp:OpenTelemetry:ServiceName` | `xena-smp` | The service name, the same on all nodes. |
 | `Smp:OpenTelemetry:Endpoint` | `http://localhost:4317` | The address of the collector (OTLP over gRPC). |
 | `Smp:OpenTelemetry:MetricsInterval` | 30 s | How often the metrics are sent. |
+
+The files of the certificates and of the names can be replaced while the server runs: each node looks once a minute whether they have changed, and an administrator can load them at once (on the node that answers). A file that can not be read is a problem on the page "Tasks and problems", and the former one stays in use.
 
 ### Docker
 
@@ -233,6 +252,7 @@ The REST API of phoss-SMP: the same paths, bodies and answers. A call that chang
 | `GET /exchange/export/byowner/{user}/xml/v1`, `/exchange/export/specific/{participant}/xml/v1` | the user or the owner; administrators |
 | `PUT /exchange/import/xml/v1/{default owner}` (`?overwrite-existing=true`, `?dry-run=true`) | administrators |
 | `GET /ping`, `/smp-ready`, `/smp-status/` | anyone |
+| `GET /smpquery/{participant}`, `/smpquery/{participant}/{document type}`, `/businesscardquery/{participant}` | anyone, when `Smp:Rest:RemoteQueryEnabled` is on |
 
 As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity overlaps another of the same transport profile is refused (change it by the `PUT` of the whole service metadata). A bulk change of the validity sets the dates as given and does not look for overlaps, as in phoss-SMP. An endpoint whose address is `accesspoint:{name}` and that has no certificate takes both from that Access Point. The export and import files are those of phoss-SMP (XML version 1.0), so that data moves between the two. Where Xena.Smp differs from phoss-SMP:
 
@@ -251,9 +271,13 @@ As in phoss-SMP, the `PUT` of one endpoint adds an endpoint: one whose validity 
 *   The TLS certificate and the host name of the SML and of the Peppol Directory are always checked.
 *   A repair of differences to the SML leaves out those that are gone by the time they are sent, and refuses a comparison with another SML or another SMP ID. The DNS check tells a participant that is not registered from a lookup that failed.
 
+### Participants of other SMPs
+
+With `Smp:Rest:RemoteQueryEnabled`, `/smpquery/` and `/businesscardquery/` answer as JSON what the SMP of any participant says about it. The server finds that SMP by the DNS of the configured SML, asks it, follows one redirect and checks the signature. It calls only `http` and `https` URLs at public addresses, so that nobody reaches the servers beside it by this way. As in phoss-SMP it is off (and answered 412), because everybody can make the server send requests by it.
+
 ### The web application of the administration
 
-The server serves it at `/admin/`, and `/` leads there. Log in as the first administrator (`Smp:InitialAdministrator`) or as another user with the role "Config". As in phoss-SMP, such a user may change all service groups, not only the own ones. A node with `Smp:ReadOnly` has neither the web application nor its API.
+The server serves it at `/admin/`. `/` leads to the public start page `/public/`, which has a link to the login. Log in as the first administrator (`Smp:InitialAdministrator`) or as another user with the role "Config". As in phoss-SMP, such a user may change all service groups, not only the own ones. A node with `Smp:ReadOnly` has neither the web application nor its API.
 
 It is a part of the server, not an application of its own: `dotnet build`, `dotnet run` and `dotnet publish` of `src/Xena.Smp.Server` build it too, when its sources in `ClientApp` have changed. That needs Node.js 22.12 or later; `-p:SkipWebApplication=true` builds the server without it. To see changes of the pages at once while working on them, run `npm run dev` in `ClientApp` beside the server; `XENA_SMP_SERVER` is the address of the server (`https://localhost:5001`).
 
@@ -269,6 +293,7 @@ The web application uses a JSON API below `/api`, in the same process as the pub
 | Call | Who |
 | --- | --- |
 | `POST /api/session` (`userName`, `password`), `POST /api/session/two-factor` (`code`), `GET`, `DELETE /api/session` | anyone; the user |
+| `GET /api/application` (its name, logo and imprint) | anyone |
 | `GET`, `PUT /api/system-message` | anyone reads it; administrators |
 | `PUT /api/account/password`, `/api/account/two-factor` (set up, confirm, recovery codes, disable) | the user, for the own account |
 | `GET`, `PUT /api/settings` | users with the role "Config" |
@@ -288,6 +313,8 @@ The web application uses a JSON API below `/api`, in the same process as the pub
 | `GET`, `POST /api/exports` (all, those of an owner or those of the outbound migrations), `GET /api/exports/{id}/file`; `POST /api/import`, `GET /api/import/{id}` (in the background; the result is a job) | administrators |
 | `GET`, `POST /api/bulk-changes/{url, technicalcontacturl, servicevalidity, certificate, owner}`, `GET /api/bulk-changes/{kind}/value?key=` (in the background; the result is a job) | administrators |
 | `GET /api/audit`, `GET /api/jobs`, `/api/jobs/running`, `GET`, `DELETE /api/jobs/{id}` | administrators |
+| `GET /api/problems`, `/api/configuration` (without the secrets), `/api/certificates`; `POST /api/certificates/reload` | administrators |
+| `GET /api/identifier-names/{document-types, processes}`; `POST /api/identifier-names/reload` | users with the role "Config"; administrators |
 
 *   **Logins.** Users with the role "Config" may log in; the user groups "Administrators" and "Config user" give it. With two-factor authentication the password is followed by the code of the authenticator app or by a recovery code. The login is a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) that is valid on every node. Each call reads the user again, so a new password, a disabled user or a lost role counts at once on all nodes. A logout ends the logins of the user in all browsers. Only `GET /api/session` extends a login: the web application calls it while it is used, but not at the same time as a change of the password or the two-factor login.
 *   **Guessing.** After 5 wrong passwords or codes a user is locked out for 5 minutes. A client address is limited too, per node; behind a reverse proxy its address comes from `X-Forwarded-For` (or `Forwarded`), which is believed only from the same machine and from `Smp:TrustedProxies`. The proxy must set or append this header itself, as it does with the protocol: what a client wrote alone must not reach the server. If the proxy is not listed, all users share its limit.

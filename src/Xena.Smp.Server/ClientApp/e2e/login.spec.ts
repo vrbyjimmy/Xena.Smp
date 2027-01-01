@@ -90,3 +90,19 @@ test('the own password and the two-factor login', async ({ page, browser }) => {
   await expect(page.getByText('The two-factor login is off.')).toBeVisible()
   await remove()
 })
+
+test('the start of the site is for everybody and leads to the login', async ({ page }) => {
+  const errors: string[] = []
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  await page.goto('/')
+  await expect(page).toHaveURL(/\/public\/$/)
+  await expect(page.getByRole('heading', { name: 'Service Metadata Publisher' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'The operator of this test' })).toHaveAttribute('href', 'https://example.org/imprint')
+  await expect(page.locator('header')).toHaveCSS('background-color', 'rgb(0, 67, 137)')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+  await page.getByRole('link', { name: 'Log in' }).click()
+  await expect(page.getByLabel('User name')).toBeVisible()
+  await page.getByRole('link', { name: 'About this server' }).click()
+  await expect(page).toHaveURL(/\/public\/$/)
+  expect(errors.filter((e) => !e.includes('401'))).toEqual([])
+})
