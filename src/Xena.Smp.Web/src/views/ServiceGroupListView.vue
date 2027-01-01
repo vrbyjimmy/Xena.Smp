@@ -1,17 +1,17 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { ref } from 'vue'
 import type { FormOptions } from '../api'
 import DnsResult from '../components/DnsResult.vue'
 import ListPage from '../components/ListPage.vue'
 import { useDnsCheck } from '../dns'
+import { useExtra } from '../form'
 import { businessCardLink, serviceGroupLink } from '../links'
 import { loadFormOptions } from '../options'
 import { plural } from '../text'
-import { attempt } from '../ui'
 
 const options = ref<FormOptions>()
 const { results, isChecking, check } = useDnsCheck()
-onMounted(() => attempt(async () => (options.value = await loadFormOptions())))
+useExtra(async () => (options.value = await loadFormOptions()))
 </script>
 
 <template>

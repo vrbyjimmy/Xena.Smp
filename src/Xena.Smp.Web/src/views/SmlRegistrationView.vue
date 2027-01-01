@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { call, get, type SmlRegistration } from '../api'
 import FieldRow from '../components/FieldRow.vue'
 import FormPage from '../components/FormPage.vue'
@@ -9,6 +9,7 @@ import { ask, attempt, notify } from '../ui'
 
 const { model, isChanged, set } = useModel({ logicalAddress: '' })
 const current = shallowRef<SmlRegistration>()
+const isBusy = ref(false)
 const registration = computed(() => current.value?.registration)
 const isRegistered = computed(() => registration.value?.state === 'registered')
 
@@ -25,7 +26,14 @@ async function save() {
   notify(wasRegistered ? 'The address in the SML was changed.' : 'This SMP was registered in the SML.')
 }
 
+async function checkAgain() {
+  isBusy.value = true
+  await attempt(load)
+  isBusy.value = false
+}
+
 async function unregister() {
+  isBusy.value = true
   await attempt(async () => {
     const { count, hasMore } = await get<{ count: number; hasMore: boolean }>('/sml/participant-count')
     const participants = hasMore ? `more than ${count} participants` : plural(count, 'participant')
@@ -41,14 +49,15 @@ async function unregister() {
       notify('This SMP was removed from the SML.')
     }
   })
+  isBusy.value = false
 }
 </script>
 
 <template>
   <FormPage
     title="SML registration" :subtitle="current?.smlName ?? null" :load="load" :save="save" :is-changed="isChanged" :is-read-only="!registration || registration.state === 'checkFailed'"
-    :save-label="isRegistered ? 'Change the address' : 'Register'">
-    <template #commands><button v-if="isRegistered" type="button" class="danger" @click="unregister">Remove from the SML</button></template>
+    :is-busy="isBusy" :save-label="isRegistered ? 'Change the address' : 'Register'">
+    <template #commands><button v-if="isRegistered" type="button" class="danger" :disabled="isBusy" @click="unregister">{{ isBusy ? 'Please wait…' : 'Remove from the SML' }}</button><button v-if="registration?.state === 'checkFailed'" type="button" :disabled="isBusy" @click="checkAgain">Ask the SML again</button></template>
     <div v-if="current && !current.smlEnabled" class="message warning"><p>The SML is not used. <RouterLink :to="{ name: 'settings' }">Turn it on in the settings</RouterLink> first.</p></div>
     <p v-else-if="current && !registration" class="message warning">No SML is selected in the settings, or the ID of this SMP is missing in the configuration (Smp:Sml:SmpId).</p>
     <p v-else-if="registration?.state === 'checkFailed'" class="message error">The SML did not say whether it knows this SMP: {{ registration.error }}</p>

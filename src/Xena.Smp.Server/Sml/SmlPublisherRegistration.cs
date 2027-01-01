@@ -98,7 +98,12 @@ public sealed partial class SmlPublisherRegistration(
     /// <exception cref="SmpSmlException">The SML refused.</exception>
     public async Task PrepareCertificateChangeAsync(string pem, DateOnly? migrationDate, CancellationToken cancellationToken = default)
     {
-        using var certificate = ReadNewCertificate(pem, migrationDate, time.GetUtcNow());
+        if (ReadNewCertificate(pem, migrationDate, time.GetUtcNow(), out var read) is { } error)
+        {
+            throw new SmpBadRequestException(error.Message);
+        }
+
+        using var certificate = read!;
         var sml = await connector.ConnectAsync("its certificate can not be changed", cancellationToken);
         await CallAsync(
             sml,
@@ -109,33 +114,33 @@ public sealed partial class SmlPublisherRegistration(
     }
 
     /// <summary>Checks a certificate for <see cref="PrepareCertificateChangeAsync"/> as the page of phoss-SMP does.</summary>
-    /// <exception cref="SmpBadRequestException">It can not be used.</exception>
-    public static X509Certificate2 ReadNewCertificate(string pem, DateOnly? migrationDate, DateTimeOffset now)
+    /// <returns>Why it can not be used, and whether the migration date is the reason; <c>null</c> when it can.</returns>
+    public static (string Message, bool IsDate)? ReadNewCertificate(string pem, DateOnly? migrationDate, DateTimeOffset now, out X509Certificate2? certificate)
     {
-        X509Certificate2 certificate;
+        certificate = null;
         try
         {
             certificate = X509Certificate2.CreateFromPem(pem);
         }
-        catch (CryptographicException ex)
+        catch (CryptographicException)
         {
-            throw new SmpBadRequestException("The new public certificate is no PEM certificate (-----BEGIN CERTIFICATE-----)", ex);
+            return ("The new public certificate is no PEM certificate (-----BEGIN CERTIFICATE-----)", false);
         }
 
         var notBefore = new DateTimeOffset(certificate.NotBefore);
         var notAfter = new DateTimeOffset(certificate.NotAfter);
-        var error = notAfter <= now ? "The new certificate is expired"
-            : migrationDate is not { } date ? notBefore <= now ? "Without a migration date the new certificate must become valid in the future" : null
-            : date <= DateOnly.FromDateTime(now.UtcDateTime) ? "The migration date must be in the future"
-            : date < DateOnly.FromDateTime(notBefore.UtcDateTime) || date > DateOnly.FromDateTime(notAfter.UtcDateTime) ? "The migration date must be within the validity of the new certificate"
+        (string Message, bool IsDate)? error = notAfter <= now ? ("The new certificate is expired", false)
+            : migrationDate is not { } date ? notBefore <= now ? ("Without a migration date the new certificate must become valid in the future", true) : null
+            : date <= DateOnly.FromDateTime(now.UtcDateTime) ? ("The migration date must be in the future", true)
+            : date < DateOnly.FromDateTime(notBefore.UtcDateTime) || date > DateOnly.FromDateTime(notAfter.UtcDateTime) ? ("The migration date must be within the validity of the new certificate", true)
             : null;
-        if (error is null)
+        if (error is not null)
         {
-            return certificate;
+            certificate.Dispose();
+            certificate = null;
         }
 
-        certificate.Dispose();
-        throw new SmpBadRequestException(error);
+        return error;
     }
 
     /// <summary>

@@ -138,14 +138,12 @@ internal static class SmpSmlEndpoints
             var certificate = SmpFormReader.ReadRequired(request.Certificate, "certificate", "The certificate", errors);
             if (errors.Count == 0)
             {
-                try
+                if (SmlPublisherRegistration.ReadNewCertificate(certificate, request.MigrationDate, time.GetUtcNow(), out var read) is { } error)
                 {
-                    SmlPublisherRegistration.ReadNewCertificate(certificate, request.MigrationDate, time.GetUtcNow()).Dispose();
+                    errors.Add(error.IsDate ? "migrationDate" : "certificate", error.IsDate ? "InvalidDate" : "InvalidCertificate", error.Message);
                 }
-                catch (SmpBadRequestException ex)
-                {
-                    errors.Add("certificate", "InvalidCertificate", ex.Message);
-                }
+
+                read?.Dispose();
             }
 
             errors.ThrowIfAny();

@@ -412,7 +412,7 @@ export interface DnsCheck {
   error: string | null
 }
 
-export type ImportLevel = 'info' | 'success' | 'warning' | 'error'
+export type ImportLevel = 'info' | 'warning' | 'error'
 
 export interface ImportReport {
   settings: { dryRun: boolean }

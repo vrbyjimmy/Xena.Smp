@@ -21,6 +21,13 @@ public sealed class SettingsManager(SmpManagerServices services, SmpSettingsDefa
         return SmpSettings.FromDictionary(await db.Settings.ToDictionaryAsync(x => x.Id, x => x.Value, cancellationToken), defaults.Settings);
     }
 
+    /// <summary>The settings in the transaction of <paramref name="db"/>; nobody changes them until it ends.</summary>
+    internal async Task<SmpSettings> GetLockedAsync(SmpDbContext db, CancellationToken cancellationToken)
+    {
+        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({SmpClusterLock.Settings})", cancellationToken);
+        return SmpSettings.FromDictionary(await db.Settings.ToDictionaryAsync(x => x.Id, x => x.Value, cancellationToken), defaults.Settings);
+    }
+
     /// <summary>The version of the settings, for <see cref="UpdateAsync"/>.</summary>
     public static string GetVersion(SmpSettings settings)
     {

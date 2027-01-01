@@ -3,9 +3,9 @@ import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { get, getAll, type AuditEntry, type Owner } from '../api'
 import PageHeader from '../components/PageHeader.vue'
-import { reloadAfterLogin } from '../form'
+import { reloadAfterLogin, useExtra } from '../form'
 import { describeAction, formatTime } from '../text'
-import { attempt, messageOf } from '../ui'
+import { messageOf } from '../ui'
 
 // The trail is long and grows: it has no number of pages, only "older ones".
 const route = useRoute()
@@ -56,8 +56,8 @@ watch(filter, () => {
 })
 onMounted(() => {
   void load()
-  void attempt(async () => (users.value = await getAll<Owner>('/owners')))
 })
+useExtra(async () => (users.value = await getAll<Owner>('/owners')))
 reloadAfterLogin(() => error.value !== undefined, () => load())
 onBeforeUnmount(() => {
   clearTimeout(timer)

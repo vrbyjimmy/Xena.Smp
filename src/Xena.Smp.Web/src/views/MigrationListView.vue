@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { useRoute } from 'vue-router'
 import { call, type FormOptions, type Migration } from '../api'
 import DnsResult from '../components/DnsResult.vue'
 import FilterSelect from '../components/FilterSelect.vue'
 import ListPage from '../components/ListPage.vue'
 import { useDnsCheck } from '../dns'
+import { useExtra } from '../form'
 import { serviceGroupLink } from '../links'
 import { loadFormOptions } from '../options'
 import { formatTime } from '../text'
@@ -20,7 +21,7 @@ const { results, isChecking, check } = useDnsCheck()
 const directions = [{ value: 'outbound', title: 'to other SMPs' }, { value: 'inbound', title: 'to this SMP' }]
 const states = [{ value: '', title: 'all' }, { value: 'inProgress', title: 'in progress' }, { value: 'migrated', title: 'migrated' }, { value: 'cancelled', title: 'cancelled' }]
 const stateTitle = (m: Migration) => states.find((s) => s.value === m.state)!.title
-onMounted(() => attempt(async () => (options.value = await loadFormOptions())))
+useExtra(async () => (options.value = await loadFormOptions()))
 
 async function run(m: Migration, action: 'renew' | 'cancel' | 'finalize', title: string, text: string, label: string, done: string, isDangerous = false) {
   if (!(await ask({ title, text: `${m.participantId}\n\n${text}`, action: label, isDangerous }))) {
@@ -59,11 +60,11 @@ async function remove(m: Migration) {
 
 <template>
   <ListPage
-    ref="list" title="Participant migrations" path="/migrations" search-label="Search by participant or key" :filters="{ direction: 'outbound', state: '' }"
+    ref="list" title="Participant migrations" path="/migrations" search-label="Search by participant or key" :filters="{ direction: 'outbound', state: '' }" :kinds="['direction']"
     :empty="isInbound ? 'No participant was taken over yet.' : 'No participant was given to another SMP.'">
     <template #filters>
       <div class="filters">
-        <FilterSelect label="Participants" name="direction" :options="directions" />
+        <FilterSelect label="Participants" name="direction" :options="directions" resets="state" />
         <FilterSelect v-if="!isInbound" label="State" name="state" :options="states" />
       </div>
     </template>

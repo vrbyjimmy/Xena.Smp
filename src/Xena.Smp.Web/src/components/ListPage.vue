@@ -15,18 +15,19 @@ const props = defineProps<{
   empty: string
   /** The other parameters of the address that go to the server (FilterSelect), with their values when they are not there. */
   filters?: Record<string, string>
+  /** The filters that choose between lists of their own: one of them without rows is empty, not filtered. */
+  kinds?: string[]
   /** The text of a row that is searched, when the server sends all rows at once. */
   textOf?: (row: ListRows[P]) => string
 }>()
 const pageSize = 25
-const emit = defineEmits<{ loaded: [items: ListRows[P][]] }>()
 const route = useRoute()
 const router = useRouter()
 const routeName = route.name
 const search = computed(() => String(route.query.search ?? ''))
 const pageNumber = computed(() => Math.max(1, Math.floor(Number(route.query.page)) || 1))
 const filter = computed(() => Object.fromEntries(Object.entries(props.filters ?? {}).map(([name, value]) => [name, String(route.query[name] ?? value)])))
-const isFiltered = computed(() => search.value !== '' || Object.entries(props.filters ?? {}).some(([name, value]) => filter.value[name] !== value))
+const isFiltered = computed(() => search.value !== '' || Object.entries(props.filters ?? {}).some(([name, value]) => !props.kinds?.includes(name) && filter.value[name] !== value))
 const text = ref(search.value)
 const page = shallowRef<Page<ListRows[P]>>()
 const error = ref<string>()
@@ -51,7 +52,6 @@ async function load() {
     }
 
     page.value = result
-    emit('loaded', result.items)
   } catch (e) {
     if (!current.signal.aborted) {
       page.value = undefined

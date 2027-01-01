@@ -116,10 +116,12 @@ public sealed class AdminSmlApiTests : PeppolNetworkTestBase
         var admin = await LogInAsync(AdminName);
         CollectionAssert.AreEqual(new[] { "certificate Required" }, await ErrorsAsync(admin, HttpMethod.Post, "/api/sml/certificate", new { certificate = "", migrationDate = (string?)null }));
         CollectionAssert.AreEqual(new[] { "certificate InvalidCertificate" }, await ErrorsAsync(admin, HttpMethod.Post, "/api/sml/certificate", new { certificate = "x", migrationDate = (string?)null }));
+        var certificate = TestKeys.Rsa.ExportCertificatePem();
+        CollectionAssert.AreEqual(new[] { "migrationDate InvalidDate" }, await ErrorsAsync(admin, HttpMethod.Post, "/api/sml/certificate", new { certificate, migrationDate = "2020-01-01" }));
         Assert.IsEmpty(Network.CallsSnapshot);
         var date = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1);
         await admin.CallAsync(
-            HttpMethod.Post, "/api/sml/certificate", new { certificate = TestKeys.Rsa.ExportCertificatePem(), migrationDate = date.ToString("yyyy-MM-dd", null) }, HttpStatusCode.NoContent);
+            HttpMethod.Post, "/api/sml/certificate", new { certificate, migrationDate = date.ToString("yyyy-MM-dd", null) }, HttpStatusCode.NoContent);
         StringAssert.Contains(Network.CallsSnapshot.Single(), "prepareChangeCertificateIn");
     }
 
@@ -163,6 +165,21 @@ public sealed class AdminSmlApiTests : PeppolNetworkTestBase
 
         // a repair is no comparison
         await admin.RefusedAsync(HttpStatusCode.NotFound, "NotFound", HttpMethod.Get, "/api/sml/comparisons/" + (string?)jobs[0]!["id"]);
+    }
+
+    [TestMethod]
+    public async Task Repair_RefusedBySml_IsNotDone()
+    {
+        var admin = await LogInAsync(AdminName);
+        await Host.Get<ServiceGroupManager>().CreateAsync(UserId, Participant, null, null, false);
+        var id = (string)(await admin.CallAsync(HttpMethod.Post, "/api/sml/comparisons", expected: HttpStatusCode.Accepted))["jobId"]!;
+        await WaitAsync(admin);
+        Network.Intercept = _ => FakePeppolNetwork.Fault("BadRequestFault", "it belongs to another SMP");
+        var repair = (string)(await admin.CallAsync(HttpMethod.Post, $"/api/sml/comparisons/{id}/repair", new { action = "registerMissing", participants = (string[]?)null }, HttpStatusCode.Accepted))["jobId"]!;
+        await WaitAsync(admin);
+        var job = await admin.GetAsync("/api/jobs/" + repair);
+        Assert.IsFalse((bool)job["success"]!);
+        StringAssert.Contains((string?)job["result"], "Failed: 1");
     }
 
     [TestMethod]
@@ -253,6 +270,9 @@ public sealed class AdminSmlApiTests : PeppolNetworkTestBase
         Network.Participants[Id] = "OTHER-SMP";
         Network.MigrationKeys[Id] = "Key-1234567890";
         await user.RefusedAsync(HttpStatusCode.InternalServerError, "Sml", HttpMethod.Post, "/api/migrations/inbound", Request("wrong"));
+        Network.Intercept = _ => throw new HttpRequestException("The connection was closed");
+        await user.RefusedAsync(HttpStatusCode.InternalServerError, "SmlUncertain", HttpMethod.Post, "/api/migrations/inbound", Request("Key-1234567890"));
+        Network.Intercept = null;
         var result = await user.CallAsync(HttpMethod.Post, "/api/migrations/inbound", Request(" Key-1234567890 "));
         Assert.AreEqual("""{"serviceGroupCreated":true,"serviceGroupReady":true,"migrationCreated":true,"outboundMigrationFinalized":null,"success":true}""", result.ToJsonString());
         Assert.AreEqual(FakePeppolNetwork.SmpId, Network.Participants[Id]);

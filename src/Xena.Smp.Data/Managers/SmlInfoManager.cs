@@ -88,15 +88,26 @@ public sealed class SmlInfoManager(SmpManagerServices services, SettingsManager 
     /// <exception cref="SmpConflictException">It is the one selected in the settings.</exception>
     public async Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default)
     {
-        // also the one of the configuration, as long as nothing else is stored
-        if ((await settings.GetAsync(cancellationToken)).SmlInfoId == id)
+        bool isSelected;
+        var deleted = false;
+        await using (var db = await services.CreateContextAsync(cancellationToken))
+        await using (var transaction = await db.Database.BeginTransactionAsync(cancellationToken))
+        {
+            // also the one of the configuration, as long as nothing else is stored
+            isSelected = (await settings.GetLockedAsync(db, cancellationToken)).SmlInfoId == id;
+            if (!isSelected)
+            {
+                deleted = await db.SmlInfos.Where(x => x.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
+                await transaction.CommitAsync(CancellationToken.None);
+            }
+        }
+
+        if (isSelected)
         {
             await services.Auditor.AuditAsync(AuditActionType.Delete, false, AuditObjectTypes.SmlInfo, id, "in-use");
             throw new SmpConflictException("The SML is selected in the settings and can not be deleted");
         }
 
-        await using var db = await services.CreateContextAsync(cancellationToken);
-        var deleted = await db.SmlInfos.Where(x => x.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
         await services.Auditor.AuditAsync(AuditActionType.Delete, deleted, AuditObjectTypes.SmlInfo, id);
         return deleted;
     }

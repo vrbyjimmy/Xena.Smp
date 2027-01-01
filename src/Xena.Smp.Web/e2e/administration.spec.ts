@@ -302,3 +302,45 @@ test('a participant is given away, and the DNS is asked', async ({ page }) => {
   await page.getByRole('button', { name: 'Check the DNS' }).click()
   await expect(page.getByText('The DNS names the SMP https://other.example.org')).toBeVisible()
 })
+
+test('the state of a migration is no hidden filter of the other direction', async ({ page }) => {
+  await logIn(page)
+  await open(page, '/migrations?state=cancelled', 'Participant migrations')
+  await expect(page.getByText('Nothing was found.')).toBeVisible()
+  await page.getByRole('combobox', { name: 'Participants' }).selectOption('inbound')
+  await expect(page.getByText('No participant was taken over yet.')).toBeVisible()
+  expect(page.url()).not.toContain('state=')
+})
+
+test('a page opened after the end of the login is complete once there is a new one', async ({ page }) => {
+  await logIn(page)
+  await page.context().clearCookies()
+  await page.goto('./#/exchange')
+  await expect(page.getByRole('button', { name: 'Log in' })).toBeVisible()
+  await fillLogin(page, adminName, password)
+  await expect(page.getByLabel('Owner')).toContainText(adminName)
+})
+
+test('the import tells what happens in the SML', async ({ page }) => {
+  await mockSml(page)
+  await logIn(page)
+  await open(page, '/exchange', 'Export and import')
+  await page.getByLabel('File *').setInputFiles({ name: 'export.xml', mimeType: 'application/xml', buffer: Buffer.from('<x/>') })
+  await page.getByRole('button', { name: 'Import', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('Every new service group is registered in the SML.')
+})
+
+test('long names do not make a page wider than a small phone', async ({ page }) => {
+  const name = 'a-very-long-user-name'.repeat(5) + '@example.org'
+  await page.route('**/api/owners?*', (route) => answer(route, { items: [{ id: 'x', userName: name }], totalCount: 1 }))
+  await page.route('**/api/users?*', (route) =>
+    answer(route, { items: [{ id: 'x', userName: name, email: null, firstName: name, lastName: null, description: null, disabled: false, groupIds: [], twoFactor: null, lockedOutUntil: null, lastLoginDateTime: null, loginCount: 0 }], totalCount: 1 }))
+  await logIn(page)
+  await page.setViewportSize({ width: 280, height: 650 })
+  for (const [path, heading] of [['/audit', 'Audit trail'], ['/users', 'Users'], ['/exchange', 'Export and import'], ['/migrations', 'Participant migrations'], ['/jobs', 'Jobs'], ['/settings', 'Settings'], ['/sml-registration', 'SML registration']] as const) {
+    await open(page, path, heading)
+    await expect(page.getByText('Loading…')).toHaveCount(0)
+    await page.waitForLoadState('networkidle')
+    await expectFits(page)
+  }
+})

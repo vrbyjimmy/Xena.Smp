@@ -121,7 +121,17 @@ internal static class SmpMigrationEndpoints
             }
 
             errors.ThrowIfAny();
-            return await migrations.MigrateInboundAsync(participant!, key, GetApiUser(user), cancellationToken);
+            try
+            {
+                return await migrations.MigrateInboundAsync(participant!, key, GetApiUser(user), cancellationToken);
+            }
+            catch (SmpSmlException ex) when (ex.InnerException is SmlException { Kind: SmlErrorKind.Communication } cause)
+            {
+                throw new SmpAdminException(
+                    StatusCodes.Status500InternalServerError,
+                    "SmlUncertain",
+                    $"The SML did not answer, so it is not known whether it has assigned the participant to this SMP ({cause.Message}). Try again; if the key is refused then, create the service group by hand, without registering it in the SML.");
+            }
         });
 
         api.MapPost("/dns-check", async (DnsCheckRequest request, SmpFormReader forms, SmpDnsChecker checker, CancellationToken cancellationToken) =>

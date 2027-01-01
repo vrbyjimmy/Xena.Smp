@@ -11,7 +11,7 @@ const load = async () => undefined
 
 async function save() {
   const day = model.value.migrationDate || 'the start of its validity'
-  if (await ask({ title: 'Announce the certificate?', text: `From ${day} the SML accepts only the new certificate. Change the keystore of this SMP at the same time.`, action: 'Announce it' })) {
+  if (await ask({ title: 'Announce the certificate?', text: `This works only while the keystore still has the old certificate. From ${day} the SML accepts only the new one: change the keystore on that day, not before.`, action: 'Announce it' })) {
     await call('POST', '/sml/certificate', undefined, { certificate: model.value.certificate, migrationDate: orNull(model.value.migrationDate) })
     set({ certificate: '', migrationDate: '' })
     notify('The SML knows the new certificate.')

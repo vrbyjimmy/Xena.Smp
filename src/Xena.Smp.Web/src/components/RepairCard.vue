@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { call, get, type Page, type SmlRepairAction } from '../api'
+import { reloadAfterLogin } from '../form'
 import { plural } from '../text'
-import { ask, attempt } from '../ui'
+import { ask, attempt, messageOf } from '../ui'
 
 // The participants of one difference between the service groups and the SML. Nothing is selected before the user does it.
 const props = defineProps<{ comparisonId: string; title: string; actions: { action: SmlRepairAction; label: string; question: string; isDangerous?: boolean }[] }>()
@@ -12,6 +13,8 @@ const path = '/sml/comparisons/' + encodeURIComponent(props.comparisonId)
 const page = shallowRef<Page<string>>()
 const pageNumber = ref(1)
 const search = ref('')
+const error = ref<string>()
+const isBusy = ref(false)
 const selected = ref(new Set<string>())
 const isAll = ref(false)
 const total = ref(0)
@@ -22,13 +25,18 @@ let last = 0
 
 async function load() {
   const current = ++last
-  await attempt(async () => {
+  error.value = undefined
+  try {
     const result = await get<Page<string>>(path + '/participants', { action: props.actions[0]!.action, search: search.value.trim(), skip: (pageNumber.value - 1) * pageSize, take: pageSize })
     if (current === last) {
       page.value = result
       total.value = search.value.trim() ? total.value : result.totalCount
     }
-  })
+  } catch (e) {
+    if (current === last) {
+      error.value = messageOf(e)
+    }
+  }
 }
 
 function go(number: number) {
@@ -48,15 +56,21 @@ function toggle(id: string) {
 }
 
 async function repair(a: (typeof props.actions)[number]) {
-  if (
-    (await ask({ title: a.label + '?', text: `${plural(count.value, 'participant')} selected. ${a.question}`, action: a.label, isDangerous: a.isDangerous ?? false })) &&
-    (await attempt(() => call('POST', path + '/repair', undefined, { action: a.action, participants: isAll.value ? null : [...selected.value] })))
-  ) {
+  if (isBusy.value || !(await ask({ title: a.label + '?', text: `${plural(count.value, 'participant')} selected. ${a.question}`, action: a.label, isDangerous: a.isDangerous ?? false }))) {
+    return
+  }
+
+  isBusy.value = true
+  if (await attempt(() => call('POST', path + '/repair', undefined, { action: a.action, participants: isAll.value ? null : [...selected.value] }))) {
     emit('started')
   }
+
+  isBusy.value = false
 }
 
 onMounted(load)
+onBeforeUnmount(() => clearTimeout(timer))
+reloadAfterLogin(() => error.value !== undefined, load)
 </script>
 
 <template>
@@ -64,10 +78,14 @@ onMounted(load)
     <div class="card-header">
       <h2>{{ title }}</h2>
       <div v-if="total > 0" class="commands">
-        <button v-for="a in actions" :key="a.action" type="button" :class="{ danger: a.isDangerous }" :disabled="count === 0" @click="repair(a)">{{ a.label }}</button>
+        <button v-for="a in actions" :key="a.action" type="button" :class="{ danger: a.isDangerous }" :disabled="count === 0 || isBusy" @click="repair(a)">{{ a.label }}</button>
       </div>
     </div>
-    <p v-if="!page" class="loading" role="status">Loading…</p>
+    <div v-if="error" class="message error" role="alert">
+      <p>{{ error }}</p>
+      <button type="button" @click="load">Try again</button>
+    </div>
+    <p v-else-if="!page" class="loading" role="status">Loading…</p>
     <p v-else-if="total === 0" class="empty">None.</p>
     <template v-else>
       <div class="filters">

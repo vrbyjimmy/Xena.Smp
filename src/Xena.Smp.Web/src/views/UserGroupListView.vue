@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { ref } from 'vue'
 import { get, type Role, type UserGroup } from '../api'
 import ListPage from '../components/ListPage.vue'
-import { attempt } from '../ui'
+import { useExtra } from '../form'
 
 const roles = ref<Role[]>([])
-onMounted(() => attempt(async () => (roles.value = await get<Role[]>('/roles'))))
+useExtra(async () => (roles.value = await get<Role[]>('/roles')))
 const roleNames = (g: UserGroup) => g.roleIds.map((id) => roles.value.find((r) => r.id === id)?.name ?? id).join(', ')
 </script>
 

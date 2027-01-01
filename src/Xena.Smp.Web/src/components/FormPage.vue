@@ -17,6 +17,8 @@ const props = defineProps<{
   saveLabel?: string
   /** The record is only shown. */
   isReadOnly?: boolean
+  /** Something else is being done with the record. */
+  isBusy?: boolean
 }>()
 
 const isLoaded = ref(false)
@@ -51,7 +53,7 @@ async function reloadOutdated() {
 }
 
 async function submit() {
-  if (isSaving.value) {
+  if (isSaving.value || props.isBusy) {
     return
   }
 
@@ -104,7 +106,7 @@ defineExpose({ reload })
     <PageHeader :title="title" :subtitle="subtitle">
       <template v-if="isLoaded && !loadError">
         <slot name="commands" />
-        <button v-if="!isReadOnly" type="submit" class="primary" :disabled="isSaving">{{ isSaving ? 'Please wait…' : (saveLabel ?? 'Save') }}</button>
+        <button v-if="!isReadOnly" type="submit" class="primary" :disabled="isSaving || isBusy">{{ isSaving ? 'Please wait…' : (saveLabel ?? 'Save') }}</button>
       </template>
     </PageHeader>
     <div v-if="loadError" class="message error" role="alert">

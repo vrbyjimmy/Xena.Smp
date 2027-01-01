@@ -80,8 +80,8 @@ main { padding: 0 1rem 2rem; }
 .filters .search-field { width: 20rem; max-width: 100%; }
 .checks { padding: 0; list-style: none; }
 .checks label { min-width: 0; overflow-wrap: anywhere; }
-.filter { display: inline-flex; align-items: center; gap: 0.375rem; color: var(--muted); }
-.filter :is(input, select) { width: auto; max-width: 100%; color: var(--text); }
+.filter { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; gap: 0.375rem; color: var(--muted); }
+.filter :is(input, select) { flex: 0 1 auto; width: auto; min-width: 0; max-width: 100%; color: var(--text); }
 .section-header, .card-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .section-header { margin: 1.25rem 0 0.5rem; }
 .card { display: block; margin-bottom: 0.75rem; padding: 0.875rem 1rem; border: var(--hairline) solid var(--line); border-radius: var(--radius); background: var(--card); }

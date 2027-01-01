@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { ref } from 'vue'
 import { get, type User, type UserGroup } from '../api'
 import ListPage from '../components/ListPage.vue'
+import { useExtra } from '../form'
 import { formatTime } from '../text'
-import { attempt } from '../ui'
 
 const groups = ref<UserGroup[]>([])
-onMounted(() => attempt(async () => (groups.value = await get<UserGroup[]>('/user-groups'))))
+useExtra(async () => (groups.value = await get<UserGroup[]>('/user-groups')))
 const groupNames = (u: User) => u.groupIds.map((id) => groups.value.find((g) => g.id === id)?.name ?? id).join(', ')
 const fullName = (u: User) => [u.firstName, u.lastName].filter(Boolean).join(' ')
 </script>

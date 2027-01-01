@@ -234,7 +234,7 @@ npm run build
 
 *   All of it comes from the server itself, and the content security policy allows nothing else. The QR code of the two-factor login is drawn in the browser.
 *   When a login ends, the page stays below the login form, with everything that was entered.
-*   A record that someone else has changed meanwhile is not overwritten: the page says so and can load it again.
+*   A record that someone else has changed meanwhile (all but transport profiles and the system message, where the last change counts) is not overwritten: the page says so and can load it again.
 *   The days of the validity of an endpoint are in UTC, and it ends at the start of its last day, as in phoss-SMP. A time set by the REST API stays as long as its day is not changed.
 
 ### The API of the administration
