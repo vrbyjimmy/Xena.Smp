@@ -57,6 +57,11 @@ public sealed partial class SmpAdminApiMiddleware(RequestDelegate next, ILogger<
         catch (SmpServerException ex) when (!context.Response.HasStarted)
         {
             var status = SmpPublicApiMiddleware.GetStatusCode(ex, context.Request.Method, deleteNotFoundOk: false);
+            if (status == StatusCodes.Status500InternalServerError)
+            {
+                LogError(ex, context.Request.Method, SmpPublicApiMiddleware.LogEscape(context.Request.Path.Value));
+            }
+
             await WriteAsync(context, status, [new SmpAdminError(ex.GetType().Name.Replace("Smp", string.Empty, StringComparison.Ordinal).Replace("Exception", string.Empty, StringComparison.Ordinal), ex.Message)]);
         }
         catch (BadHttpRequestException ex) when (!context.Response.HasStarted)
@@ -83,4 +88,7 @@ public sealed partial class SmpAdminApiMiddleware(RequestDelegate next, ILogger<
 
     [LoggerMessage(Level = LogLevel.Information, Message = "[Administration] {Method} {Path} was refused with {Status}: {Codes}")]
     private partial void LogRefused(string method, string path, int status, string codes);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "[Administration] {Method} {Path} failed")]
+    private partial void LogError(Exception exception, string method, string path);
 }

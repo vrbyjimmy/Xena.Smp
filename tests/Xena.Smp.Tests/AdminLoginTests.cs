@@ -99,6 +99,21 @@ public sealed class AdminLoginTests : ManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task Login_EndsWhenItWasNotUsedForTheTimeout()
+    {
+        var clock = new TestClock();
+        var host = await StartAsync(new() { ["Smp:Administration:LoginAttemptsPerMinute"] = "0" }, services: s => s.AddSingleton<TimeProvider>(clock));
+        var browser = Browser(host);
+        await browser.LoginAsync(AdminName);
+        clock.Now += TimeSpan.FromMinutes(20);
+        await browser.GetAsync("/api/session");
+        clock.Now += TimeSpan.FromMinutes(55);
+        await browser.GetAsync("/api/session");
+        clock.Now += TimeSpan.FromMinutes(61);
+        await browser.RefusedAsync(HttpStatusCode.Unauthorized, "NotLoggedIn", HttpMethod.Get, "/api/session");
+    }
+
+    [TestMethod]
     public async Task OldPassword_IsNoUse_WhenItIsReplacedDuringTheCheck()
     {
         var hasher = new PausingHasher();

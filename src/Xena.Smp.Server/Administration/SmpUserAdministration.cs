@@ -143,13 +143,17 @@ public sealed class SmpUserAdministration(UserManager<SmpUser> users, UserDirect
         });
     }
 
-    /// <summary>Ends the lockout of a user after failed logins.</summary>
-    public Task UnlockAsync(string id) => ChangeAsync(id, user =>
+    /// <summary>Ends the lockout of another user after failed logins. The own one protects the current password from being guessed.</summary>
+    public Task UnlockAsync(string id, ClaimsPrincipal currentUser)
     {
-        user.LockoutEnd = null;
-        user.FailedLogins = 0;
-        return _users.UpdateAsync(user);
-    });
+        CheckNotSelf(id, currentUser, "unlock");
+        return ChangeAsync(id, user =>
+        {
+            user.LockoutEnd = null;
+            user.FailedLogins = 0;
+            return _users.UpdateAsync(user);
+        });
+    }
 
     /// <summary>Removes the two-factor login of another user who has lost the device and the recovery codes, and ends its logins.</summary>
     public Task RemoveTwoFactorAsync(string id, ClaimsPrincipal currentUser)

@@ -182,6 +182,7 @@ public sealed class AdminApiTests : ManagementApiTestBase
     {
         var admin = await AdminAsync();
         await admin.RefusedAsync(HttpStatusCode.Conflict, "OwnUser", HttpMethod.Put, $"/api/users/{AdminId}/password", new { password = NewPassword });
+        await admin.RefusedAsync(HttpStatusCode.Conflict, "OwnUser", HttpMethod.Post, $"/api/users/{AdminId}/unlock");
         await admin.SetUpTwoFactorAsync();
         await admin.RefusedAsync(HttpStatusCode.Conflict, "OwnUser", HttpMethod.Delete, $"/api/users/{AdminId}/two-factor");
         Assert.IsTrue((bool)(await new AdminApiClient(Host.Client).LoginAsync(AdminName))["twoFactorRequired"]!);

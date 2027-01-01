@@ -49,6 +49,12 @@ public static class SmpLoginCookies
             {
                 Configure(o, CookieName);
                 o.SlidingExpiration = true;
+                o.Events.OnCheckSlidingExpiration = c =>
+                {
+                    // by default only after half the time, and a login would end after half the time without use
+                    c.ShouldRenew = c.ElapsedTime >= (c.ElapsedTime + c.RemainingTime) / 20;
+                    return Task.CompletedTask;
+                };
                 o.Events.OnValidatePrincipal = ValidateAsync;
                 o.Events.OnRedirectToLogin = c => SmpAdminApiMiddleware.WriteAsync(c.HttpContext, StatusCodes.Status401Unauthorized, "NotLoggedIn", "Log in first");
                 o.Events.OnRedirectToAccessDenied = c => SmpAdminApiMiddleware.WriteAsync(c.HttpContext, StatusCodes.Status403Forbidden, "NotAllowed", "Only administrators may do this");
