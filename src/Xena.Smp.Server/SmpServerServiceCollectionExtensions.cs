@@ -207,6 +207,7 @@ public static class SmpServerServiceCollectionExtensions
         app.UseSmpContentSecurityReports();
         app.UseSmpPublicPage();
         app.UseSmpApiReference();
+        app.UseSmpRestApiBelowApi();
         app.UseSmpAdministration();
         app.UseSmpWebApplication();
         app.UseMiddleware<SmpManagementApiMiddleware>();
