@@ -281,7 +281,7 @@ Responses are compressed when the client accepts it: by `zstd` when it is in `Ac
 
 ### The writing REST API
 
-The REST API of phoss-SMP: the same paths, bodies and answers, and [all of it in JSON too](#xml-json-and-openapi). A call that changes something needs `Authorization: Bearer <API token>` or `Authorization: Basic <user name:password>`; a service group can be changed only by its owner.
+The REST API of phoss-SMP: the same paths, bodies and answers, and [all of it in JSON too](#xml-json-and-openapi). A call that changes something needs `Authorization: Bearer <API token>` or `Authorization: Basic <user name:password>`; a service group can be changed only by its owner. These calls and the reading ones, but not `/ping`, `/smp-ready` and `/smp-status/`, are answered below `/api` too (`/api/{participant}`), for clients that had phoss-SMP at such an address; when `Smp:PublicUrl` is set, the URLs in the answers start with it, without `/api` unless it has it.
 
 | Call | Who |
 | --- | --- |

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
 using Xena.Smp.Server.Rest;
+using Xena.Smp.Server.Telemetry;
 
 namespace Xena.Smp.Server.Administration;
 
@@ -62,7 +63,7 @@ public sealed partial class SmpAdminApiMiddleware(RequestDelegate next, ILogger<
             var status = SmpPublicApiMiddleware.GetStatusCode(ex, context.Request.Method, deleteNotFoundOk: false);
             if (status == StatusCodes.Status500InternalServerError)
             {
-                LogError(ex, context.Request.Method, SmpPublicApiMiddleware.LogEscape(context.Request.Path.Value));
+                LogError(ex, context.Request.Method, GetLogPath(context));
             }
 
             await WriteAsync(context, status, [new SmpAdminError(ex.GetType().Name.Replace("Smp", string.Empty, StringComparison.Ordinal).Replace("Exception", string.Empty, StringComparison.Ordinal), ex.Message)]);
@@ -87,9 +88,12 @@ public sealed partial class SmpAdminApiMiddleware(RequestDelegate next, ILogger<
         return context.Response.WriteAsJsonAsync(new { status, errors }, context.RequestAborted);
     }
 
+    /// <summary>The path for the log; a mistyped call of the REST API below <c>/api</c> may have a migration key, which is still valid.</summary>
+    private static string GetLogPath(HttpContext context) => SmpMigrationKeyRedactor.Redact(SmpPublicApiMiddleware.LogEscape(context.Request.Path.Value));
+
     private Task WriteAsync(HttpContext context, int status, IReadOnlyList<SmpAdminError> errors)
     {
-        LogRefused(context.Request.Method, SmpPublicApiMiddleware.LogEscape(context.Request.Path.Value), status, string.Join(", ", errors.Select(e => e.Code)));
+        LogRefused(context.Request.Method, GetLogPath(context), status, string.Join(", ", errors.Select(e => e.Code)));
         return WriteJsonAsync(context, status, errors);
     }
 
